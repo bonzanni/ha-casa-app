@@ -138,6 +138,11 @@ class UserMessage:
     iterates ``content`` looking for ToolResultBlock instances."""
 
     content: list[Any] = field(default_factory=list)
+    # What Casa reads off a user frame of a role's main session
+    # (role_tree.TreeState.observe): the defaults say a frame of the main loop
+    # that the SDK attributes to nobody.
+    parent_tool_use_id: str | None = None
+    origin: dict[str, Any] | None = None
 
 
 @dataclass

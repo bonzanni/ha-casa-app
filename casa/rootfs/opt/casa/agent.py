@@ -1454,7 +1454,7 @@ class Agent:
             engagement_ctxvar=_engagement_var,
         )
         self._unsub_reset = session_registry.add_reset_listener(
-            self._pool.close_key,
+            lambda key: self._pool.close_key(key, reset=True),
         )
         # A specialist's conversation keeps its pad under its session key for
         # as long as its session lives; an explicit reset (``/new``) ends the

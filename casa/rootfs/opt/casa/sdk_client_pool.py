@@ -15,8 +15,12 @@ import dataclasses
 import logging
 import os
 import time
+import uuid as uuid_mod
 from datetime import datetime, timezone
-from typing import Any, Awaitable, Callable, NamedTuple
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, NamedTuple
+
+if TYPE_CHECKING:
+    from role_tree import TreeBinding
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +70,71 @@ def _default_make_client(options):
     return ClaudeSDKClient(with_system_prompt_file(options))
 
 
+#: The stages of a turn Casa starts in a role's main session. Nothing is
+#: written while another turn runs; a written message is nobody's turn until
+#: the stream echoes it; from its echo to the next result the turn is Casa's.
+_WAITING = "not written"
+_WRITTEN = "written"
+_TAKEN_UP = "taken up"
+
+#: What a result names as its origin when its turn was started by another
+#: session's message or by a background task's completion.
+_PRIVATE_KINDS = ("peer", "task-notification")
+
+#: Put on a submission's queue when no further frame can come.
+_STREAM_OVER = object()
+
+#: The bounds of the cleanup after a cancelled turn in a main session: the
+#: echo of a message already written, the interrupt, and the rest of the turn.
+_ECHO_WAIT_S = 5.0
+_INTERRUPT_WAIT_S = 2.0
+_DRAIN_WAIT_S = 5.0
+
+
+def _origin_kind(frame: Any) -> str | None:
+    """What the SDK says started the turn a result ends, if it says."""
+    origin = getattr(frame, "origin", None)
+    return origin.get("kind") if isinstance(origin, dict) else None
+
+
+def _process_stopping() -> bool:
+    """Has the running process declared its stop? The agent module keeps that
+    fact and imports this one, so it is read at the call."""
+    from agent import process_stopping
+    return process_stopping()
+
+
+class _Submission:
+    """One turn Casa starts in a main session, from the call that runs it to
+    the turn's result. The reader of the session's stream moves it from stage
+    to stage and puts the frames that are its own on ``frames``."""
+
+    def __init__(self, origin: dict, cid: str) -> None:
+        #: the uuid its message is written with, and echoed with
+        self.uuid = str(uuid_mod.uuid4())
+        self.origin = origin
+        self.cid = cid
+        self.stage = _WAITING
+        self.frames: asyncio.Queue = asyncio.Queue()
+        #: set whenever the wait for a quiet session has something to look at
+        self.wake = asyncio.Event()
+        #: set once the message was taken up, or can no longer be
+        self.settled = asyncio.Event()
+        #: a stop was asked for and not yet acted on
+        self.stop = False
+        #: a turn that began after the write is running
+        self.in_turn = False
+        #: that turn's root frames, kept until it shows whose it is
+        self.held: list = []
+        #: that turn is somebody else's: a colleague's message or a helper's
+        #: completion entered it, or it echoed another line Casa wrote
+        self.foreign = False
+        #: the turn's cost, known when its result is handed over
+        self.cost: float | None = None
+        #: its result has been handed over
+        self.ended = False
+
+
 class ManagedSdkClient:
     """One warm conversation: a live ClaudeSDKClient + the contextvar
     bindings its read task snapshotted at connect (F7).
@@ -77,7 +146,11 @@ class ManagedSdkClient:
 
     def __init__(self, options, *, origin_ctxvar, cid_ctxvar,
                  engagement_ctxvar, make_client=None,
-                 monotonic=time.monotonic, binding_digest: str = "") -> None:
+                 monotonic=time.monotonic, binding_digest: str = "",
+                 tree: "TreeBinding | None" = None,
+                 between_turns: Callable[[], dict] | None = None,
+                 on_fact: Callable[[Any, float | None, bool], Awaitable[None]] | None = None,
+                 on_lost: Callable[[], None] | None = None) -> None:
         self.options = options
         self._origin_ctxvar = origin_ctxvar
         self._cid_ctxvar = cid_ctxvar
@@ -124,6 +197,56 @@ class ManagedSdkClient:
         self._cut_client: Any = None
         self._cut_completed = False
         self._cut_abandoned = False
+        # With ``tree`` this is the client of a role's main session. Such a
+        # session also has turns the SDK starts by itself (another session's
+        # message arrives, a helper finishes), so one reader follows its
+        # stream for the client's whole life (see _read): it keeps the
+        # tree's stream facts, tells ``on_fact`` about turns and helpers, and
+        # hands a turn Casa starts the frames that are its own. Between such
+        # turns the origin holder is a record from ``between_turns``.
+        # ``on_lost`` is called when the client is disconnected with work
+        # in flight. Without ``tree`` none of this exists.
+        self._tree = tree
+        self._between_turns = between_turns
+        self._on_fact = on_fact
+        self._on_lost = on_lost
+        self._reader: "asyncio.Task | None" = None
+        # The turn Casa is running in the main session, until its result.
+        self._pending: _Submission | None = None
+        # Every uuid Casa wrote a line with that the stream has not echoed.
+        self._written: set[str] = set()
+        # Interrupts the reader sends without waiting for them.
+        self._asides: "set[asyncio.Task]" = set()
+        # No further frame will be read: the stream ended, or the reader was
+        # stopped for a disconnect. ``_stream_error`` is what the stream
+        # raised, if it raised.
+        self._stream_over = False
+        self._stream_error: BaseException | None = None
+        # Whether this client's disconnect cut work off has been decided.
+        self._loss_settled = False
+        #: After a turn of Casa's in a main session: a colleague's message or
+        #: a helper's completion shared that turn, so its reply may speak of
+        #: what was not written in the chat the turn answers.
+        self.turn_private = False
+
+    @property
+    def is_main(self) -> bool:
+        """Is this the client of a role's main session?"""
+        return self._tree is not None
+
+    @property
+    def turn_cid(self) -> str | None:
+        """The correlation id a stop finds the turn in flight by. In a main
+        session that is the id of the turn Casa is running there, whatever
+        the session is doing meanwhile, and nothing when Casa runs none."""
+        if self._tree is None:
+            return self.cid_box.value
+        return self._pending.cid if self._pending is not None else None
+
+    def mark_reset(self) -> None:
+        """The conversation is being reset: what ends with this client is
+        meant to end, so its disconnect reports no loss."""
+        self._loss_settled = True
 
     @property
     def cut_settled(self) -> bool:
@@ -160,6 +283,8 @@ class ManagedSdkClient:
         assert self._engagement_ctxvar.get(None) is None, (
             "ManagedSdkClient.open() inside an engagement binding"
         )
+        from role_tree import tree_var
+
         assert self.state == "new", f"open() on state={self.state}"
         self._client = self._make_client(self.options)
 
@@ -168,6 +293,10 @@ class ManagedSdkClient:
         def _bind() -> None:
             self._origin_ctxvar.set(self.origin_holder)
             self._cid_ctxvar.set(self.cid_box)
+            # The SDK runs a hook in the context its connect captured: bound
+            # here, a hook of a main session finds its tree, and a hook of any
+            # other session finds none.
+            tree_var.set(self._tree)
 
         ctx.run(_bind)
         # Run connect inside the prepared context so the read task
@@ -198,6 +327,11 @@ class ManagedSdkClient:
             # the turn anyway); it is here so the lifecycle state stays
             # coherent, not as a claimed guard.
             raise asyncio.CancelledError()
+        if self._tree is not None:
+            self._rest()
+            self._reader = asyncio.get_running_loop().create_task(
+                self._read(self._client), context=ctx,
+            )
         self.state = "warm"
 
     async def _connect(self) -> None:
@@ -218,7 +352,14 @@ class ManagedSdkClient:
         forwarding every message to ``on_message``, captures the sid,
         and enforces the AR-5 error-result and AR-1 cancellation
         contracts. A turn ended by ``interrupt_turn()`` returns its sid and
-        leaves the client warm."""
+        leaves the client warm.
+
+        In a main session the stream has its one reader, and the turn is run
+        through it instead (see _run_main_turn)."""
+        if self._tree is not None:
+            return await self._run_main_turn(
+                prompt, origin=origin, cid=cid, on_message=on_message,
+            )
         from claude_agent_sdk import AssistantMessage, ResultMessage, SystemMessage
 
         import sdk_logging
@@ -323,7 +464,12 @@ class ManagedSdkClient:
         refuses, and so does one whose turn has already received its result:
         that result is the turn's own ending, whatever it says. If the
         interrupt cannot be delivered the mark is withdrawn and the turn goes
-        on as if nothing had been asked."""
+        on as if nothing had been asked.
+
+        In a main session only the turn Casa is running there is ever
+        stopped (see _stop_main_turn)."""
+        if self._tree is not None:
+            return await self._stop_main_turn()
         if self.state != "in_turn" or self.result_received:
             return False
         self.stopped = True
@@ -405,6 +551,8 @@ class ManagedSdkClient:
             )
         try:
             if client is not None:
+                if self._tree is not None:
+                    await self._reader_gone()
                 await client.disconnect()
         except asyncio.CancelledError:
             self._cut_client = client      # not cut: leave it restartable
@@ -418,6 +566,8 @@ class ManagedSdkClient:
     async def _invalidate(self) -> None:
         self.state = "invalid"
         client, self._client = self._client, None
+        if self._tree is not None:
+            self._retire()
         if client is not None:
             await self._disconnect(client, "disconnect")
 
@@ -439,6 +589,8 @@ class ManagedSdkClient:
             # exception; it only tells us the connect has stopped being able
             # to establish a transport.
             await asyncio.wait({task})
+        if self._tree is not None:
+            self._retire()
         if self.state != "closed":
             client, self._client = self._client, None
             self.state = "closed"
@@ -450,6 +602,471 @@ class ManagedSdkClient:
             # sweep cancelled it — rather than trusting a marker that a
             # cancelled disconnect also sets.
             await self._ensure_cut()
+
+    # -- a role's main session: one reader for the client's whole life --------
+
+    def _rest(self) -> None:
+        """Fill the origin holder with a fresh between-turns record: what a
+        call runs under while no turn of Casa's is running. Emptied first, so
+        a record that cannot be built leaves nothing of the last turn's."""
+        self.origin_holder.clear()
+        self.cid_box.value = "-"
+        if self._between_turns is None:
+            return
+        try:
+            record = self._between_turns()
+        except Exception:  # noqa: BLE001 — an empty record carries no marks
+            logger.warning("main session: no between-turns record",
+                           exc_info=True)
+            return
+        self.origin_holder.update(record)
+        self.cid_box.value = str(record.get("cid") or "-")
+
+    async def _read(self, client) -> None:
+        """Read the session's stream until it ends or the reader is stopped.
+
+        The reader never takes ``self.lock`` and never waits for a turn: a
+        frame is noted, told, then handed to the turn it belongs to or
+        dropped. A frame that cannot be taken in ends the reading like a
+        stream that raised: after it, neither the stream facts nor whose
+        turn is running could be trusted, and a turn left waiting on them
+        would wait for ever."""
+        error: BaseException | None = None
+        try:
+            async for frame in client.receive_messages():
+                await self._on_frame(frame)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — the reading has ended
+            error = exc
+        await self._stream_ended(error)
+
+    async def _on_frame(self, frame: Any) -> None:
+        """One frame of the stream. Before it is handed to anyone: the
+        session id is taken from an ``init``, the tree's stream facts take
+        the frame in, a result is costed once against the running total, and
+        ``on_fact`` is told of an ``init``, a helper's start, a helper's end
+        and a result, with whether the frame is in a turn of Casa's."""
+        from claude_agent_sdk import ResultMessage, SystemMessage, UserMessage
+
+        import sdk_logging
+        from role_tree import Seen
+
+        state = self._tree.state
+        sub = self._pending
+        is_result = isinstance(frame, ResultMessage)
+        is_init = (isinstance(frame, SystemMessage)
+                   and getattr(frame, "subtype", None) == "init")
+        if is_init:
+            data = getattr(frame, "data", {}) or {}
+            if "session_id" in data:
+                self.sid = data["session_id"]
+        turn_was, private_was = state.turn, state.private
+        task_id = getattr(frame, "task_id", None)
+        alive_was = task_id in state.workers
+        seen = state.observe(frame)
+        cost: float | None = None
+        if is_result:
+            total = sdk_logging.result_total_cost(frame)
+            cost = sdk_logging.turn_cost(total, self.cost_total)
+            self.cost_total = total
+        # A turn that began after Casa's write and ends in an error without
+        # echoing it is the answer to that write, unless something shows the
+        # turn to be somebody else's.
+        fault_of_his = (
+            is_result and sub is not None and sub.stage == _WRITTEN
+            and sub.in_turn and not sub.foreign
+            and bool(getattr(frame, "is_error", False))
+            and _origin_kind(frame) not in _PRIVATE_KINDS
+        )
+        if is_result:
+            casa = turn_was == "casa" or fault_of_his
+        else:
+            casa = state.turn == "casa"
+        if is_init or is_result or alive_was != (task_id in state.workers):
+            await self._tell(frame, cost, casa)
+
+        root = getattr(frame, "parent_tool_use_id", None) is None
+        echoed = None
+        if root and isinstance(frame, UserMessage):
+            echoed = getattr(frame, "uuid", None)
+            if echoed in self._written:
+                self._written.discard(echoed)
+            else:
+                echoed = None
+        if is_init and turn_was != "casa":
+            # A turn begins. Until it echoes a message Casa wrote it is a
+            # turn the SDK started, with a record of its own.
+            self._rest()
+        if self._pending is not sub:
+            sub = None              # that turn of Casa's ended meanwhile
+        if sub is None or sub.stage == _WAITING:
+            pass                    # nobody is waiting for this frame
+        elif sub.stage == _TAKEN_UP:
+            if is_result:
+                self._end_his_turn(sub, frame, cost, private_was)
+            elif root:
+                sub.frames.put_nowait(frame)
+        elif echoed == sub.uuid:
+            self._take_up(sub, frame)
+        elif is_init:
+            # Every turn that begins while the message waits for its echo may
+            # be the one that takes it up: its init is handed over at once,
+            # its other frames are held.
+            sub.in_turn = True
+            sub.foreign = False
+            sub.held.clear()
+            sub.frames.put_nowait(frame)
+        elif sub.in_turn:
+            if is_result:
+                if fault_of_his:
+                    for held in sub.held:
+                        sub.frames.put_nowait(held)
+                    self._end_his_turn(sub, frame, cost, False)
+                sub.in_turn = False
+                sub.held.clear()
+            elif root:
+                if echoed is not None or Seen.PRIVATE in seen:
+                    sub.foreign = True
+                sub.held.append(frame)
+        if is_result:
+            waiting = self._pending
+            if waiting is not None and waiting.stage == _WAITING:
+                waiting.wake.set()
+
+    async def _tell(self, frame: Any, cost: float | None, casa: bool) -> None:
+        if self._on_fact is None:
+            return
+        try:
+            await self._on_fact(frame, cost, casa)
+        except Exception:  # noqa: BLE001 — bookkeeping never ends the reader
+            logger.warning("main session: a stream fact was not recorded",
+                           exc_info=True)
+
+    def _take_up(self, sub: _Submission, frame: Any) -> None:
+        """The stream echoes the message Casa wrote: from this frame to the
+        next result the running turn is Casa's, under the turn's own record.
+        What that turn held before the echo is not."""
+        sub.stage = _TAKEN_UP
+        sub.held.clear()
+        self.origin_holder.clear()
+        self.origin_holder.update(sub.origin)
+        self.cid_box.value = sub.cid
+        self._tree.state.begin_casa_turn()
+        sub.frames.put_nowait(frame)
+        sub.settled.set()
+        if sub.stop and self._client is not None:
+            sub.stop = False
+            self._aside(self._interrupt_taken_up(self._client))
+
+    def _end_his_turn(self, sub: _Submission, frame: Any,
+                      cost: float | None, private_was: bool) -> None:
+        """Hand over the result that ends the turn of Casa's, with the cost
+        it was given; the session is between turns again."""
+        sub.cost = cost
+        sub.ended = True
+        sub.frames.put_nowait(frame)
+        sub.settled.set()
+        self.turn_private = (
+            private_was or _origin_kind(frame) in _PRIVATE_KINDS
+        )
+        if self._pending is sub:
+            self._pending = None
+        self._rest()
+
+    def _aside(self, coro) -> None:
+        task = asyncio.get_running_loop().create_task(coro)
+        self._asides.add(task)
+        task.add_done_callback(self._asides.discard)
+
+    async def _interrupt_taken_up(self, client) -> None:
+        """The interrupt of a stop that was asked for before the message was
+        taken up, sent now that the running turn is Casa's. Not awaited by
+        the reader: the answer to it comes over the stream being read."""
+        try:
+            await asyncio.wait_for(client.interrupt(), timeout=_INTERRUPT_WAIT_S)
+        except Exception as exc:  # noqa: BLE001 — the turn simply continues
+            self.stopped = False
+            logger.warning("pool client interrupt failed: %r", exc)
+
+    async def _stream_ended(self, error: BaseException | None) -> None:
+        """The stream ended by itself. A turn of Casa's that waits on it
+        fails, and invalidates the client as it does; an idle client is
+        invalidated here, so the next turn connects afresh."""
+        self._stream_over = True
+        self._stream_error = error
+        self._reader = None         # ending: nothing to cancel or join
+        if error is not None:
+            logger.warning("main session stream raised: %s", error)
+        else:
+            logger.info("main session stream ended")
+        self._note_disconnect()
+        sub = self._pending
+        if sub is not None:
+            self._fail(sub)
+        elif self.state == "warm":
+            await self._invalidate()
+
+    def _fail(self, sub: _Submission) -> None:
+        sub.frames.put_nowait(_STREAM_OVER)
+        sub.wake.set()
+        sub.settled.set()
+
+    def _stream_failure(self) -> BaseException:
+        """What a turn fails with when the stream it waits on is gone: what
+        the stream raised, else the SDK's own connection error."""
+        if self._stream_error is not None:
+            return self._stream_error
+        from claude_agent_sdk import CLIConnectionError
+        return CLIConnectionError("the session's message stream has ended")
+
+    def _note_disconnect(self) -> None:
+        """Decide, once and when the disconnect is asked for, whether it cuts
+        work off: a helper alive, or a turn the SDK started still running.
+        A reset and the process's own stop report nothing."""
+        if self._loss_settled:
+            return
+        self._loss_settled = True
+        state = self._tree.state
+        if not state.workers and state.turn != "sdk":
+            return
+        if self._on_lost is None or _process_stopping():
+            return
+        try:
+            self._on_lost()
+        except Exception:  # noqa: BLE001 — never holds the close up
+            logger.warning("main session: its loss was not reported",
+                           exc_info=True)
+
+    def _retire(self) -> None:
+        """The client is being disconnected. Synchronous, so nothing can come
+        between it and the cut that follows: the loss is decided, a turn of
+        Casa's that waits on the stream fails, and the reader is told to
+        stop. The cut itself waits for the reader (see _reader_gone)."""
+        self._note_disconnect()
+        self._stream_over = True
+        sub = self._pending
+        if sub is not None:
+            self._fail(sub)
+        current = asyncio.current_task()
+        if self._reader is current:
+            # Asked from inside the reader (a fact's handler closed the
+            # client): it cannot be waited for by the cut it is waiting on.
+            self._reader = None
+        for task in (self._reader, *self._asides):
+            if task is not None and task is not current and not task.done():
+                task.cancel()
+
+    async def _reader_gone(self) -> None:
+        """Wait until the reader has stopped: the transport is cut only when
+        nothing reads it any more."""
+        tasks = {
+            task for task in (self._reader, *self._asides)
+            if task is not None and not task.done()
+        }
+        if tasks:
+            await asyncio.wait(tasks)
+
+    async def _write(self, text: str, *, uuid: str | None = None) -> str:
+        """Write one line into the session and return the uuid its echo is
+        known by."""
+        import task_input
+
+        mark = uuid or str(uuid_mod.uuid4())
+        self._written.add(mark)
+        await task_input.write(self._client, text, uuid=mark)
+        return mark
+
+    async def _run_main_turn(
+        self, prompt: str, *, origin: dict, cid: str,
+        on_message: Callable[[Any], Awaitable[None]],
+    ) -> str | None:
+        """Run one turn Casa starts in a main session. Caller holds
+        ``self.lock``.
+
+        The message waits, unwritten and for as long as it takes, until no
+        turn is running; it is then written with a uuid. The origin holder is
+        not touched: until the stream echoes that uuid, any call that runs
+        belongs to someone else. From the echo to the next result the reader
+        hands every frame that is not a helper's to this loop, which treats
+        it as ``run_turn_locked`` treats a frame, and so to ``on_message``.
+        The ``init`` of each turn that begins after the write is handed over
+        at once, before it is known whose turn it is."""
+        from claude_agent_sdk import AssistantMessage, ResultMessage
+
+        import sdk_logging
+        from error_kinds import (
+            ApiErrorTurn, ErrorKind, api_error_kind, result_api_error_kind,
+        )
+
+        if self._stream_over:
+            # The stream ended as this turn was on its way in.
+            await self._invalidate()
+            raise self._stream_failure()
+        assert self.state == "warm", f"run_turn on state={self.state}"
+        self.state = "in_turn"
+        self.stopped = False
+        self.result_received = False
+        self.turn_private = False
+        self.last_used = self._monotonic()
+        sub = self._pending = _Submission(origin, cid or "-")
+        result_msg = None
+        api_error: ErrorKind | None = None
+        try:
+            if not await self._write_when_quiet(sub, prompt):
+                # Stopped where it waited: nothing was written, and the turn
+                # ends as a stopped turn with no text.
+                self.last_used = self._monotonic()
+                await self._warm_again()
+                return self.sid
+            while result_msg is None:
+                sdk_msg = await sub.frames.get()
+                if sdk_msg is _STREAM_OVER:
+                    raise self._stream_failure()
+                if isinstance(sdk_msg, AssistantMessage):
+                    # First main-loop fault wins, as in run_turn_locked.
+                    if (
+                        api_error is None
+                        and getattr(sdk_msg, "parent_tool_use_id", None) is None
+                    ):
+                        api_error = api_error_kind(sdk_msg)
+                elif isinstance(sdk_msg, ResultMessage):
+                    result_msg = sdk_msg
+                    self.result_received = True
+                    s = getattr(sdk_msg, "session_id", None)
+                    if s:
+                        self.sid = s
+                    # The reader costed this result when it read it.
+                    token = sdk_logging.forwarded_turn_cost.set(sub.cost)
+                    try:
+                        await on_message(sdk_msg)
+                    finally:
+                        sdk_logging.forwarded_turn_cost.reset(token)
+                    continue
+                await on_message(sdk_msg)
+        except asyncio.CancelledError:
+            await self._cleanup_main_cancel(sub)
+            raise
+        except BaseException:
+            await self._invalidate()
+            raise
+        finally:
+            if self._pending is sub:
+                self._pending = None
+        # From here the turn ends as run_turn_locked ends one: a named API
+        # fault first, then an error result (a stop keeps the client, a
+        # retryable one is raised, any other leaves the entry invalid).
+        self.last_used = self._monotonic()
+        if api_error is None:
+            api_error = result_api_error_kind(result_msg)
+        if api_error is not None:
+            logger.info("turn ended by api error kind=%s", api_error.value)
+            await self._invalidate()
+            raise ApiErrorTurn(api_error)
+        if getattr(result_msg, "is_error", False):
+            if self.stopped:
+                await self._warm_again()
+                return self.sid
+            await self._invalidate()
+            text = str(getattr(result_msg, "result", "") or "")
+            from error_kinds import _classify_error
+            from retry import RETRY_KINDS
+            if _classify_error(SdkTurnError(text)) in RETRY_KINDS:
+                raise SdkTurnError(text)
+            self.state = "invalid"
+            return self.sid
+        await self._warm_again()
+        return self.sid
+
+    async def _write_when_quiet(self, sub: _Submission, prompt: str) -> bool:
+        """Wait until no turn is running, then write the message. False when
+        a stop cancelled it where it waited. Finding the session quiet and
+        marking the message written are one step with no await between, so
+        every turn that begins afterwards is seen as beginning after it."""
+        state = self._tree.state
+        while True:
+            if sub.stop:
+                return False
+            if self._stream_over:
+                raise self._stream_failure()
+            if state.quiet:
+                break
+            sub.wake.clear()
+            await sub.wake.wait()
+        sub.stage = _WRITTEN
+        await self._write(prompt, uuid=sub.uuid)
+        return True
+
+    async def _warm_again(self) -> None:
+        """Back to warm after a turn, unless the stream ended meanwhile."""
+        if self._stream_over:
+            await self._invalidate()
+        else:
+            self.state = "warm"
+
+    async def _stop_main_turn(self) -> bool:
+        """Stop the turn Casa is running in a main session, and no other.
+
+        Not written yet: it is cancelled where it waits and nothing is
+        written. Written and not taken up: the interrupt is sent when its
+        echo arrives, since the turn running until then is someone else's.
+        Taken up: the interrupt is sent now."""
+        sub = self._pending
+        if self.state != "in_turn" or sub is None:
+            return False            # none running, or its result has come
+        self.stopped = True
+        if sub.stage != _TAKEN_UP:
+            sub.stop = True
+            sub.wake.set()
+            return True
+        try:
+            await asyncio.wait_for(self._client.interrupt(),
+                                   timeout=_INTERRUPT_WAIT_S)
+        except Exception as exc:  # noqa: BLE001 — the turn simply continues
+            self.stopped = False
+            logger.warning("pool client interrupt failed: %r", exc)
+            return False
+        return True
+
+    async def _cleanup_main_cancel(self, sub: _Submission) -> None:
+        """A cancelled turn in a main session. Nothing written: nothing to
+        undo. Otherwise the turn is interrupted and read out to its result
+        through the reader, shielded from further cancellation; any failure,
+        a timeout and a second cancellation included, invalidates the
+        client instead of returning it to warm."""
+        if sub.stage == _WAITING:
+            await self._warm_again()
+            return
+        sub.stop = False            # this cleanup sends the one interrupt
+        work = asyncio.ensure_future(self._undo(sub))
+        try:
+            await asyncio.shield(work)
+            await self._warm_again()
+        except BaseException:  # noqa: BLE001 — second cancel included
+            work.cancel()
+            await self._invalidate()
+
+    async def _undo(self, sub: _Submission) -> None:
+        if self.result_received:
+            return                  # the turn's result was already taken
+        if sub.stage == _WRITTEN:
+            await asyncio.wait_for(sub.settled.wait(), timeout=_ECHO_WAIT_S)
+        if not sub.ended:
+            await asyncio.wait_for(self._client.interrupt(),
+                                   timeout=_INTERRUPT_WAIT_S)
+        await asyncio.wait_for(self._read_out(sub), timeout=_DRAIN_WAIT_S)
+
+    async def _read_out(self, sub: _Submission) -> None:
+        from claude_agent_sdk import ResultMessage
+        while True:
+            sdk_msg = await sub.frames.get()
+            if sdk_msg is _STREAM_OVER:
+                raise self._stream_failure()
+            if isinstance(sdk_msg, ResultMessage):
+                s = getattr(sdk_msg, "session_id", None)
+                if s:
+                    self.sid = s
+                return
 
 
 def _env_int(name: str, default: int, *, min_value: int = 1) -> int:
@@ -472,6 +1089,10 @@ class PoolTurnResult(NamedTuple):
     #: (``interrupt_turns``); the text may still be complete, as the model can
     #: finish while the request is on its way
     stopped: bool = False
+    #: in a role's main session, a colleague's message or a helper's
+    #: completion shared the turn (``ManagedSdkClient.turn_private``), read
+    #: while the turn still held the entry
+    private: bool = False
 
 
 class DrainOwner(NamedTuple):
@@ -562,8 +1183,14 @@ class SdkClientPool:
                    on_success: Callable[[str], Awaitable[None]] | None = None,
                    on_decision: Callable[[str | None, bool, int | None], None] | None = None,
                    binding_digest: str = "",
+                   tree_factory: Callable[[], dict] | None = None,
                    ) -> PoolTurnResult:
         """Run one serialized turn and publish its returned session id.
+
+        ``tree_factory``, given for a turn in a role's main session, returns
+        the keyword arguments that make a client the client of one (``tree``,
+        ``between_turns``, ``on_fact``, ``on_lost``); it is called when a
+        client is built. A warm client built the other way is not reused.
 
         When provided, ``on_success`` is awaited exactly once when the SDK
         turn returns a non-None session id. It runs while the
@@ -627,6 +1254,10 @@ class SdkClientPool:
                     and not is_fresh
                     and entry.sid == resume_sid
                     and entry.binding_digest == binding_digest
+                    # A main session's options and its reader are fixed at
+                    # connect: a client built for the other kind of session
+                    # is closed below like any stale one.
+                    and entry.is_main == (tree_factory is not None)
                 )
                 if not reusable:
                     if entry.state == "warm":
@@ -640,6 +1271,7 @@ class SdkClientPool:
                         make_client=self._make_client or _default_make_client,
                         monotonic=self._monotonic,
                         binding_digest=binding_digest,
+                        **(tree_factory() if tree_factory is not None else {}),
                     )
                     fresh_client.lock = entry.lock    # keep the held lock
                     fresh_client.sid = resume_sid
@@ -744,7 +1376,8 @@ class SdkClientPool:
                     await self._drop(channel_key, entry)
                 result = PoolTurnResult(sid=sid, resume_sid=resume_sid,
                                         is_fresh=is_fresh,
-                                        stopped=entry.stopped)
+                                        stopped=entry.stopped,
+                                        private=entry.turn_private)
             if result is not None:
                 await self._enforce_caps(channel_key)  # outside entry.lock
                 return result
@@ -862,8 +1495,12 @@ class SdkClientPool:
             )
         await entry.aclose()
 
-    async def close_key(self, channel_key: str) -> None:
+    async def close_key(self, channel_key: str, *, reset: bool = False) -> None:
         """AR-4 reset-hook target: close (flush) the key's warm client.
+
+        ``reset`` says the conversation itself is being reset: a main session
+        closed for that reports no loss of the work that ends with it, whether
+        this call closes it or joins a close already under way.
 
         #319: joins any in-flight ``invalidate_all()`` generation for this key
         before returning. The old contract popped the entry and returned
@@ -875,6 +1512,10 @@ class SdkClientPool:
         barrier), a reset waits for the old generation's close to COMPLETE."""
         while True:
             closing = tuple(self._invalidation_closes.get(channel_key) or ())
+            if reset:
+                for draining, owner in self._draining.items():
+                    if owner.key == channel_key:
+                        draining.mark_reset()
             if closing:
                 # wait() never cancels the shared close workers, and the
                 # shield keeps a cancelled caller's CancelledError from
@@ -893,6 +1534,8 @@ class SdkClientPool:
             # inside invalidate_all(); loop back and pick up its close task.
             await asyncio.sleep(0)
         if entry is not None:
+            if reset:
+                entry.mark_reset()
             async with entry.lock:
                 await entry.aclose()
 
@@ -1222,7 +1865,9 @@ async def interrupt_turns(cid: str) -> int:
     A turn is matched by the correlation id it was started with. An empty id,
     or the ``"-"`` placeholder a turn without one runs under, matches nothing.
     Only pooled clients are looked at: a run that builds its own SDK client
-    is not reachable from here.
+    is not reachable from here. In a role's main session the turn matched is
+    the one Casa is running there, also while its message still waits to be
+    written; a turn the SDK started there is never matched.
 
     A pool's clients are the ones in its map and the ones it is draining: an
     invalidation, like the pool's own close, takes an entry out of the map at
@@ -1234,7 +1879,7 @@ async def interrupt_turns(cid: str) -> int:
     running: dict[ManagedSdkClient, None] = {}
     for pool in SdkClientPool._instances:
         for entry in (*pool._entries.values(), *pool._draining):
-            if entry.state == "in_turn" and entry.cid_box.value == cid:
+            if entry.state == "in_turn" and entry.turn_cid == cid:
                 running[entry] = None
     asked = 0
     for entry in running:
