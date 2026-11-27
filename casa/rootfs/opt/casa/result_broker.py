@@ -100,6 +100,9 @@ _TICKET_RE = re.compile(r"^[0-9a-f]{32}$")
 BROKER_SOCKET_PATH = "/run/casa/internal.sock"
 ENV_CLIENT = "CASA_BROKER_CLIENT"
 ENV_SOCKET = "CASA_BROKER_SOCKET"
+# What the session of a role's main tells its plugins about itself.
+ENV_SESSION_KIND = "CASA_SESSION_KIND"
+SESSION_KIND_MAIN = "main"
 # An in-flight call or an arm is never held open by a call that will not
 # return (authz denial and cancellation produce no terminal hook event): both
 # are time-capped and superseded by the next qualifying call.
@@ -2535,10 +2538,15 @@ def broker_matchers(
     }
 
 
-def broker_env(client_id: str) -> dict[str, str]:
+def broker_env(client_id: str, *, main: bool = False) -> dict[str, str]:
     """The two environment keys the CLI's stdio MCP servers inherit (measured:
-    they do) so a producer can deposit and a consumer can redeem."""
-    return {ENV_CLIENT: client_id, ENV_SOCKET: BROKER_SOCKET_PATH}
+    they do) so a producer can deposit and a consumer can redeem. The session
+    of a role's *main* (``role_tree``) carries a third, which tells its
+    plugins what kind of session they run in; no other session has it."""
+    env = {ENV_CLIENT: client_id, ENV_SOCKET: BROKER_SOCKET_PATH}
+    if main:
+        env[ENV_SESSION_KIND] = SESSION_KIND_MAIN
+    return env
 
 
 # ---------------------------------------------------------------------------

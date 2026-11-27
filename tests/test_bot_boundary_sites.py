@@ -895,6 +895,7 @@ def test_every_bot_keyed_identity_names_a_test_that_keeps_two_bots_apart():
 ROUTE_READERS = {
     ("agent.py", "<module>"): (2, ROUTE, "the route among the turn markers copied into the turn's origin"),
     ("agent.py", "Agent._process"): (1, RECEIPT, "test_fresh_routes.py::test_chat_notes_are_per_bot"),
+    ("agent.py", "Agent._main_identity"): (1, ROUTE, "resolved for the identity of an agent's own conversation with the operator: the role's own bot whatever bot the turn was born on, kept only when it is a bot id"),
     ("callback_episodes.py", "_run_nudge"): (1, ROUTE, "stamped where a callback nudge is born: the bot its sign-in link was delivered on"),
     ("agent.py", "_TurnCapture._opening"): (1, RECEIPT, "test_agent_route.py::test_the_opening_key_carries_the_receiving_bot"),
     ("casa_core.py", "_make_invoke_handler.invoke_handler"): (1, ROUTE, "stamped where an /invoke, webhook or setup turn is born"),

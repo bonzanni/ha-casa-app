@@ -106,6 +106,8 @@ from claude_runtime import (
     cli_session_settings,
     ephemeral_extra_args,
     ephemeral_setting_sources,
+    main_session_disallowed,
+    main_session_settings,
     with_cross_session_tools_denied,
 )
 from media_policies import MEDIA_POLICIES
@@ -2908,8 +2910,17 @@ def _build_specialist_options(
     max_turns: int | None = None,
     plan_out: "list | None" = None,
     task_id: "str | None" = None,
+    main: bool = False,
 ) -> ClaudeAgentOptions:
     """Build ClaudeAgentOptions for a Tier 2 specialist invocation.
+
+    ``main``: the build is for the specialist's main session, its own chat
+    with the configured operator (``Agent._build_specialist_session_options``
+    passes it, and nothing else does). A main is offered the tools that start
+    a sub-agent and write to another session, is not denied them, accepts
+    messages from other sessions, and its plugins are told what kind of
+    session they run in. Every other build (a delegated run, a pinned run, an
+    engagement, a job) keeps the sub-agent and cross-session clamps.
 
     ``task_id``: the task this build runs — a job's id, passed by its
     launcher; a delegated build's task is the delegation its run serves (the
@@ -3075,7 +3086,7 @@ def _build_specialist_options(
                 authz_hook=_authz_hook, protected=_protected, owner=_owner).items():
             resolved_hooks[_event] = [
                 *resolved_hooks.get(_event, []), *_matchers]
-        _broker_env = result_broker.broker_env(_client_id)
+        _broker_env = result_broker.broker_env(_client_id, main=main)
 
     agent_home = specialist_cwd(cfg)
 
@@ -3167,8 +3178,12 @@ def _build_specialist_options(
     # grants nothing at the CLI, so it does not keep it either.
     _bash_clamp = () if ("Bash" in cfg.tools.disallowed
                          or _cli_grants_bash(allowed_tools)) else ("Bash",)
-    disallowed_tools = _with_subagent_spawn_disallowed(
-        [*cfg.tools.disallowed, *_profile_denies, *_bash_clamp])
+    # A main keeps the tools that start a sub-agent and write to another
+    # session, whatever the role's own list denies; every other build is
+    # denied them in code.
+    _denied = [*cfg.tools.disallowed, *_profile_denies, *_bash_clamp]
+    disallowed_tools = (main_session_disallowed(_denied) if main
+                        else _with_subagent_spawn_disallowed(_denied))
     if _owner is not None and "ToolSearch" not in disallowed_tools:
         # #1220: with ToolSearch on the surface the pinned CLI defers every
         # MCP tool that is not alwaysLoad, and the pin denies the one
@@ -3224,10 +3239,10 @@ def _build_specialist_options(
         cli_path=CLAUDE_CLI_PATH,
         max_buffer_size=SDK_MAX_BUFFER_SIZE,
         system_prompt=resolved_system_prompt,
-        tools=builtin_tools(allowed_tools, skills=skills == "all"),
+        tools=builtin_tools(allowed_tools, skills=skills == "all", main=main),
         allowed_tools=allowed_tools,
         disallowed_tools=disallowed_tools,
-        settings=cli_session_settings(),
+        settings=main_session_settings() if main else cli_session_settings(),
         permission_mode=cfg.tools.permission_mode or "acceptEdits",
         max_turns=cfg.tools.max_turns if max_turns is None else max_turns,
         mcp_servers=mcp_servers if mcp_servers else {},

@@ -236,6 +236,19 @@ class HookMatcher:
 
 
 @dataclass
+class AgentDefinition:
+    """The definition of a sub-agent a session may start. ``agent.py`` imports
+    it at module scope and gives the session of a role's main one definition
+    (``ClaudeAgentOptions.agents``). The mock starts no sub-agent: it accepts
+    the definition and ignores it. The fields are the ones Casa sets, named
+    as the real SDK names them."""
+
+    description: str
+    prompt: str
+    background: bool | None = None
+
+
+@dataclass
 class ClaudeAgentOptions:
     model: str = ""
     effort: str | None = None
@@ -309,6 +322,10 @@ class ClaudeAgentOptions:
     # chosen id below, as the real CLI does.
     extra_args: dict[str, str | None] = field(default_factory=dict)
     session_id: str | None = None
+    # The session of a role's main carries one sub-agent definition
+    # (agent.Agent._as_main). The mock accepts and ignores it: its client
+    # starts no sub-agent.
+    agents: dict[str, Any] | None = None
 
 
 class ClaudeSDKClient:
@@ -484,6 +501,7 @@ def delete_session(session_id: str, directory: str | None = None) -> None:
 
 
 __all__ = [
+    "AgentDefinition",
     "AssistantMessage",
     "CLIConnectionError",
     "ClaudeAgentOptions",

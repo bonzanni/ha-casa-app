@@ -19,6 +19,7 @@ from types import MappingProxyType
 from typing import Any, Awaitable, Callable, Literal, Mapping
 
 from claude_agent_sdk import (
+    AgentDefinition,
     AssistantMessage,
     ClaudeAgentOptions,
     ProcessError,
@@ -53,9 +54,13 @@ from claude_runtime import (
     brief_cache_env,
     cli_session_settings,
     idle_past_cache,
+    main_extra_args,
+    main_session_disallowed,
+    main_session_settings,
     with_cross_session_tools_denied,
 )
 from config import AgentConfig, effort_for
+from role_tree import MainIdentity, has_chat, main_name
 from specialist_registry import CLOSING_MARKER, DelegationComplete
 from hooks import read_evidence_matchers, resolve_hooks
 from output_boundary import (
@@ -316,6 +321,24 @@ def _live_agent_directory() -> dict[str, str] | None:
     """
     from tools import agent_display_names
     return agent_display_names()
+
+
+def _live_role_map() -> Mapping[str, AgentConfig]:
+    """Every dispatchable agent's configuration by role, as it is now: a
+    reload replaces the map, so it is read at each use, never kept."""
+    import tools
+    return tools._agent_role_map
+
+
+# The whole prompt of a main's helper.
+_WORKER_PROMPT = "Do the piece of work you were given and report the result."
+
+
+async def _wake_colleague(role: str) -> str | None:
+    """What a main's hook awaits before a message goes to *role*'s main: the
+    reason that colleague cannot be reached, else ``None``. Every colleague
+    is taken as it is: one whose session is not running is not started."""
+    return None
 
 
 def _role_lookups(registry, live_names):
@@ -3588,11 +3611,24 @@ class Agent:
     async def _build_options(
         self, *, channel: str, channel_key: str,
         resume_sid: str | None,
+        main: MainIdentity | None = None,
     ) -> ClaudeAgentOptions:
         """Assemble the connect-time ClaudeAgentOptions for one conversation
         (spec §4.3 steps 2b–6). Extracted verbatim from _process so BOTH the
         pooled path (via the pool's build_options callback) and the bypass path
-        build identical options. Returns the stderr-wrapped options."""
+        build identical options. Returns the stderr-wrapped options.
+
+        *main* is who this conversation is when it is the role's main
+        (:meth:`_main_identity`), and ``None`` for every other conversation.
+        Only a main is offered the tools that start a helper and write to
+        another session, accepts messages from other sessions and carries a
+        name and a helper definition (:meth:`_as_main`); every other
+        conversation is built with the limits all sessions have."""
+        if main is not None and main.channel_key != channel_key:
+            # An identity names its session. One handed to the build of any
+            # other session is a caller's mistake, never a second main.
+            raise ValueError(
+                f"main identity {main.name!r} does not belong to this session")
         # #349: drop any budget stash a FAILED earlier attempt of this same
         # logical turn left behind — cleared at entry (not at the stash site
         # below) because the untrusted-webhook branch returns early and would
@@ -3681,7 +3717,7 @@ class Agent:
         if self._runs_specialist_session:
             return await self._build_specialist_session_options(
                 channel=channel, channel_key=channel_key,
-                resume_sid=resume_sid, memory_view=memory_view)
+                resume_sid=resume_sid, memory_view=memory_view, main=main)
 
         # 3. System prompt. For a resident, the base is the immutable compiled
         # projection selected for this surface (text/voice), with the memory
@@ -3834,7 +3870,8 @@ class Agent:
                     self.config.role, resolution, client_id=_client_id,
                     authz_hook=_authz_hook, protected=_protected).items():
                 hooks[_event] = [*hooks.get(_event, []), *_matchers]
-            _broker_env = result_broker.broker_env(_client_id)
+            _broker_env = result_broker.broker_env(
+                _client_id, main=main is not None)
 
         # #1038 §6.2: the read-evidence matchers — PostToolUse /
         # PostToolUseFailure on ``Read`` — record into the turn's scope whether
@@ -3890,6 +3927,7 @@ class Agent:
             "all" if getattr(self.config.tools, "skills", "all") == "all"
             else None
         )
+        _denied = [*self.config.tools.disallowed, *_profile_denies]
 
         options = ClaudeAgentOptions(
             model=self.config.model,
@@ -3897,13 +3935,17 @@ class Agent:
             cli_path=CLAUDE_CLI_PATH,
             max_buffer_size=SDK_MAX_BUFFER_SIZE,
             system_prompt=system_prompt,
-            tools=builtin_tools(allowed_tools, skills=skills == "all"),
+            tools=builtin_tools(allowed_tools, skills=skills == "all",
+                                main=main is not None),
             allowed_tools=allowed_tools,
             # Code-mandatory, whatever runtime.yaml says: the CLI's
-            # cross-session tools (claude_runtime.CROSS_SESSION_TOOLS).
-            disallowed_tools=with_cross_session_tools_denied(
-                [*self.config.tools.disallowed, *_profile_denies]),
-            settings=cli_session_settings(),
+            # cross-session tools (claude_runtime.CROSS_SESSION_TOOLS). A
+            # main alone keeps ``SendMessage`` and the sub-agent tools.
+            disallowed_tools=(
+                main_session_disallowed(_denied) if main is not None
+                else with_cross_session_tools_denied(_denied)),
+            settings=(main_session_settings() if main is not None
+                      else cli_session_settings()),
             permission_mode=self.config.tools.permission_mode or "acceptEdits",
             max_turns=self.config.tools.max_turns,
             mcp_servers=mcp_servers if mcp_servers else {},
@@ -3940,11 +3982,93 @@ class Agent:
             # — StreamEvents simply never arrive when this is False.
             include_partial_messages=(channel in _PARTIAL_CHANNELS),
         )
+        if main is not None:
+            options = self._as_main(options, main)
         return sdk_logging.with_stderr_callback(options, engagement_id=None)
+
+    def _main_identity(self, msg: BusMessage) -> MainIdentity | None:
+        """Who the main is that *msg*'s turn belongs to; ``None`` for every
+        turn that is not a main's.
+
+        A main is this agent's pooled Telegram conversation with the operator
+        Casa is configured with: a Telegram message that takes the pooled
+        path (a scheduled turn does not), whose chat is the operator's
+        private chat as configured now, for an agent that has a chat (a
+        resident on Telegram, a specialist that declares its own). His
+        summons in a group belongs to it (the turn's chat is his own; the
+        group is only where its answer is shown), and so does a turn Casa
+        itself starts in his chat. Voice, a webhook, a scheduled turn, a
+        friend's summons, a group chat and, with no operator configured,
+        every chat are not a main's.
+
+        The identity is the same for every turn of the session: its bot is
+        the agent's own (Casa's for an agent with none), whatever bot the
+        turn was born on."""
+        if msg.channel != "telegram" or msg.type == MessageType.SCHEDULED:
+            return None
+        if not has_chat(self.config):
+            return None
+        from authz_grants import _live_operator_identity
+        from channels.telegram_transport import telegram_transport
+        from channels.tg_address import EndpointNotReady
+        from ingress_identity import TELEGRAM_OPERATOR_CLEARANCE
+
+        live = _live_operator_identity()
+        transport = telegram_transport()
+        if live is None or transport is None:
+            return None
+        chat_id, person = live
+        raw_chat = msg.context.get("chat_id")
+        if str(raw_chat) != str(chat_id):
+            return None
+        role = self.config.role
+        try:
+            bot_id = transport.route_for(role)
+        except EndpointNotReady:
+            return None
+        if not isinstance(bot_id, int):
+            return None                      # the bot has no id yet
+        return MainIdentity(
+            role=role, role_id=self.config.role_id, person=person,
+            chat_id=chat_id, bot_id=bot_id,
+            clearance=TELEGRAM_OPERATOR_CLEARANCE,
+            channel_key=build_scoped_session_key("telegram", role, raw_chat),
+            name=main_name(role, person),
+        )
+
+    def _as_main(
+        self, options: ClaudeAgentOptions, main: MainIdentity,
+    ) -> ClaudeAgentOptions:
+        """*options* with what only a main's session carries: its name, by
+        which another main addresses it, and the echo of each message Casa
+        writes into it; its one helper definition, a sub-agent of this role
+        that runs in the background with the session's own tools, model and
+        skills; and the hook that checks whom the session writes to and what
+        a helper calls."""
+        from hooks import tree_matcher
+
+        hooks = dict(options.hooks or {})
+        hooks["PreToolUse"] = [
+            *hooks.get("PreToolUse", []),
+            tree_matcher(_live_role_map, _wake_colleague),
+        ]
+        display = (self.config.character.name or "").strip() or self.config.role
+        return dataclasses.replace(
+            options,
+            hooks=hooks,
+            extra_args={**(options.extra_args or {}),
+                        **main_extra_args(main.name)},
+            agents={f"{self.config.role}-worker": AgentDefinition(
+                description=(f"{display}'s helper: one piece of {display}'s "
+                             "work, done in the background."),
+                prompt=_WORKER_PROMPT,
+                background=True,
+            )},
+        )
 
     async def _build_specialist_session_options(
         self, *, channel: str, channel_key: str, resume_sid: str | None,
-        memory_view: Any,
+        memory_view: Any, main: MainIdentity | None = None,
     ) -> ClaudeAgentOptions:
         """The connect-time options of a specialist's own conversation.
 
@@ -3960,14 +4084,18 @@ class Agent:
         read-evidence hooks, the resume of its session and the tool surfaces
         its resume decision gated on — and then the session's extras (the
         long-run compaction window, its pad), as a task applies them. A new
-        session starts a new pad: the pad lives as long as its session."""
+        session starts a new pad: the pad lives as long as its session.
+
+        *main*: as for :meth:`_build_options`. The specialist's builder gives
+        a main its tools, its denials, its settings and its plugins' mark;
+        its name, helper definition and hook are added here."""
         import specialist_session
         import tools as tools_mod
 
         resolution = await self._get_plugin_resolution()
         options = await asyncio.to_thread(functools.partial(
             tools_mod._build_specialist_options, self.config,
-            resolution=resolution))
+            resolution=resolution, main=main is not None))
 
         memory_block = memory_view.text if memory_view is not None else ""
         base = options.system_prompt if isinstance(options.system_prompt, str) \
@@ -4001,6 +4129,8 @@ class Agent:
             options = extras.apply(options)
             if extras.pad is not None:
                 self._pad_keys.add(channel_key)
+        if main is not None:
+            options = self._as_main(options, main)
         return sdk_logging.with_stderr_callback(options, engagement_id=None)
 
     def _make_on_message(

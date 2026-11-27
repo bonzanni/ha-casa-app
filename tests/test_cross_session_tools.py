@@ -478,6 +478,29 @@ EXPECTED_SITES = {
 # sub-agent clamp, which the sweep separately requires to return the helper.
 _DENY_CALLS = {"with_cross_session_tools_denied", "_with_subagent_spawn_disallowed"}
 
+# The two builders of an agent's own chat, and the test that builds a main
+# through each. Only at these sites, and only as the branch the builder's
+# ``main`` parameter selects, may ``disallowed_tools`` and ``settings`` come
+# from the main-session variants: ``<variant>(...) if main ... else <the
+# call every other session gets>``. The other branch is checked as before.
+MAIN_SITES = {
+    ("agent.py", "Agent._build_options"):
+        "test_main_session_options.py::test_a_main_may_send_and_start_helpers",
+    ("tools.py", "_build_specialist_options"):
+        "test_main_session_options.py::test_a_specialists_main_too",
+}
+_MAIN_TESTS = {"main", "main is not None"}
+
+
+def _every_other_session(expr, site, main_call):
+    """*expr*, or the branch of it every session that is not a main takes,
+    when *site* is a chat builder and *expr* chooses *main_call* for a main."""
+    if (site in MAIN_SITES and isinstance(expr, ast.IfExp)
+            and ast.unparse(expr.test) in _MAIN_TESTS
+            and _call_name(expr.body) == main_call):
+        return expr.orelse
+    return expr
+
 
 def _call_name(node) -> str | None:
     if isinstance(node, ast.Call):
@@ -508,10 +531,15 @@ def _sites(tree):
     yield from walk(tree, [], None)
 
 
-def _denial_problem(fn, expr) -> str | None:
-    """None when *expr* (a site's disallowed_tools value) is built by a deny
-    call, directly or through a local name every binding of which is one."""
-    if _call_name(expr) in _DENY_CALLS:
+def _denial_problem(fn, expr, site) -> str | None:
+    """None when *expr* (the disallowed_tools value of the construction at
+    *site*) is built by a deny call, directly or through a local name every
+    binding of which is one."""
+    def _denies(value) -> bool:
+        return _call_name(_every_other_session(
+            value, site, "main_session_disallowed")) in _DENY_CALLS
+
+    if _denies(expr):
         return None
     if isinstance(expr, ast.Name) and fn is not None:
         bindings = []
@@ -526,7 +554,7 @@ def _denial_problem(fn, expr) -> str | None:
                     bindings.append(
                         node.value if not isinstance(node, ast.AugAssign)
                         else None)
-        if bindings and all(_call_name(b) in _DENY_CALLS for b in bindings):
+        if bindings and all(_denies(b) for b in bindings):
             return None
         return f"name {expr.id!r} has a binding that is not a deny call"
     return f"expression {ast.unparse(expr)!r} is not a deny call"
@@ -538,6 +566,8 @@ def test_every_production_claude_options_passes_denial_and_settings():
     sub-agent clamp that returns it) and ``settings`` by
     ``cli_session_settings``. Presence of the keywords is not enough:
     ``ClaudeAgentOptions(disallowed_tools=[], settings=...)`` fails here.
+    The two chat builders (``MAIN_SITES``) may choose the main-session
+    variants on their ``main`` branch; nowhere else is a variant accepted.
     Each site also names its built-in tools: ``tools`` is an empty list or
     ``builtin_tools(...)``, never left to the CLI's default set."""
     observed: dict[tuple[str, str], int] = {}
@@ -553,10 +583,12 @@ def test_every_production_claude_options_passes_denial_and_settings():
             if "disallowed_tools" not in kws:
                 problems.append(f"{where}: no disallowed_tools")
             else:
-                why = _denial_problem(fn, kws["disallowed_tools"])
+                why = _denial_problem(fn, kws["disallowed_tools"], key)
                 if why:
                     problems.append(f"{where}: {why}")
-            if _call_name(kws.get("settings")) != "cli_session_settings":
+            if _call_name(_every_other_session(
+                    kws.get("settings"), key,
+                    "main_session_settings")) != "cli_session_settings":
                 problems.append(f"{where}: settings is not cli_session_settings(...)")
             built_in = kws.get("tools")
             if not (_call_name(built_in) == "builtin_tools"
@@ -564,6 +596,7 @@ def test_every_production_claude_options_passes_denial_and_settings():
                 problems.append(
                     f"{where}: tools is neither [] nor builtin_tools(...)")
 
+    assert set(MAIN_SITES) <= set(EXPECTED_SITES)
     assert observed == {k: 1 for k in EXPECTED_SITES}, (
         "ClaudeAgentOptions construction sites changed — new, moved, "
         f"duplicated or removed: {sorted(set(observed) ^ set(EXPECTED_SITES))}"

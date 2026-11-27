@@ -15,7 +15,7 @@ import os
 import re
 import shlex
 from pathlib import Path, PurePosixPath
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Mapping
 
 
 _logger = logging.getLogger(__name__)
@@ -1052,6 +1052,75 @@ def guest_pin_matcher(allowed: frozenset[str]):
         if name in names:
             return {}
         return _deny(f"{name} is not available here")
+
+    return HookMatcher(matcher=None, hooks=[_hook])
+
+
+_TREE_INTERNAL_DENY = (
+    "This call could not be checked, so it was not made. Try it again."
+)
+
+
+def tree_matcher(
+    role_map: Callable[[], Mapping[str, Any]],
+    wake: Callable[[str], Awaitable[str | None]],
+):
+    """The PreToolUse matcher of a role's main session (``role_tree``): the
+    check on whom the session writes to, and the rule for what a sub-agent of
+    it calls. It sees every call (``matcher=None``).
+
+    The hook acts only in the task that reads a main's stream, where
+    ``role_tree.tree_var`` is bound; anywhere else it answers ``{}``.
+
+    - A call that carries ``agent_id`` was made by one of the main's
+      sub-agents: ``role_tree.worker_call_refusal`` decides it.
+    - ``SendMessage``, from the main or from a sub-agent:
+      ``role_tree.recipient_refusal`` decides the recipient, against the role
+      map *role_map* returns at the call. When the recipient is another
+      role's main, ``await wake(role)`` first makes sure it is there to take
+      the message; the text it returns, if any, is the reason the message is
+      not sent.
+
+    A refusal is a deny carrying its reason. A failure in here denies too: an
+    exception that escaped would reach the CLI as an error, not as a deny."""
+    from claude_agent_sdk import HookMatcher
+    import role_tree
+
+    async def _hook(input_data: dict[str, Any], tool_use_id: str | None,
+                    context: dict[str, Any]) -> dict[str, Any]:
+        try:
+            binding = role_tree.tree_var.get()
+            if binding is None:
+                return {}
+            tool_name = str(input_data.get("tool_name") or "")
+            caller = input_data.get("agent_id")
+            agent_id = str(caller) if caller else None
+            if agent_id is not None:
+                reason = role_tree.worker_call_refusal(tool_name)
+                if reason is not None:
+                    return _deny(reason)
+            if tool_name != "SendMessage":
+                return {}
+            tool_input = input_data.get("tool_input")
+            if not isinstance(tool_input, dict):
+                tool_input = {}
+            reason = role_tree.recipient_refusal(
+                binding.identity, tool_input, agent_id=agent_id,
+                role_map=role_map())
+            if reason is not None:
+                return _deny(reason)
+            to = tool_input.get("to")
+            colleague = role_tree.parse_main_name(to) if isinstance(to, str) else None
+            if colleague is not None:
+                reason = await wake(colleague[0])
+                if reason is not None:
+                    return _deny(reason)
+            return {}
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 — fail closed, as the other guards do
+            _logger.exception("tree hook failed; denying the call")
+            return _deny(_TREE_INTERNAL_DENY)
 
     return HookMatcher(matcher=None, hooks=[_hook])
 
