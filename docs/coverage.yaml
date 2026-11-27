@@ -565,6 +565,8 @@
   doc: architecture/configurator-approvals.md
 - item: tool:specialist_rollback
   doc: architecture/plugin-mutation-tools.md
+- item: tool:specialist_set_delegates
+  doc: architecture/tools-interface.md
 - item: tool:specialist_uninstall
   doc: architecture/plugin-mutation-tools.md
 - item: tool:specialist_upgrade

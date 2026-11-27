@@ -542,6 +542,7 @@ NOT_A_DELIVERY = {
     "tools.py::specialist_install_inspect",
     "tools.py::specialist_install_request_approval",
     "tools.py::specialist_rollback",
+    "tools.py::specialist_set_delegates",
     "tools.py::specialist_uninstall",
     "tools.py::specialist_upgrade",
     "tools.py::start_job",

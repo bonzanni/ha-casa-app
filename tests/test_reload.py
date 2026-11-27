@@ -3036,7 +3036,8 @@ class TestOverlayConsumptionRetry:
 
         monkeypatch.setattr(reload_mod, "_specialist_roles_dir", _fake_roles_dir)
 
-        def _flaky_load(agent_dir, *, policies, roles_dir, binding_commit=True):
+        def _flaky_load(agent_dir, *, policies, roles_dir, binding_commit=True,
+                        specialists_root=None):
             calls["load"] += 1
             if calls["load"] == 1:
                 raise ValueError("simulated stale-overlay checksum mismatch")
@@ -3045,7 +3046,8 @@ class TestOverlayConsumptionRetry:
         monkeypatch.setattr(agent_loader, "load_agent_from_dir", _flaky_load)
 
         cfg, roles_dir = await reload_mod._load_agent_with_overlay_retry(
-            SimpleNamespace(), "agents/mtg", policies=None, tier="specialist")
+            SimpleNamespace(config_dir=str(tmp_path)), "agents/mtg", policies=None,
+            tier="specialist")
 
         # The overlay was REBUILT (second resolve) and the returned roles_dir
         # is the one the successful load actually consumed.
@@ -3065,7 +3067,8 @@ class TestOverlayConsumptionRetry:
         monkeypatch.setattr(reload_mod, "_specialist_roles_dir", _fake_roles_dir)
         calls = {"load": 0}
 
-        def _always_broken(agent_dir, *, policies, roles_dir, binding_commit=True):
+        def _always_broken(agent_dir, *, policies, roles_dir, binding_commit=True,
+                           specialists_root=None):
             calls["load"] += 1
             raise ValueError("genuinely broken component")
 
@@ -3073,7 +3076,8 @@ class TestOverlayConsumptionRetry:
 
         with pytest.raises(ValueError, match="genuinely broken"):
             await reload_mod._load_agent_with_overlay_retry(
-                SimpleNamespace(), "agents/mtg", policies=None, tier="specialist")
+                SimpleNamespace(config_dir=str(tmp_path)), "agents/mtg", policies=None,
+                tier="specialist")
         assert calls["load"] == 2  # exactly one retry, then surfaced
 
     async def test_resident_load_error_is_not_retried(self, monkeypatch):

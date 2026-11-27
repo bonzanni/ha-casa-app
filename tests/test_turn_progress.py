@@ -480,6 +480,7 @@ def _label(tool: str, args: dict | None = None) -> str | None:
     ("specialist_upgrade", {"slug": "finance"}, "Update Alex"),
     ("specialist_rollback", {"slug": "finance"}, "Put Alex back as it was"),
     ("specialist_uninstall", {"slug": "finance"}, "Remove Alex"),
+    ("specialist_set_delegates", {"slug": "finance"}, "Set who Alex can ask"),
     ("persona_install_commit", {}, "Add the personality"),
     ("persona_apply", {}, "Change the personality"),
     ("resident_persona_swap", {}, "Change the personality"),
@@ -593,8 +594,9 @@ def _tool_names_in_table() -> list[str]:
         "config_trigger_upsert", "config_trigger_delete",
         "specialist_install_request_approval", "specialist_install_commit",
         "specialist_upgrade", "specialist_rollback", "specialist_uninstall",
-        "persona_install_commit", "persona_apply", "resident_persona_swap",
-        "resident_persona_reset", "persona_remove", "persona_prune",
+        "specialist_set_delegates", "persona_install_commit", "persona_apply",
+        "resident_persona_swap", "resident_persona_reset", "persona_remove",
+        "persona_prune",
     ]
 
 

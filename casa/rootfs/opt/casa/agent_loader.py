@@ -1100,9 +1100,12 @@ def _compose_prompt(
     parts.append(_render_voice_section(cfg.voice))
     parts.append(_render_response_shape_section(cfg.response_shape))
 
-    deleg_section = _render_delegates_section(cfg.delegates)
-    if deleg_section:
-        parts.append(deleg_section)
+    # The section tells the agent to call the delegate tool, so only an agent
+    # that holds it gets one: a specialist's list never comes with that tool.
+    if _DELEGATE_MCP_TOOL in cfg.tools.allowed:
+        deleg_section = _render_delegates_section(cfg.delegates)
+        if deleg_section:
+            parts.append(deleg_section)
 
     if cfg.disclosure is not None:
         if policies is None:
@@ -1133,10 +1136,44 @@ def _resident_bindings_root(bindings_dir: str | None) -> Path:
     )
 
 
+def specialist_delegates_path(
+    slug: str, *, specialists_root: Path = Path("/config/specialists"),
+) -> Path:
+    """Where an installed specialist's list of the colleagues it may ask is
+    kept: ``<specialists_root>/<slug>/delegates.yaml``, beside its install.
+
+    Not in the folder the loader reads for it: that folder is rebuilt from
+    the installed package and anything extra in it is deleted. The install
+    folder survives a rebuild, a reload and an upgrade, and goes with the
+    uninstall. Raises ``ValueError`` for a name that is not a specialist slug,
+    so no caller can join a path out of the tree."""
+    from specialist_component import is_valid_slug
+    if not is_valid_slug(slug):
+        raise ValueError(f"invalid specialist slug {slug!r}")
+    return specialists_root / slug / "delegates.yaml"
+
+
+def store_specialist_delegates(
+    slug: str, entries: Any, *, specialists_root: Path = Path("/config/specialists"),
+) -> None:
+    """Keep *entries* as *slug*'s list at ``specialist_delegates_path``:
+    written atomically, or removed when the list is empty. Raises
+    ``LoadError`` for a list the schema refuses, before anything is written."""
+    from atomic_io import atomic_write_text
+    path = specialist_delegates_path(slug, specialists_root=specialists_root)
+    doc = {"schema_version": 1, "delegates": entries}
+    _validate(doc, "delegates", str(path))
+    if entries:
+        atomic_write_text(path, yaml.safe_dump(doc, sort_keys=False, allow_unicode=True))
+    else:
+        path.unlink(missing_ok=True)
+
+
 def load_agent_from_dir(
     agent_dir: str, *, policies: PolicyLibrary | None,
     roles_dir: str | None = None, bindings_dir: str | None = None,
     binding_commit: bool = True,
+    specialists_root: Path = Path("/config/specialists"),
 ) -> AgentConfig:
     """Load one agent directory. Strict: every error raises LoadError.
 
@@ -1156,6 +1193,10 @@ def load_agent_from_dir(
     validation-only: the full candidate validation runs, but no InstanceDir
     state is written — ``validate_config_repo``'s boot-parity replay must
     never activate a staged persona swap as a side effect of validating.
+
+    ``specialists_root`` is the installed specialists' tree: a specialist's
+    binding and its list of colleagues (``specialist_delegates_path``) are
+    read from it.
     """
     if not os.path.isdir(agent_dir):
         raise LoadError(f"not a directory: {agent_dir}")
@@ -1221,8 +1262,14 @@ def load_agent_from_dir(
         _validate(disc_data, "disclosure", disc_path)
         cfg.disclosure = _build_disclosure(disc_data)
 
-    # delegates.yaml — optional, resident only.
-    deleg_path = os.path.join(agent_dir, "delegates.yaml")
+    # delegates.yaml — optional. A resident keeps it in its own folder (the
+    # file-set check forbids it in a specialist's); a specialist's is kept
+    # beside its install, set by the configurator's typed tool.
+    if tier == "specialist":
+        deleg_path = str(specialist_delegates_path(
+            role_from_path, specialists_root=specialists_root))
+    else:
+        deleg_path = os.path.join(agent_dir, "delegates.yaml")
     if os.path.exists(deleg_path):
         deleg_data = _read_yaml(deleg_path)
         _validate(deleg_data, "delegates", deleg_path)
@@ -1245,9 +1292,11 @@ def load_agent_from_dir(
         _validate(hooks_data, "hooks", hooks_path)
         cfg.hooks = _build_hooks(hooks_data)
 
-    # Delegation-tool invariant: if delegates is non-empty, the MCP
-    # tool must be whitelisted by runtime.tools.allowed.
-    if cfg.delegates and _DELEGATE_MCP_TOOL not in cfg.tools.allowed:
+    # Delegation-tool invariant: if a resident's delegates is non-empty, the
+    # MCP tool must be whitelisted by runtime.tools.allowed. A specialist's
+    # list names the colleagues it may ask; it never holds that tool.
+    if (tier != "specialist" and cfg.delegates
+            and _DELEGATE_MCP_TOOL not in cfg.tools.allowed):
         raise LoadError(
             f"agent {role_from_path!r}: delegates.yaml is non-empty but "
             f"runtime.yaml tools.allowed is missing "
@@ -1298,8 +1347,8 @@ def load_agent_from_dir(
         # ``binding_commit=False``) must be told, exactly as the resident
         # arm above is, or a report path would write binding state.
         try:
-            activate_binding_for_config(  # production root: the function's own default
-                cfg, commit=binding_commit)
+            activate_binding_for_config(
+                cfg, specialists_root=specialists_root, commit=binding_commit)
         except (ValueError, OSError) as exc:
             raise LoadError(
                 f"agent {role_from_path!r}: specialist binding activation failed: {exc}"
@@ -1565,6 +1614,7 @@ def load_all_agents(
 def load_all_specialists(
     specialists_dir: str, *, roles_dir: str | None = None,
     binding_commit: bool = True,
+    specialists_root: Path = Path("/config/specialists"),
 ) -> tuple[dict[str, AgentConfig], list[tuple[str, str]]]:
     """Walk *specialists_dir* for specialist directories.
 
@@ -1575,6 +1625,9 @@ def load_all_specialists(
     ``False`` is the validation-only replay, which re-derives a stale
     specialist binding in memory and writes nothing; the registry's boot and
     reload loads keep the default and let the activation rewrite the tuple.
+
+    ``specialists_root`` — forwarded to every ``load_agent_from_dir``: the
+    installed specialists' tree, where each one's binding and list live.
 
     Returns ``(found, failed)``:
       * ``found`` — ``{role: AgentConfig}`` for valid specialists.
@@ -1607,7 +1660,8 @@ def load_all_specialists(
             )
         try:
             cfg = load_agent_from_dir(
-                path, policies=None, roles_dir=roles_dir, binding_commit=binding_commit)
+                path, policies=None, roles_dir=roles_dir, binding_commit=binding_commit,
+                specialists_root=specialists_root)
         except (LoadError, ValueError, OSError) as exc:
             # #338: broader than LoadError by necessity — load_agent_from_dir
             # raises raw ValueError subclasses on schema-valid input too

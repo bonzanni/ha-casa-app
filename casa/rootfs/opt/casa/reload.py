@@ -648,17 +648,23 @@ async def _load_agent_with_overlay_retry(runtime: Any, agent_dir: str, *,
         tier == "resident" and os.path.basename(agent_dir) in runtime.role_configs
     )
     roles_dir = await _specialist_roles_dir(runtime) if tier == "specialist" else None
+    # A specialist's binding and list are read from the installed tree under
+    # the runtime's own config root, like every other root this module uses.
+    tree = ({"specialists_root": Path(runtime.config_dir) / "specialists"}
+            if tier == "specialist" else {})
     try:
         cfg = await asyncio.to_thread(
             agent_loader.load_agent_from_dir, agent_dir,
-            policies=policies, roles_dir=roles_dir, binding_commit=binding_commit)
+            policies=policies, roles_dir=roles_dir, binding_commit=binding_commit,
+            **tree)
     except Exception:  # noqa: BLE001 — retried once for specialists, then re-raised
         if tier != "specialist":
             raise
         roles_dir = await _specialist_roles_dir(runtime)
         cfg = await asyncio.to_thread(
             agent_loader.load_agent_from_dir, agent_dir,
-            policies=policies, roles_dir=roles_dir, binding_commit=binding_commit)
+            policies=policies, roles_dir=roles_dir, binding_commit=binding_commit,
+            **tree)
     return cfg, roles_dir
 
 

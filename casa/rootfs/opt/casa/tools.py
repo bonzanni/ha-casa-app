@@ -17237,6 +17237,79 @@ async def specialist_uninstall(args: dict) -> dict:
 
 
 @tool(
+    "specialist_set_delegates",
+    "Set the colleagues an installed specialist may ask for help. Each entry "
+    "names an agent by its role (agent), what it helps with (purpose) and when "
+    "to ask it (when). The list you pass replaces the specialist's whole list; "
+    "an empty list removes it. Casa checks every name, keeps the list beside "
+    "the specialist's install and reloads the specialist, so the change is live "
+    "when this returns and needs no commit. Restricted to the configurator "
+    "executor role.",
+    {"type": "object", "properties": {
+        "slug": {"type": "string"},
+        "delegates": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"agent": {"type": "string"},
+                           "purpose": {"type": "string"},
+                           "when": {"type": "string"}},
+            "required": ["agent", "purpose", "when"]}}},
+     "required": ["slug", "delegates"]},
+)
+async def specialist_set_delegates(args: dict) -> dict:
+    caller = _effective_caller_role()
+    if caller not in _PRIVILEGED_CONFIG_ROLES:
+        return _refuse_unprivileged("specialist_set_delegates", caller)
+
+    import agent as agent_mod
+    import agent_loader
+    runtime = getattr(agent_mod, "active_runtime", None)
+    if runtime is None:
+        return _result({"status": "error", "kind": "not_initialized",
+                        "message": "CasaRuntime not bound - boot ordering bug"})
+
+    slug = args.get("slug")
+    cfg = _agent_role_map.get(slug) if isinstance(slug, str) else None
+    root = Path(runtime.config_dir) / "specialists"
+    if getattr(cfg, "kind", None) != "specialist" or not (root / slug).is_dir():
+        return _result({"status": "error", "kind": "not_a_specialist",
+                        "message": f"{slug!r} is not an installed specialist."})
+    entries = args.get("delegates")
+    path = agent_loader.specialist_delegates_path(slug, specialists_root=root)
+    try:
+        agent_loader._validate({"schema_version": 1, "delegates": entries},
+                               "delegates", str(path))
+    except agent_loader.LoadError as exc:
+        return _result({"status": "error", "kind": "invalid_list",
+                        "message": str(exc)})
+    named = [e["agent"] for e in entries]
+    unknown = [name for name in named if name == slug or name not in _agent_role_map]
+    if unknown:
+        colleagues = sorted(r for r in _agent_role_map if r != slug)
+        return _result({
+            "status": "error", "kind": "unknown_agent",
+            "message": (f"Not a colleague {slug} can have: {', '.join(unknown)}. "
+                        f"It may list: {', '.join(colleagues) or 'nobody yet'}."),
+        })
+
+    # Casa writes the file itself, beside the install; no agent is given a
+    # path it can write there.
+    try:
+        await asyncio.to_thread(agent_loader.store_specialist_delegates, slug,
+                                entries, specialists_root=root)
+    except OSError as exc:
+        return _result({"status": "error", "kind": "write_failed",
+                        "message": f"The list was not saved: {exc}"})
+    reload = await _run_reload("agent", runtime=runtime, role=slug)
+    out = {"status": "ok", "slug": slug, "delegates": named, "reload": reload}
+    if reload.get("status") != "ok":
+        out["warning"] = (
+            "The list is saved, but the reload did not succeed, so it is not "
+            "live yet. Read the reload's kind and message, then retry with "
+            f"casa_reload(scope='agent', role='{slug}').")
+    return _result(out)
+
+
+@tool(
     "persona_install_inspect",
     "Fetch a persona-only repository for inspection (non-persistent staging). ref may be a tag, a "
     "sha, a branch, or the literal 'latest' — the newest published release tag, reported back as "
@@ -20768,6 +20841,8 @@ CASA_TOOLS: tuple = (
     specialist_upgrade,
     specialist_rollback,
     specialist_uninstall,
+    specialist_set_delegates,      # a specialist's list of colleagues, kept
+                                   # beside its install
     # Personality Phase A, Plan 2 Task N1d — configurator-only bare-persona
     # repo install/apply tools.
     persona_install_inspect,
