@@ -7888,7 +7888,10 @@ async def start_job(args: dict) -> dict:
                   if k not in ("_delegation_id", "_delegated_session_id",
                                TASK_DELIVERY_KEY)}
     else:
-        delegates = [d.agent for d in (getattr(cfg, "delegates", None) or [])]
+        # A specialist's list names the colleagues it may ask; it never makes
+        # their jobs startable from the specialist.
+        delegates = ([] if getattr(cfg, "kind", "") == "specialist"
+                     else [d.agent for d in (getattr(cfg, "delegates", None) or [])])
         host = background_jobs.find_job_host(args.get("job", ""), caller, delegates)
     if host is None:
         names = [h.decl.qualified_name for h in (

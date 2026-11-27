@@ -236,3 +236,56 @@ async def test_set_delegates_writes_validates_and_reloads(tmp_path, monkeypatch)
     assert (out["status"], out["reload"]["status"]) == ("ok", "ok"), out
     assert not path.exists()
     assert runtime.agents[SLUG].config.delegates == []
+
+
+def _tree(root: Path) -> dict:
+    """Every entry under *root* with its bytes (files) or kind."""
+    return {str(p.relative_to(root)): (p.read_bytes() if p.is_file() and not p.is_symlink()
+                                       else os.readlink(p) if p.is_symlink() else "dir")
+            for p in sorted(root.rglob("*"))}
+
+
+@pytest.fixture
+def installed(tmp_path, monkeypatch):
+    """The test specialist installed under a config root the tool sees, with
+    a role map holding it, a resident and the configurator."""
+    import agent as agent_mod
+    import tools
+    config_dir = tmp_path / "config"
+    specialists_dir, asd = _install(config_dir)
+    roles_dir = current_specialist_roles_dir(
+        specialists_dir=specialists_dir, agents_specialists_dir=asd)
+    monkeypatch.setattr(agent_mod, "active_runtime",
+                        SimpleNamespace(config_dir=str(config_dir)), raising=False)
+    monkeypatch.setattr(tools, "_agent_role_map", {
+        "assistant": SimpleNamespace(kind="resident"),
+        "configurator": SimpleNamespace(kind="executor"),
+        SLUG: _load(specialists_dir, asd, roles_dir)})
+    return tmp_path
+
+
+@pytest.mark.parametrize("slug", [
+    "ghost", "assistant", "configurator", "../assistant", "a/b",
+    "/config/specialists/mtg", "", 7, None])
+async def test_the_tool_refuses_what_is_not_an_installed_specialist(installed, slug) -> None:
+    if slug == "/config/specialists/mtg":
+        slug = str(installed / "config" / "specialists" / SLUG)
+    before = _tree(installed)
+
+    out = await _call("configurator", {"slug": slug, "delegates": [BUTLER]})
+
+    assert (out["status"], out["kind"]) == ("error", "not_a_specialist")
+    assert _tree(installed) == before
+
+
+@pytest.mark.parametrize("entries", [
+    [{"agent": "assistant", "purpose": "p"}],
+    ["assistant"],
+])
+async def test_the_tool_refuses_a_list_the_schema_refuses(installed, entries) -> None:
+    before = _tree(installed)
+
+    out = await _call("configurator", {"slug": SLUG, "delegates": entries})
+
+    assert (out["status"], out["kind"]) == ("error", "invalid_list")
+    assert _tree(installed) == before
