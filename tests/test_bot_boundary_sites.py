@@ -236,6 +236,7 @@ ORIGIN_SITES = {
     ("origin-builders", "reminders.py", "sweep_reminders"): (3, FRESH, "test_fresh_routes.py::test_a_swept_reminder_is_born_with_route_for_its_role"),
     ("origin-builders", "own_voice_lifecycle.py", "TelegramHost.post_ask"): (1, PRE_POST, "test_own_voice_invariants.py::test_casas_ask_card_before_casas_bot_has_an_id_registers_and_posts_nothing"),
     ("origin-builders", "result_broker.py", "_post_proposal"): (1, PRE_POST, "test_plugin_identities.py::test_before_casas_bot_has_an_id_nothing_is_keyed_stored_or_posted"),
+    ("origin-builders", "role_tree.py", "note_message"): (3, FRESH, "test_role_tree.py::test_a_note_is_a_turn_in_the_mains_own_conversation"),
     ("origin-builders", "scheduled_asks.py", "broker_meta"): (1, DERIVED, "scheduled_ask_meta"),
     ("origin-builders", "specialist_limits.py", "<module>"): (1, NOISE, "a docstring"),
     ("origin-builders", "stored_call_settler.py", "_pinned_origin"): (2, INBOUND, "test_stored_call_tap.py::test_a_tap_turn_runs_and_replies_on_the_bot_that_received_it"),
@@ -563,6 +564,7 @@ IDENTITY_SITE_HITS = {
         "make_plugin_admission_hook": 1,
     },
     "role_artifact.py": {"RoleArtifactSource": 1},
+    "role_tree.py": {"MainIdentity": 2},
     "role_slot.py": {"normalize_role_for_checksum": 1},
     "run_admission.py": {
         "<module>": 1, "Confirmation": 2, "Confirmations.__init__": 1,
@@ -762,6 +764,7 @@ IDENTITY_FUNCTIONS = {
     ("result_broker.py", "_post_proposal"): (NOISE, "a call's arguments"),
     ("result_broker.py", "broker_matchers"): (NOISE, "a signature"),
     ("result_broker.py", "make_plugin_admission_hook"): (NOISE, "a signature"),
+    ("role_tree.py", "MainIdentity"): (NOISE, "an identity's fields"),
     ("run_admission.py", "<module>"): (RULE_K, _IDS + "test_an_equal_request_key_on_two_bots_"
                                                      "is_two_requests"),
     ("run_admission.py", "Confirmation"): (RULE_K, _IDS + "test_an_equal_request_key_on_two_"
@@ -923,6 +926,7 @@ ROUTE_READERS = {
     ("provenance.py", "<module>"): (2, ROUTE, "the route key and the helper that carries it"),
     ("provenance.py", "carry_route"): (2, ROUTE, "the route key and the helper that carries it"),
     ("reminders.py", "_fresh_route"): (2, ROUTE, "stamped where a reminder turn is born"),
+    ("role_tree.py", "note_message"): (1, ROUTE, "stamped where Casa's own line into an agent's conversation is born: the bot of that conversation"),
     ("stored_call_settler.py", "_pinned_origin"): (1, ROUTE, "stamped with the bot that delivered the card and received the tap"),
     ("configurator_continue.py", "_launch_origin"): (1, ROUTE, "Casa's own route: the continuation is a turn of the resident's chat on Casa's bot"),
     ("stored_call_settler.py", "handle_tap"): (1, ROUTE, "stamped with the receiving endpoint's bot"),
@@ -1012,6 +1016,7 @@ BOT_ID_READS = {
     ("plugin_stop.py", "visible_confirmation"): (1, FIELD, "the confirmation's own bot"),
     ("result_broker.py", "label_at"): (1, FIELD, "the address's own bot"),
     ("result_broker.py", "_post_proposal"): (1, PRE_POST, "test_endpoint_isolation.py::test_a_proposal_naming_bot_111_is_refused_on_222"),
+    ("role_tree.py", "note_message"): (1, FIELD, "the identity's own bot"),
     ("run_admission.py", "Confirmations.by_key"): (1, FIELD, "the confirmation's own bot"),
     ("run_admission.py", "Confirmations.open_cards"): (1, FIELD, "the confirmation's own bot"),
     ("run_admission.py", "_spawn_status_card._post"): (1, POST_TIME, "the run card, once posted"),

@@ -158,6 +158,46 @@ class SystemMessage:
     data: dict[str, Any] = field(default_factory=dict)
 
 
+# The lifecycle frames of a background task. ``role_tree.py`` imports them at
+# module scope, so the mock must export them even though the mock client
+# starts no background task and never emits one. Field shapes mirror the real
+# SDK's (each a ``SystemMessage`` with the task's own fields beside it).
+TERMINAL_TASK_STATUSES: frozenset[str] = frozenset(
+    {"completed", "failed", "stopped", "killed"}
+)
+
+
+@dataclass
+class TaskStartedMessage(SystemMessage):
+    task_id: str = ""
+    description: str = ""
+    uuid: str = ""
+    session_id: str = ""
+    tool_use_id: str | None = None
+    task_type: str | None = None
+
+
+@dataclass
+class TaskNotificationMessage(SystemMessage):
+    task_id: str = ""
+    status: str = ""
+    output_file: str = ""
+    summary: str = ""
+    uuid: str = ""
+    session_id: str = ""
+    tool_use_id: str | None = None
+    usage: dict[str, Any] | None = None
+
+
+@dataclass
+class TaskUpdatedMessage(SystemMessage):
+    task_id: str = ""
+    patch: dict[str, Any] = field(default_factory=dict)
+    status: str | None = None
+    session_id: str | None = None
+    uuid: str | None = None
+
+
 @dataclass
 class StreamEvent:
     """v0.67.0 voice partial streaming — agent.py imports this at module
@@ -456,6 +496,10 @@ __all__ = [
     "SessionMessage",
     "StreamEvent",
     "SystemMessage",
+    "TERMINAL_TASK_STATUSES",
+    "TaskNotificationMessage",
+    "TaskStartedMessage",
+    "TaskUpdatedMessage",
     "TextBlock",
     "ToolResultBlock",
     "ToolUseBlock",

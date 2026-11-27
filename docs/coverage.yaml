@@ -293,6 +293,8 @@
   doc: architecture/personality.md
 - item: casa/rootfs/opt/casa/role_slot.py
   doc: architecture/personality.md
+- item: casa/rootfs/opt/casa/role_tree.py
+  excluded: "nothing calls this module yet, so it changes no behaviour a document could describe"
 - item: casa/rootfs/opt/casa/runtime.py
   doc: architecture/overview.md
 - item: casa/rootfs/opt/casa/scratchpad.py
