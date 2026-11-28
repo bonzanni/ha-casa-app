@@ -339,10 +339,6 @@ def _live_role_map() -> Mapping[str, AgentConfig]:
     return tools._agent_role_map
 
 
-# The whole prompt of a main's helper.
-_WORKER_PROMPT = "Do the piece of work you were given and report the result."
-
-
 #: How often a main that was woken is looked at until it is connected.
 _WAKE_POLL_S = 0.1
 
@@ -592,20 +588,42 @@ class PromptSurface:
     session's prompt (its memory view, its channel context) is written for
     one reader, so a turn read at another clearance never reuses or resumes
     it — it starts a session at its own clearance. ``private`` adds nothing,
-    so the operator's sessions keep the digest computed without it."""
+    so the operator's sessions keep the digest computed without it.
+
+    ``main`` is what a role's main is told after its own prompt, its rules
+    and its list of colleagues (``role_tree.main_prompt``), and joins the
+    digest: a change of wiring starts the main's conversation afresh. Empty
+    for every other session, whose digest is then the one computed without
+    it."""
     delegates: str
     jobs: str
     digest: str
     tool_servers: tuple = ()
     reader: str | None = None
+    main: str = ""
 
 
 def _render_prompt_surface(caller_role, delegates, registry, *, live_names=None,
                            allowed_tools=None,
-                           tool_servers=(), reader=None) -> PromptSurface:
-    """Render the structural blocks and digest them as one immutable unit."""
+                           tool_servers=(), reader=None,
+                           main: MainIdentity | None = None,
+                           name: str | None = None) -> PromptSurface:
+    """Render the structural blocks and digest them as one immutable unit.
+
+    For *main*, the role's main (*name* is the agent's display name): its
+    rules and colleagues, from the live role map, and a ``<delegates>`` block
+    of only the roles it cannot write to, and only when it holds the tool the
+    block tells it to use."""
+    shown = delegates
+    main_block = ""
+    if main is not None:
+        role_map = _live_role_map()
+        colleagues = role_tree.reach(caller_role, role_map)
+        holds = allowed_tools is None or _DELEGATE_TOOL in allowed_tools
+        shown = [d for d in delegates if d.agent not in colleagues] if holds else []
+        main_block = role_tree.main_prompt(main, name or caller_role, role_map)
     delegates_block = _render_delegates_block(
-        delegates, registry, live_names=live_names,
+        shown, registry, live_names=live_names,
     )
     jobs_block = _render_jobs_block(
         caller_role, delegates, registry, live_names=live_names,
@@ -615,16 +633,18 @@ def _render_prompt_surface(caller_role, delegates, registry, *, live_names=None,
     parts = [delegates_block, jobs_block]
     if tool_servers:
         parts.append("\x1e".join(
-            f"{name}={surface}" for name, _config, surface in tool_servers
+            f"{server}={surface}" for server, _config, surface in tool_servers
         ))
     if reader is not None and reader != "private":
         parts.append(f"reader={reader}")
+    if main_block:
+        parts.append(main_block)
     digest = "sha256:" + hashlib.sha256(
         "\x1f".join(parts).encode("utf-8")
     ).hexdigest()
     return PromptSurface(
         delegates=delegates_block, jobs=jobs_block, digest=digest,
-        tool_servers=tool_servers, reader=reader,
+        tool_servers=tool_servers, reader=reader, main=main_block,
     )
 
 
@@ -650,14 +670,15 @@ def _armed_surface_digest() -> str | None:
 
 
 def _carried_prompt_surface(caller_role, delegates, registry, *, live_names=None,
-                            allowed_tools=None) -> PromptSurface:
+                            allowed_tools=None, main: MainIdentity | None = None,
+                            name: str | None = None) -> PromptSurface:
     """This turn's surface: the carried one if armed, else a fresh render."""
     carried = _prompt_surface_var.get()
     if carried is not None:
         return carried
     return _render_prompt_surface(
         caller_role, delegates, registry, live_names=live_names,
-        allowed_tools=allowed_tools,
+        allowed_tools=allowed_tools, main=main, name=name,
     )
 
 
@@ -3129,7 +3150,7 @@ class Agent:
             # session (#579). The order is session_write_gate -> pool entry
             # lock; inverting it deadlocks.
             async with session_write_gate(channel_key), \
-                    self._armed_prompt_surface(msg.channel):
+                    self._armed_prompt_surface(msg.channel, main):
                 # #1003: a Casa-dispatched setup turn re-checks its obligation
                 # HERE — holding the per-session gate, before any client or
                 # prompt — because an ordinary turn ahead of it on the same
@@ -3817,9 +3838,11 @@ class Agent:
             )
 
     @contextlib.asynccontextmanager
-    async def _armed_prompt_surface(self, channel: str | None = None):
+    async def _armed_prompt_surface(self, channel: str | None = None,
+                                    main: MainIdentity | None = None):
         """Render this turn's structural surface ONCE and arm it for the whole
-        turn (#1029), with the turn's read clearance as its reader.
+        turn (#1029), with the turn's read clearance as its reader, as the
+        surface of *main* when the turn is that main's.
 
         Entered inside the same gate the resume decisions run under, so the
         decision, the options build and the registration all read one object.
@@ -3840,6 +3863,7 @@ class Agent:
                 ),
                 reader=(_current_origin_clearance(channel)
                         if channel is not None else None),
+                main=main, name=role_tree.display_name(self.config),
             )
         )
         try:
@@ -3998,11 +4022,15 @@ class Agent:
             self.config.role, self.config.delegates, self._agent_registry,
             live_names=_live_agent_directory(),
             allowed_tools=self.config.tools.allowed,
+            main=main, name=role_tree.display_name(self.config),
         )
         if surface.delegates:
             system_parts.append("\n" + surface.delegates)
         if surface.jobs:
             system_parts.append("\n" + surface.jobs)
+        # A main is told, last, how to work with its helpers and colleagues.
+        if main is not None and surface.main:
+            system_parts.append("\n" + surface.main)
         # NOTE: <current_time> is intentionally NOT part of the system prompt —
         # a per-second timestamp in the cached prefix would invalidate Anthropic
         # prompt caching for the whole conversation every turn (see M27). It
@@ -4473,6 +4501,22 @@ class Agent:
             logger.warning("main session: a line for %s was not dispatched: %s",
                            identity.role, taken)
 
+    async def close_main(self) -> None:
+        """Close the client of this agent's main, and nothing else of the
+        agent's: its next turn starts the session on its current options.
+
+        The main's session write gate is taken first. Closing takes the
+        client out of the pool before it waits for a turn that is running,
+        and a Stop finds a turn through the pool: closed under the gate, no
+        turn of Casa's is running in the main, so a reply that was under way
+        can still be stopped to its end. A main closed with work in flight
+        has lost it, as any client does (its ``on_lost``)."""
+        identity = self._own_main()
+        if identity is None:
+            return
+        async with session_write_gate(identity.channel_key):
+            await self._pool.close_key(identity.channel_key)
+
     def _main_connected(self, identity: MainIdentity) -> bool:
         """Whether the session of *identity*'s main has a live process now:
         its pooled client is a main's and is idle or in a turn."""
@@ -4557,13 +4601,17 @@ class Agent:
         which another main addresses it, and the echo of each message Casa
         writes into it; its one helper definition, a sub-agent of this role
         that runs in the background with the session's own tools, model and
-        skills; and the hook that checks whom the session writes to and what
+        skills, on the role's own prompt as a run for another agent's task
+        gets it and the helper's rules (``role_tree.worker_prompt``): no
+        memory view, nothing of the chat, nothing only the main is told; and
+        the hook that checks whom the session writes to and what
         a helper calls; and the hook that, after a compaction, tells the
         session which of its helpers are still running.
 
         Last of all, every hook of the session is wrapped so that a helper's
         call runs under the helper's own record (``role_tree.wrap_hooks``):
         nothing the builders add comes after this."""
+        import tools as tools_mod
         from hooks import main_compaction_matcher, tree_matcher
 
         hooks = dict(options.hooks or {})
@@ -4575,7 +4623,7 @@ class Agent:
         hooks["SessionStart"] = [*hooks.get("SessionStart", []),
                                  main_compaction_matcher()]
         hooks = role_tree.wrap_hooks(hooks)
-        display = (self.config.character.name or "").strip() or self.config.role
+        display = role_tree.display_name(self.config)
         return dataclasses.replace(
             options,
             hooks=hooks,
@@ -4584,7 +4632,8 @@ class Agent:
             agents={f"{self.config.role}-worker": AgentDefinition(
                 description=(f"{display}'s helper: one piece of {display}'s "
                              "work, done in the background."),
-                prompt=_WORKER_PROMPT,
+                prompt=role_tree.worker_prompt(
+                    self.config, tools_mod.role_prompt(self.config)),
                 background=True,
             )},
         )
@@ -4611,7 +4660,8 @@ class Agent:
 
         *main*: as for :meth:`_build_options`. The specialist's builder gives
         a main its tools, its denials, its settings and its plugins' mark;
-        its name, helper definition and hook are added here."""
+        what a main is told, its name, helper definition and hook are added
+        here."""
         import specialist_session
         import tools as tools_mod
 
@@ -4625,7 +4675,20 @@ class Agent:
             else self.config.system_prompt
         if memory_block:
             base = f"{memory_block}\n\n{base}"
-        system_prompt = "\n".join([base, _channel_context_block(channel)])
+        system_parts = [base, _channel_context_block(channel)]
+        if main is not None:
+            # A main is told, last, how to work with its helpers and
+            # colleagues: this turn's surface, the one its resume was decided
+            # on. A specialist holds no tool to delegate with, so no
+            # ``<delegates>`` block.
+            surface = _carried_prompt_surface(
+                self.config.role, self.config.delegates, self._agent_registry,
+                live_names=_live_agent_directory(),
+                allowed_tools=self.config.tools.allowed,
+                main=main, name=role_tree.display_name(self.config))
+            if surface.main:
+                system_parts.append("\n" + surface.main)
+        system_prompt = "\n".join(system_parts)
         self._stash_explanation_draft(
             projection="legacy", bundle=None, system_prompt=system_prompt,
             memory_view=memory_view,

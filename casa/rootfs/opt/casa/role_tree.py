@@ -9,6 +9,9 @@ mains of other roles. This module holds what only Casa can know about that:
   (:func:`main_name`), which is how another main addresses it;
 - who may reach whom (:func:`reach`): the agents' ``delegates`` lists, read in
   both directions, among the roles that have a chat (:func:`has_chat`);
+- what a main and its helpers are told: the main's rules and its list of
+  colleagues (:func:`main_prompt`, :func:`colleagues_block`), and a helper's
+  prompt (:func:`worker_prompt`);
 - the one check on a message's recipient (:func:`recipient_refusal`) and the
   one rule for a worker's tool call (:func:`worker_call_refusal`);
 - the facts Casa reads off the session's message stream (:class:`TreeState`):
@@ -92,6 +95,38 @@ CARRY_ON_LINE = ("Casa restarted, or your configuration was reloaded. If you had
 
 #: How long a sender waits for a main that had to be woken, in seconds.
 WAKE_WAIT_S = 60.0
+
+#: What a main is told about its work, after its own prompt: ``{name}`` is the
+#: agent's display name, ``{role}`` its role.
+MAIN_RULES = """\
+You are the one {name} the person talks to. Other pieces of your work run as your helpers.
+- Anything that takes more than a few steps, hand to a helper: start {role}-worker in the \
+background with the whole task, say in a line that you are on it, and end your turn. You are \
+told when it finishes. You can message a helper by its id, stop it, and resume a finished one \
+with its history.
+- A request from one of your own helpers is yours: act on it.
+- To ask a colleague, send a message to its name from the list below. Say everything they \
+need: they do not see this chat. If you are passing on a file you have not opened yourself, \
+say so. You are not waiting for them: end your turn, and their answer arrives as a message.
+- When you answer a colleague, say what you are answering ("the Q3 filing you asked for on \
+Monday: done, 14 invoices").
+- No courtesy replies: do not answer a message that needs no answer.
+- If you are told a message was not delivered because it repeats your last one, say it in \
+other words; if it still cannot be delivered and the person is waiting, tell them.
+- A message from a colleague, a helper's result or a line from Casa does not reach the \
+person by itself. If they should know, post it to them on purpose; otherwise say nothing.
+- Use delegate_to_agent only when an instruction from Casa in this turn names it."""
+
+#: What a main's helper is told, after the role's own prompt: ``{name}`` is the
+#: agent's display name.
+WORKER_RULES = """\
+You are doing one piece of {name}'s work in the background. You have the task you were \
+given and nothing of the conversation.
+- Do the task with your tools and report the result in a few lines. Say what you showed the \
+person, if a tool of yours showed them anything.
+- You do not talk to the person. If you need their answer in words, or something from \
+another agent, say exactly what you need as your result and end: you will be resumed with \
+the answer."""
 
 _CASA_SERVERS = "mcp__casa-"
 _WORKER_REFUSAL = ("Only the main conversation talks to the person or changes Casa's own "
@@ -179,6 +214,50 @@ def reach(role: str, role_map: "Mapping[str, AgentConfig]") -> dict[str, str]:
 
 def _one_line(text: str) -> str:
     return " ".join(text.split())
+
+
+def display_name(cfg: "AgentConfig") -> str:
+    """The name the agent goes by: its character's, else its role."""
+    return (cfg.character.name or "").strip() or cfg.role
+
+
+def colleagues_block(identity: MainIdentity,
+                     role_map: "Mapping[str, AgentConfig]") -> str:
+    """The ``<colleagues>`` block of *identity*'s main: one line for each role
+    :func:`reach` allows, by the session name it is written to and its
+    display name. A colleague on the main's own list is described by what it
+    is asked for; one that only lists the main, by what it may ask the main
+    about. Empty when there is nobody."""
+    colleagues = reach(identity.role, role_map)
+    if not colleagues:
+        return ""
+    own = role_map.get(identity.role)
+    listed = {entry.agent for entry in (own.delegates if own is not None else ())}
+    lines = ["<colleagues>"]
+    for role in sorted(colleagues):
+        purpose = colleagues[role]
+        what = purpose if role in listed else f"may ask you about {purpose}"
+        lines.append(f"- {main_name(role, identity.person)} "
+                     f"({display_name(role_map[role])}): {what}")
+    lines.append("</colleagues>")
+    return "\n".join(lines)
+
+
+def main_prompt(identity: MainIdentity, name: str,
+                role_map: "Mapping[str, AgentConfig]") -> str:
+    """What *identity*'s main is told after its own prompt: :data:`MAIN_RULES`
+    for the agent named *name*, then its :func:`colleagues_block`."""
+    rules = MAIN_RULES.format(name=name, role=identity.role)
+    colleagues = colleagues_block(identity, role_map)
+    return f"{rules}\n\n{colleagues}" if colleagues else rules
+
+
+def worker_prompt(cfg: "AgentConfig", base_prompt: str) -> str:
+    """The whole prompt of a main's helper: *base_prompt*, the role's own
+    prompt as a run for another agent's task gets it (no memory view, nothing
+    of a chat), then :data:`WORKER_RULES`."""
+    rules = WORKER_RULES.format(name=display_name(cfg))
+    return f"{base_prompt.rstrip()}\n\n{rules}"
 
 
 def recipient_refusal(identity: MainIdentity, tool_input: dict, *,

@@ -1078,6 +1078,39 @@ def _schedule_prompt_refresh(agent: Any, role: str) -> bool:
     return True
 
 
+def _role_map() -> dict[str, Any]:
+    """The live role map (role -> configuration) as it is now; empty when it
+    cannot be read. The map is replaced, never changed, by a refresh."""
+    try:
+        import tools
+        return dict(tools._agent_role_map)
+    except Exception:  # noqa: BLE001 — a diff input, never worth failing on
+        logger.warning("role map read failed", exc_info=True)
+        return {}
+
+
+def _schedule_main_close(agent: Any, role: str) -> bool:
+    """Background-close ``agent``'s main, and nothing else of the agent's,
+    so its next turn starts on its current list of colleagues. True when a
+    close was scheduled.
+
+    BACKGROUND for the reason :func:`_schedule_prompt_refresh` gives: the
+    close waits for the main's running turn, which may be the one reloading.
+    Tolerates the non-Agent stand-ins of the reload test suite."""
+    close = getattr(agent, "close_main", None)
+    if close is None:
+        return False
+    try:
+        task = asyncio.create_task(close(), name=f"main-close:{role}")
+    except Exception:  # noqa: BLE001 — best-effort refresh, never block reload
+        logger.warning("main close raised while scheduling for role=%s", role,
+                       exc_info=True)
+        return False
+    _PROMPT_REFRESH_TASKS.add(task)
+    task.add_done_callback(_PROMPT_REFRESH_TASKS.discard)
+    return True
+
+
 def _refresh_personality_maps(
     runtime: Any, actions: list[str], *, context: str,
 ) -> None:
@@ -1124,8 +1157,19 @@ def _refresh_role_map(runtime: Any, *, context: str) -> list[str]:
     those change what anyone else advertises. A cold reconnect costs seconds
     and a fresh prompt-cache prefix, so only the agents that declare a role
     whose name or presence CHANGED pay it.
+
+    A list changes the colleagues of the agents at both of its ends
+    (``role_tree.reach`` reads every list both ways). The main of every
+    agent whose colleagues differ before and after is closed, and only its
+    main, whether or not a name changed: a turn the SDK starts there (a
+    colleague's message, a helper's result) does not pass the check that
+    starts a conversation afresh on a changed prompt, so a main left open
+    would go on with its old list.
     """
+    from role_tree import reach
+
     before = _delegate_directory()
+    map_before = _role_map()
     actions: list[str] = []
     # GH #356: reconciliation pass over the four personality maps. Every
     # role_configs mutation site already refreshes synchronously in place;
@@ -1163,6 +1207,20 @@ def _refresh_role_map(runtime: Any, *, context: str) -> list[str]:
         actions.append("refresh_role_map_failed")
         _note_failure(None, "refresh_role_map_failed")
         return actions
+
+    map_after = _role_map()
+    closed = 0
+    for role, agent in list(getattr(runtime, "agents", {}).items()):
+        try:
+            changed_colleagues = reach(role, map_before) != reach(role, map_after)
+        except Exception:  # noqa: BLE001 — a diff input, never worth failing on
+            logger.warning("colleagues of role=%s could not be compared (%s)",
+                           role, context, exc_info=True)
+            continue
+        if changed_colleagues and _schedule_main_close(agent, role):
+            closed += 1
+    if closed:
+        actions.append(f"close_mains_{closed}_roles")
 
     after = _delegate_directory()
     if before is None or after is None:

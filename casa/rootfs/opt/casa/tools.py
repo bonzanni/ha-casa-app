@@ -2898,6 +2898,18 @@ def _send_message_grants(*, main: bool) -> tuple[str, ...]:
     return (_SEND_MESSAGE_GRANT,) if main else ()
 
 
+def role_prompt(cfg) -> str:
+    """The role's own prompt as a run for another agent's task gets it: the
+    text projection of its compiled prompt bundle, or its composed prompt
+    when it has none. No memory view and nothing of a chat."""
+    from prompt_compiler import projection_for
+
+    compiled_bundle = getattr(cfg, "compiled_prompt_bundle", None)
+    if compiled_bundle is not None:
+        return projection_for(compiled_bundle, channel="text", origin_route=None).system_prompt
+    return cfg.system_prompt
+
+
 def _build_specialist_options(
     cfg,
     *,
@@ -3218,13 +3230,7 @@ def _build_specialist_options(
     # output. A specialist with no active binding (still bundled-in-image,
     # or pending-configuration) keeps cfg.compiled_prompt_bundle is None and
     # falls back unchanged.
-    from prompt_compiler import projection_for
-
-    compiled_bundle = getattr(cfg, "compiled_prompt_bundle", None)
-    resolved_system_prompt = (
-        projection_for(compiled_bundle, channel="text", origin_route=None).system_prompt
-        if compiled_bundle is not None else cfg.system_prompt
-    )
+    resolved_system_prompt = role_prompt(cfg)
     if _owner is not None and isinstance(resolved_system_prompt, str):
         # #1308: a role prompt that scopes which delegations it answers is
         # applied by the model to a tap too, unless the tap is said to be

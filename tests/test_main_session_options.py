@@ -644,8 +644,13 @@ _MAIN_ONLY_CALLS = {
     # main's client is built only by the pooled attempt of that turn.
     "_main_identity": {("agent.py", "Agent._process")},
     "_own_main": {("agent.py", "Agent._main_identity"), ("agent.py", "Agent.wake_main"),
-                  ("agent.py", "Agent.ask_to_carry_on")},
+                  ("agent.py", "Agent.ask_to_carry_on"), ("agent.py", "Agent.close_main")},
     "_main_client": {("agent.py", "Agent._process")},
+    # What a main and its helper are told: a main's surface, and its helper's
+    # definition, and nowhere else.
+    "main_prompt": {("agent.py", "_render_prompt_surface")},
+    "colleagues_block": {("role_tree.py", "main_prompt")},
+    "worker_prompt": {("agent.py", "Agent._as_main")},
 }
 # The calls that take ``main=``, and where they may be given it.
 _MAIN_KEYWORD = {
