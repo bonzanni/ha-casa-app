@@ -1151,7 +1151,8 @@ def main_compaction_matcher():
     After a compaction, while helpers of the main are alive (``role_tree.
     tree_var`` is bound to the main whose stream the task reads), the main is
     told which: :data:`STILL_RUNNING` and one line per helper,
-    ``<id>: <description>, started <HH:MM>`` (local time). Any other source,
+    ``<id>: <description>, started <HH:MM>`` (local time; the description
+    on one line and bounded, ``role_tree.helper_label``). Any other source,
     no helper alive, or a task bound to no main adds nothing."""
     import time
 
@@ -1165,7 +1166,7 @@ def main_compaction_matcher():
         if source != "compact" or binding is None or not binding.state.workers:
             return {}
         lines = [
-            f"{w.task_id}: {w.description}, started "
+            f"{w.task_id}: {role_tree.helper_label(w.description)}, started "
             f"{time.strftime('%H:%M', time.localtime(w.started_at))}"
             for w in binding.state.workers.values()
         ]

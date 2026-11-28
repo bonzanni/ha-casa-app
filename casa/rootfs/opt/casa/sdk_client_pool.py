@@ -56,14 +56,6 @@ class PoolUnavailable(Exception):
     turn on the per-turn bypass path instead (AR-7)."""
 
 
-class CompactionFailed(Exception):
-    """A main's conversation was to be compacted ahead of a message and the
-    CLI did not report the compaction done. The message's turn fails with
-    this rather than run on a conversation that was not compacted; it is
-    not a fault worth another attempt (the class name and the text say
-    nothing the retry classification reads as transient)."""
-
-
 class PoolClosing(PoolUnavailable):
     """The refusal specifically means THIS POOL IS CLOSING (#882).
 
@@ -94,11 +86,12 @@ _PRIVATE_KINDS = ("peer", "task-notification")
 _STREAM_OVER = object()
 
 #: The line that has the CLI compact a main's conversation in place, and the
-#: two states of a compaction written ahead of a message: written, and
-#: reported done by the CLI's status frame.
+#: states of a compaction written ahead of a message while its turn runs: no
+#: outcome reported yet, reported done, reported not done.
 COMPACT_LINE = "/compact"
 _COMPACTING = "compacting"
 _COMPACTED = "compacted"
+_NOT_COMPACTED = "not compacted"
 
 #: The bounds of the cleanup after a cancelled turn in a main session: the
 #: echo of a message already written, the interrupt, and the rest of the turn.
@@ -153,13 +146,12 @@ class _Submission:
         self.cost: float | None = None
         #: its result has been handed over
         self.ended = False
-        #: a compaction written ahead of its message: ``_COMPACTING`` until
-        #: the CLI reports it done (``_COMPACTED``); ``None`` without one
+        #: a compaction written ahead of its message, until the compaction's
+        #: turn has ended: ``_COMPACTING`` until the CLI reports how it went
+        #: (``_COMPACTED`` or ``_NOT_COMPACTED``); ``None`` without one
         self.compaction: str | None = None
         #: the write of its own message has begun
         self.sent = False
-        #: it has failed where it stood; no further frame is its own
-        self.failed = False
 
     def hand(self, frame: Any) -> None:
         """Hand one frame of the stream to the turn."""
@@ -757,6 +749,7 @@ class ManagedSdkClient:
         # to be somebody else's.
         fault_of_his = (
             is_result and sub is not None and self._candidate_of_his(sub)
+            and sub.compaction is None
             and _origin_kind(frame) not in _PRIVATE_KINDS
             and (bool(getattr(frame, "is_error", False)) or sub.fault
                  or result_api_error_kind(frame) is not None)
@@ -791,12 +784,23 @@ class ManagedSdkClient:
                 and getattr(frame, "subtype", None) == "status"):
             # The CLI ends every compaction it runs with a status frame
             # that says how it went.
-            data = getattr(frame, "data", {}) or {}
-            if data.get("compact_result") == "success":
+            outcome = (getattr(frame, "data", {}) or {}).get("compact_result")
+            if outcome == "success":
                 sub.compaction = _COMPACTED
-            elif data.get("compact_result") == "failed":
-                self._compaction_failed(sub, data.get("compact_error"))
-        if sub is None or sub.stage == _WAITING or sub.failed:
+            elif outcome == "failed":
+                sub.compaction = _NOT_COMPACTED
+                self._not_compacted("the CLI reported it failed")
+        if (sub is not None and sub.compaction is not None
+                and (is_result or echoed == sub.uuid)):
+            # The compaction's turn is over: a result before his echo is
+            # its own, whatever it says, and his echo comes after it.
+            if sub.compaction == _COMPACTING:
+                self._not_compacted("no outcome was reported")
+            sub.compaction = None
+            if is_result:
+                sub.in_turn = False
+                sub.held.clear()     # and nothing below takes it for his
+        if sub is None or sub.stage == _WAITING:
             pass                    # nobody is waiting for this frame
         elif sub.stage == _TAKEN_UP:
             if is_result:
@@ -804,12 +808,7 @@ class ManagedSdkClient:
             elif root:
                 sub.hand(frame)
         elif echoed == sub.uuid:
-            if sub.compaction == _COMPACTING:
-                # his message is being taken up and the compaction ahead of
-                # it was never reported done
-                self._compaction_failed(sub, "no outcome was reported")
-            else:
-                self._take_up(sub, frame)
+            self._take_up(sub, frame)
         elif is_init:
             # Every turn that begins while the message waits for its echo may
             # be the one that takes it up: its init is handed over at once,
@@ -821,10 +820,7 @@ class ManagedSdkClient:
             sub.hand(frame)
         elif sub.in_turn:
             if is_result:
-                if fault_of_his and sub.compaction == _COMPACTING:
-                    # the turn that failed is the compaction's
-                    self._compaction_failed(sub, "its turn ended in an error")
-                elif fault_of_his:
+                if fault_of_his:
                     for held in sub.held:
                         sub.hand(held)
                     self._end_his_turn(sub, frame, cost, False)
@@ -892,20 +888,13 @@ class ManagedSdkClient:
             self._pending = None
         self._rest()
 
-    def _compaction_failed(self, sub: _Submission, detail: Any) -> None:
-        """The compaction written ahead of *sub*'s message did not succeed:
-        the turn fails where it stands, and nothing more of the stream is
-        its own. Its message is already written, so the turn's failure
-        closes the client before that message can run on the conversation
-        that was not compacted."""
-        logger.warning("main session: the compaction ahead of a message "
-                       "failed: %s", detail)
-        sub.failed = True
-        sub.compaction = None
-        sub.frames.put_nowait(CompactionFailed(
-            "the conversation could not be compacted"))
-        sub.wake.set()
-        sub.settled.set()
+    @staticmethod
+    def _not_compacted(why: str) -> None:
+        """The compaction written ahead of a message did not succeed. The
+        message is answered on the conversation as it is: the session and
+        its helpers go on, and the CLI's own compaction bounds its size."""
+        logger.warning("main session: the conversation was not compacted "
+                       "(%s); the message is answered on it as it is", why)
 
     def _aside(self, coro) -> None:
         task = asyncio.get_running_loop().create_task(coro)
@@ -1065,9 +1054,10 @@ class ManagedSdkClient:
         With *compact*, :data:`COMPACT_LINE` is written right before the
         message, with no wait between. The CLI runs the compaction as a turn
         of its own, ahead of the message, and that turn echoes another line
-        of Casa's, so nothing of it is the message's. Unless the CLI reports
-        the compaction done before the message is taken up, the turn fails
-        with :class:`CompactionFailed`.
+        of Casa's, so nothing of it is the message's, and any result before
+        the message's echo is the compaction's own. A compaction that does
+        not succeed is logged, and the message is answered on the
+        conversation as it is.
 
         A stop that reached the turn notes which helpers were alive then;
         when the turn ran (its message was written), the ones that have
@@ -1103,8 +1093,6 @@ class ManagedSdkClient:
                 sdk_msg = await sub.frames.get()
                 if sdk_msg is _STREAM_OVER:
                     raise self._stream_failure(sub)
-                if isinstance(sdk_msg, BaseException):
-                    raise sdk_msg
                 if isinstance(sdk_msg, AssistantMessage):
                     # First main-loop fault wins. (run_turn_locked reads the
                     # same carrier the same way: change the two together.)
@@ -1244,8 +1232,6 @@ class ManagedSdkClient:
             sdk_msg = await sub.frames.get()
             if sdk_msg is _STREAM_OVER:
                 raise self._stream_failure(sub)
-            if isinstance(sdk_msg, BaseException):
-                raise sdk_msg
             if isinstance(sdk_msg, ResultMessage):
                 s = getattr(sdk_msg, "session_id", None)
                 if s:

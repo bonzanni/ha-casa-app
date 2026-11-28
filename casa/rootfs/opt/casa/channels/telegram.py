@@ -2402,10 +2402,10 @@ class TelegramChannel(Channel):
                 # The helpers the agent had running ended with the reset:
                 # he is told which, in the words the agent gave each.
                 if stopped and self._app is not None:
+                    from role_tree import stopped_line
                     try:
                         await self._app.bot.send_message(
-                            chat_id=chat_id,
-                            text=f"I've stopped: {'; '.join(stopped)}.",
+                            chat_id=chat_id, text=stopped_line(stopped),
                         )
                     except Exception as exc:  # noqa: BLE001
                         logger.warning("/new stopped-work line to chat_id=%s "

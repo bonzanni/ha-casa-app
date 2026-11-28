@@ -33,13 +33,12 @@ from claude_agent_sdk import (
 import hooks as hooks_mod
 import role_tree
 from agent import _resume_decision
-from error_kinds import _classify_error
-from retry import RETRY_KINDS
+from error_kinds import ApiErrorTurn
 from role_tree import MainIdentity, TreeBinding, TreeState
-from sdk_client_pool import CompactionFailed, SdkClientPool
+from sdk_client_pool import SdkClientPool
 from sdk_stream import (
-    PEER, SID, StreamClient, echo, init, interrupted_result, result, settle, started,
-    text, updated, user,
+    PEER, SID, StreamClient, echo, init, interrupted_result, notified, result, settle,
+    started, text, updated, user,
 )
 
 test_origin: ContextVar = ContextVar("test_origin", default=None)
@@ -157,8 +156,13 @@ class Rig:
 
     def _tree(self) -> dict:
         self.state = TreeState(clock=lambda: STARTED_AT)
+        self.facts: list = []
+
+        async def on_fact(frame, cost, casa) -> None:
+            self.facts.append((frame, casa))
         return {"tree": TreeBinding(identity=IDENTITY, state=self.state,
-                                    worker_origin=lambda agent_id: {"cid": "w-" + agent_id})}
+                                    worker_origin=lambda agent_id: {"cid": "w-" + agent_id}),
+                "on_fact": on_fact}
 
     def turn(self, prompt: str = "hello", *, cid: str = "c1", main: bool = True,
              handed: list | None = None) -> asyncio.Task:
@@ -213,7 +217,7 @@ def contents(client) -> list[str]:
 
 # --- twelve quiet hours with work in flight ---------------------------------------------------
 
-async def test_twelve_quiet_hours_with_work_in_flight_compacts_in_place(rig):
+async def test_twelve_quiet_hours_with_work_in_flight_compacts_in_place(rig, caplog):
     await first_turn(rig, started(W1, description="Check the bank statements"))
     main = rig.client
     rig.quiet_hours(13)
@@ -228,8 +232,10 @@ async def test_twelve_quiet_hours_with_work_in_flight_compacts_in_place(rig):
     frames = compaction(compact_u)
     his_init, his_echo = init(), echo(his_u)
     reply, his_result = text("WORD:HERON"), result(words="WORD:HERON")
-    main.feed(*frames, his_init, his_echo, reply, his_result)
-    turn = await asyncio.wait_for(task, WAIT)
+    with caplog.at_level("WARNING", logger="sdk_client_pool"):
+        main.feed(*frames, his_init, his_echo, reply, his_result)
+        turn = await asyncio.wait_for(task, WAIT)
+    assert [r for r in caplog.records if r.name == "sdk_client_pool"] == []
 
     # his reply is the text after his echo; of the compaction's frames only
     # the init of its turn reached his turn, as every turn's init does
@@ -348,15 +354,16 @@ async def test_a_main_with_work_in_flight_resumes_as_usual_within_its_window(rig
 # --- a compaction that does not succeed ---------------------------------------------------------
 
 @pytest.mark.parametrize("how", [
-    "reported failed", "reported failed, then his echo read at once",
-    "no outcome reported", "its turn ended in an error",
+    "reported failed", "no outcome reported", "refused before running",
+    "its turn ended in an error",
 ])
-async def test_a_compaction_that_does_not_succeed_fails_his_turn(rig, how):
-    """Whatever way the compaction does not succeed, his turn fails with an
-    error that is not tried again, and the client is closed: his message,
-    already written, never runs on the conversation that was not compacted.
-    Nothing of either turn reaches him."""
-    await first_turn(rig, started(W1))
+async def test_a_compaction_that_does_not_succeed_answers_his_message_as_it_is(
+        rig, how, caplog):
+    """Whatever way the compaction does not succeed, his message is answered
+    on the conversation as it is: the client and its helper stay, nothing of
+    the compaction reaches his turn, and one warning is logged. Any result
+    before his echo is the compaction's own, whatever it says."""
+    await first_turn(rig, started(W1, description="Check the bank statements"))
     main = rig.client
     rig.quiet_hours(13)
     handed: list = []
@@ -364,27 +371,52 @@ async def test_a_compaction_that_does_not_succeed_fails_his_turn(rig, how):
     compact_u, his_u = await rig.wrote(), await rig.wrote()
 
     if how == "reported failed":
-        main.feed(status(status="compacting"),
-                  status(status=None, compact_result="failed", compact_error="boom"))
-    elif how == "reported failed, then his echo read at once":
-        # read in one go, before his turn hears of the failure: nothing that
-        # follows is his, his echo included
-        main.feed(status(status="compacting"),
-                  status(status=None, compact_result="failed", compact_error="boom"),
-                  init(), echo(his_u))
-        await main.read()
-        assert rig.state.turn == "sdk"
+        ahead = [status(status="compacting"),
+                 status(status=None, compact_result="failed", compact_error="overloaded"),
+                 init(), echo(compact_u), result(num_turns=0, stop_reason=None)]
     elif how == "no outcome reported":
-        main.feed(*compaction(compact_u, outcome=None), init(), echo(his_u), text("hi"))
+        ahead = compaction(compact_u, outcome=None)
+    elif how == "refused before running":
+        # as the pinned CLI answers /compact on a conversation it will not
+        # compact: no status frame, an assistant text, and a result that is
+        # not an error
+        ahead = [init(), text("Error: No messages to compact"), echo(compact_u),
+                 result(num_turns=0, stop_reason=None)]
     else:
-        main.feed(status(status="compacting"), init(),
-                  result(is_error=True, subtype="error_during_execution", num_turns=0))
+        ahead = [status(status="compacting"), init(),
+                 result(is_error=True, subtype="error_during_execution", num_turns=0)]
+    reply = text("hi")
+    with caplog.at_level("WARNING", logger="sdk_client_pool"):
+        main.feed(*ahead, init(), echo(his_u), reply, result(words="hi"))
+        turn = await asyncio.wait_for(task, WAIT)
 
-    with pytest.raises(CompactionFailed) as failed:
+    assert turn.sid == SID and turn.is_fresh is False
+    assert [f for f in handed if isinstance(f, AssistantMessage)] == [reply]
+    assert [f for f in handed if isinstance(f, UserMessage)] == [handed[-3]]   # his echo
+    assert handed[-3].uuid == his_u
+    assert main.disconnects == 0 and rig.entry_client().state == "warm"
+    assert rig.entry_client().helpers_alive() == ["Check the bank statements"]
+    warnings = [r.getMessage() for r in caplog.records
+                if r.name == "sdk_client_pool" and r.levelname == "WARNING"]
+    assert len(warnings) == 1 and "not compacted" in warnings[0]
+    assert ("reported it failed" in warnings[0]) == (how == "reported failed")
+    # the compaction's own result is told as a turn that is not his
+    assert [casa for frame, casa in rig.facts if frame is ahead[-1]] == [False]
+    assert "hello" not in warnings[0] and "overloaded" not in warnings[0]
+
+
+async def test_after_the_compactions_turn_a_fault_before_his_echo_is_his(rig):
+    """The compaction's turn ends at its result; a turn that then ends in an
+    error without echoing his message is his, as at any other time, and
+    fails his turn instead of leaving it waiting."""
+    await first_turn(rig, started(W1))
+    rig.quiet_hours(13)
+    task = rig.turn("hello")
+    compact_u, _his_u = await rig.wrote(), await rig.wrote()
+    rig.client.feed(*compaction(compact_u), init(), text("", error="invalid_request"),
+                    result(is_error=True, subtype="error_during_execution"))
+    with pytest.raises(ApiErrorTurn):
         await asyncio.wait_for(task, WAIT)
-    assert _classify_error(failed.value) not in RETRY_KINDS
-    assert main.disconnects == 1 and KEY not in rig.pool._entries
-    assert not any(isinstance(f, (AssistantMessage, UserMessage)) for f in handed)
 
 
 # --- two lines written back to back: stop, cancellation, the stream's end ---------------------
@@ -405,12 +437,13 @@ async def test_a_stop_while_the_compaction_runs_stops_his_turn_at_its_echo(rig):
     assert main.interrupts == 0                      # the compaction is not stopped
     main.feed(init(), echo(his_u))
     await asyncio.wait_for(main.interrupted.wait(), WAIT)
-    main.feed(interrupted_result())
+    # the interrupt ends every helper alive, ahead of the turn's result
+    main.feed(updated(W1, "killed"), notified(W1, "stopped"), interrupted_result())
     turn = await asyncio.wait_for(task, WAIT)
 
     assert turn.stopped is True and turn.sid == SID
     assert rig.entry_client().state == "warm" and main.disconnects == 0
-    assert turn.stop_ended == ()                     # its helper is still running
+    assert turn.stop_ended == ("a job",)
 
 
 class _HeldWrite(StreamClient):
@@ -522,17 +555,26 @@ async def test_a_stream_that_ends_between_the_two_writes_fails_his_turn(rig, wri
 # --- a stop of his turn, and the helpers it ended -----------------------------------------------
 
 async def test_a_stop_reports_the_helpers_that_ended_with_his_turn(rig):
+    """The interrupt ends every helper alive in the session; each one's end
+    comes as a ``killed`` update, then a ``stopped`` notification, ahead of
+    the interrupted turn's result. Each is reported once; one that had ended
+    before the stop is not."""
+    done = "a0000000000000001"
     await first_turn(rig, started(W1, description="Check the bank statements"),
-                     started(W2, description="Find last year's invoice"))
+                     started(W2, description="Find last year's invoice"),
+                     started(done, description="Already done"))
+    rig.client.feed(updated(done, "completed"), notified(done))
+    await rig.client.read()
     task = rig.turn("one more", cid="c2")
     u = await rig.wrote()
     rig.client.feed(init(), echo(u))
     await rig.client.read()
     assert await rig.entry_client().interrupt_turn() is True
-    rig.client.feed(updated(W1, "killed"), interrupted_result())
+    rig.client.feed(updated(W1, "killed"), notified(W1, "stopped"),
+                    updated(W2, "killed"), notified(W2, "stopped"), interrupted_result())
     turn = await asyncio.wait_for(task, WAIT)
     assert turn.stopped is True
-    assert turn.stop_ended == ("Check the bank statements",)
+    assert turn.stop_ended == ("Check the bank statements", "Find last year's invoice")
 
 
 async def test_a_stop_of_a_message_that_was_not_written_reports_none(rig):
@@ -542,9 +584,9 @@ async def test_a_stop_of_a_message_that_was_not_written_reports_none(rig):
     task = rig.turn("one more", cid="c2")
     await settle()
     assert await rig.entry_client().interrupt_turn() is True
-    rig.client.feed(updated(W1, "killed"))
     turn = await asyncio.wait_for(task, WAIT)
     assert turn.stopped is True and turn.stop_ended == ()
+    assert rig.client.interrupts == 0
 
 
 # --- after a compaction, the main is told its live helpers -------------------------------------
@@ -583,6 +625,20 @@ async def test_after_a_compaction_the_main_is_told_its_live_workers():
         "additionalContext": (
             f"Still running for you: {W1}: Check the bank statements, started {at}\n"
             f"{W2}: Find last year's invoice, started {at}")}}
+
+
+async def test_a_helpers_description_is_one_bounded_line_in_the_compaction_context():
+    state = TreeState(clock=lambda: STARTED_AT)
+    state.observe(started(W1, description="Check the\nbank   statements."))
+    state.observe(started(W2, description="x" * 500))
+
+    context = (await _session_start("compact", state))["hookSpecificOutput"]["additionalContext"]
+
+    at = time.strftime("%H:%M", time.localtime(STARTED_AT))
+    first, second = context.split("\n")
+    assert first == f"Still running for you: {W1}: Check the bank statements, started {at}"
+    label = second.removeprefix(f"{W2}: ").removesuffix(f", started {at}")
+    assert len(label) == role_tree.HELPER_LABEL_MAX and label.endswith("[…]")
 
 
 @pytest.mark.parametrize("source", ["startup", "resume", "clear"])

@@ -102,6 +102,13 @@ _NO_RECORD = "This call could not be checked, so it was not made. Try it again."
 #: The longest line Casa keeps about one thing a worker showed the person.
 SHOWN_MAX = 120
 
+#: The longest a helper's description is shown, in characters.
+HELPER_LABEL_MAX = 120
+
+#: The longest line that tells the person which helpers a reset stopped, in
+#: characters: well within one Telegram message.
+STOPPED_LINE_MAX = 3500
+
 # A session name ends in the person's id, written the one way ``main_name``
 # writes it; the role is everything before that last hyphen.
 _MAIN_NAME = re.compile(r"(.+)-([1-9][0-9]*)")
@@ -402,6 +409,24 @@ def shown_line(what: str, label: str = "") -> str:
                                        limit=SHOWN_MAX)
     return chat_notes.bounded_line(f"Your helper showed him {what}: “{{label}}”.",
                                    label=label, limit=SHOWN_MAX)
+
+
+def helper_label(description: Any) -> str:
+    """A helper's description as Casa shows it: on one line, without a
+    closing full stop (the line it goes into supplies its own), within
+    :data:`HELPER_LABEL_MAX` characters."""
+    import chat_notes
+    text = " ".join(str(description or "").split()).rstrip(".").rstrip()
+    return chat_notes.bounded_line("{label}", label=text, limit=HELPER_LABEL_MAX)
+
+
+def stopped_line(descriptions: "list[str]") -> str:
+    """The line that tells the person which helpers a reset stopped, within
+    :data:`STOPPED_LINE_MAX` characters."""
+    import chat_notes
+    return chat_notes.bounded_line(
+        "I've stopped: {label}.", label="; ".join(helper_label(d) for d in descriptions),
+        limit=STOPPED_LINE_MAX)
 
 
 def record_shown(bot_id: int, chat_id: int, what: str, label: str = "") -> None:

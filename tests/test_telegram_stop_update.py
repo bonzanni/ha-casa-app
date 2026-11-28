@@ -333,7 +333,8 @@ from test_main_turns import (  # noqa: E402,F401 — the household fixtures
     his, his_turn, home, household, notes_of, until,
 )
 from sdk_stream import (  # noqa: E402
-    PEER, echo, init, interrupted_result, result, settle, started, text, updated, user,
+    PEER, echo, init, interrupted_result, notified, result, settle, started, text,
+    updated, user,
 )
 
 _W1, _W2 = "a3f09c2d18e47b560", "a7b1e44c0d92f6a35"
@@ -361,14 +362,16 @@ async def test_stop_tells_the_main_which_workers_ended(home):
 
     await _press_stop(alex)
     await asyncio.wait_for(alex.sdk.last.interrupted.wait(), 5.0)
-    alex.sdk.feed(updated(_W1, "killed"), interrupted_result())
+    # the interrupt ends every helper alive, ahead of the turn's result
+    alex.sdk.feed(updated(_W1, "killed"), notified(_W1, "stopped"),
+                  updated(_W2, "killed"), notified(_W2, "stopped"), interrupted_result())
     await alex.finished()
 
     # one line of Casa's, once his turn has ended, naming what the Stop ended
     note = await alex.sdk.wrote()
     assert notes_of(alex) == [
-        "The person pressed Stop. That also ended: Check the bank statements. "
-        "Start again only what is still wanted."]
+        "The person pressed Stop. That also ended: Check the bank statements; "
+        "Find last year's invoice. Start again only what is still wanted."]
     alex.sdk.feed(init(), echo(note), result())
     await alex.finished()
     assert len(alex.turns) == 3
@@ -385,7 +388,7 @@ async def test_a_stop_of_a_message_still_waiting_sends_no_note(home):
     await until(lambda: alex.entry().state == "in_turn")
 
     await _press_stop(alex)
-    alex.sdk.feed(updated(_W1, "killed"), text("for the colleague"), result(origin=PEER))
+    alex.sdk.feed(text("for the colleague"), result(origin=PEER))
     await alex.finished()
     await settle()
     assert notes_of(alex) == []

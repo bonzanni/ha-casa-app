@@ -275,3 +275,24 @@ async def test_new_with_nothing_running_says_only_todays_line(home):
     assert client.disconnects == 1 and home.registry.get(alex.key) is None
     await settle()
     assert notes_of(alex) == []
+
+
+async def test_the_stopped_line_is_folded_and_bounded(home):
+    """Each helper's description is shown on one line, without a doubled
+    full stop, and the line stays within one Telegram message however many
+    helpers there were."""
+    import asyncio
+
+    from role_tree import STOPPED_LINE_MAX
+
+    alex = home.alex
+    many = [started(f"a{n:016x}", description=f"Helper number {n}, with a long task " + "y" * 200)
+            for n in range(40)]
+    await his_turn(home, alex, "lots",
+                   started(_W1, description="Check the\nbank   statements."), *many)
+    await asyncio.wait_for(_new_from_him(alex), _WAIT)
+
+    _ack, line = [m["text"] for m in alex.bot.sent]
+    assert line.startswith("I've stopped: Check the bank statements; Helper number 0")
+    assert "\n" not in line and ".." not in line and line.endswith(".")
+    assert len(line) <= STOPPED_LINE_MAX
