@@ -160,7 +160,8 @@ class ManagedSdkClient:
                  tree: "TreeBinding | None" = None,
                  between_turns: Callable[[], dict] | None = None,
                  on_fact: Callable[[Any, float | None, bool], Awaitable[None]] | None = None,
-                 on_lost: Callable[[], None] | None = None) -> None:
+                 on_lost: Callable[[], None] | None = None,
+                 on_closed: Callable[[], None] | None = None) -> None:
         self.options = options
         self._origin_ctxvar = origin_ctxvar
         self._cid_ctxvar = cid_ctxvar
@@ -215,11 +216,13 @@ class ManagedSdkClient:
         # hands a turn Casa starts the frames that are its own. Between such
         # turns the origin holder is a record from ``between_turns``.
         # ``on_lost`` is called when the client is disconnected with work
-        # in flight. Without ``tree`` none of this exists.
+        # in flight, ``on_closed`` once when it is disconnected for any
+        # reason. Without ``tree`` none of this exists.
         self._tree = tree
         self._between_turns = between_turns
         self._on_fact = on_fact
         self._on_lost = on_lost
+        self._on_closed = on_closed
         self._reader: "asyncio.Task | None" = None
         # The turn Casa is running in the main session, until its result.
         self._pending: _Submission | None = None
@@ -913,8 +916,16 @@ class ManagedSdkClient:
         """The client is being disconnected. Synchronous, so nothing can come
         between it and the cut that follows: the loss is decided, a turn of
         Casa's that waits on the stream fails, and the reader is told to
-        stop. The cut itself waits for the reader (see _reader_gone)."""
+        stop. The cut itself waits for the reader (see _reader_gone). The
+        first time, ``on_closed`` is told."""
         self._note_disconnect()
+        on_closed, self._on_closed = self._on_closed, None
+        if on_closed is not None:
+            try:
+                on_closed()
+            except Exception:  # noqa: BLE001 — never holds the close up
+                logger.warning("main session: its close was not recorded",
+                               exc_info=True)
         self._stream_over = True
         sub = self._pending
         if sub is not None:
@@ -1244,8 +1255,8 @@ class SdkClientPool:
 
         ``tree_factory``, given for a turn in a role's main session, returns
         the keyword arguments that make a client the client of one (``tree``,
-        ``between_turns``, ``on_fact``, ``on_lost``); it is called when a
-        client is built. A warm client built the other way is not reused.
+        ``between_turns``, ``on_fact``, ``on_lost``, ``on_closed``); it is
+        called when a client is built, after its options. A warm client built the other way is not reused.
 
         When provided, ``on_success`` is awaited exactly once when the SDK
         turn returns a non-None session id. It runs while the

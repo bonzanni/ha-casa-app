@@ -347,6 +347,27 @@ _WORKER_PROMPT = "Do the piece of work you were given and report the result."
 _WAKE_POLL_S = 0.1
 
 
+def _close_plugin_calls(client_id: str | None, agent_id: str | None) -> None:
+    """Close Casa's records of the plugin calls the session *client_id* made
+    through its helper *agent_id* (``None``: the calls it made itself)."""
+    if not client_id:
+        return
+    import operator_calls
+    import result_broker
+    operator_calls.CALLS.close_agent(client_id, agent_id)
+    result_broker.STORE.close_agent(client_id, agent_id)
+
+
+def _close_client_calls(client_id: str | None) -> None:
+    """Close Casa's records of every plugin call of the session *client_id*."""
+    if not client_id:
+        return
+    import operator_calls
+    import result_broker
+    operator_calls.CALLS.close_client(client_id)
+    result_broker.STORE.close_client(client_id)
+
+
 async def _wake_colleague(sender: str, role: str) -> str | None:
     """What the hook of *sender*'s main awaits before a message goes to
     *role*'s main: ``None`` once that colleague is there to take it, else the
@@ -2736,6 +2757,10 @@ class Agent:
                 # report must aggregate evidence across attempts.
                 turn_state.setdefault("states", []).append(state)
 
+                # What the build of this attempt's client knew that its tree
+                # needs: the client id its plugins call Casa back with.
+                built: dict[str, str | None] = {}
+
                 async def _build(is_fresh, resume_sid):
                     # Recorded HERE too (not just via on_decision below) so a
                     # ProcessError raised at connect — the resume-failure
@@ -2755,6 +2780,16 @@ class Agent:
                         # every turn waiting for ever, so none is started.
                         raise RuntimeError(
                             "a main's session must echo what Casa writes")
+                    if main is not None and not role_tree.all_as_caller(options.hooks):
+                        # A hook that is not wrapped would judge a helper's
+                        # call by whatever turn of the main is running.
+                        raise RuntimeError(
+                            "a main's hooks must run a helper's call as the helper's")
+                    if main is not None:
+                        # the id the session's plugins call Casa back with
+                        import result_broker
+                        built["client"] = (options.env or {}).get(
+                            result_broker.ENV_CLIENT)
                     return options
 
                 async def _publish(sid):
@@ -2793,7 +2828,7 @@ class Agent:
                     ),
                     # A main's client is built with what makes it one; a warm
                     # client built the other way is replaced by the pool.
-                    tree_factory=(functools.partial(self._main_client, main)
+                    tree_factory=(functools.partial(self._main_client, main, built)
                                   if main is not None else None),
                 )
                 last_resume["sid"] = result.resume_sid
@@ -3977,7 +4012,8 @@ class Agent:
             _client_id = result_broker.new_client_id()
             for _event, _matchers in result_broker.broker_matchers(
                     self.config.role, resolution, client_id=_client_id,
-                    authz_hook=_authz_hook, protected=_protected).items():
+                    authz_hook=_authz_hook, protected=_protected,
+                    main=main is not None).items():
                 hooks[_event] = [*hooks.get(_event, []), *_matchers]
             _broker_env = result_broker.broker_env(
                 _client_id, main=main is not None)
@@ -4155,16 +4191,26 @@ class Agent:
 
     # -- the agent's side of its main ------------------------------------
 
-    def _main_client(self, identity: MainIdentity) -> dict[str, Any]:
+    def _main_client(self, identity: MainIdentity,
+                     built: dict | None = None) -> dict[str, Any]:
         """What makes a pooled client the client of this agent's main (the
         pool's ``tree_factory``), built anew for each client: the facts of
         its stream, the record a call runs under while no turn of Casa's is
         running (:meth:`_between_turns`), one record per helper, built at
         the helper's first call and kept until the helper ends
         (:meth:`_worker_origin`), and what is done about each fact the
-        client's reader reports (:meth:`_on_fact`)."""
+        client's reader reports (:meth:`_on_fact`).
+
+        *built* is what the build of the client's options recorded: under
+        ``"client"`` the id its plugins call Casa back with (none for a
+        session without plugins). Casa's records of their calls carry no
+        expiry in a main, so they are closed here: a helper's when the reader
+        reports that helper's end (a helper's id is the id of its task), the
+        main's own at the result of each of its turns, and all of them when
+        the client is closed."""
         state = TreeState()
         helpers: dict[str, dict] = {}
+        client_id = (built or {}).get("client")
 
         def worker_origin(agent_id: str) -> dict:
             record = helpers.get(agent_id)
@@ -4177,6 +4223,9 @@ class Agent:
             task_id = getattr(frame, "task_id", None)
             if task_id is not None and task_id not in state.workers:
                 helpers.pop(task_id, None)      # that helper has ended
+                _close_plugin_calls(client_id, task_id)
+            elif isinstance(frame, ResultMessage):
+                _close_plugin_calls(client_id, None)
             await self._on_fact(identity, frame, cost, casa)
 
         return {
@@ -4184,6 +4233,7 @@ class Agent:
                                 worker_origin=worker_origin),
             "between_turns": functools.partial(self._between_turns, identity),
             "on_fact": on_fact,
+            "on_closed": functools.partial(_close_client_calls, client_id),
         }
 
     def _between_turns(self, identity: MainIdentity) -> dict:
@@ -4311,7 +4361,11 @@ class Agent:
         writes into it; its one helper definition, a sub-agent of this role
         that runs in the background with the session's own tools, model and
         skills; and the hook that checks whom the session writes to and what
-        a helper calls."""
+        a helper calls.
+
+        Last of all, every hook of the session is wrapped so that a helper's
+        call runs under the helper's own record (``role_tree.wrap_hooks``):
+        nothing the builders add comes after this."""
         from hooks import tree_matcher
 
         hooks = dict(options.hooks or {})
@@ -4320,6 +4374,7 @@ class Agent:
             tree_matcher(_live_role_map,
                          functools.partial(_wake_colleague, main.role)),
         ]
+        hooks = role_tree.wrap_hooks(hooks)
         display = (self.config.character.name or "").strip() or self.config.role
         return dataclasses.replace(
             options,

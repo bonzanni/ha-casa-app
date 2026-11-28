@@ -1286,8 +1286,14 @@ def make_plugin_admission_hook(
     store: ReferenceStore | None = None,
     owner=None,
     guest_tools: "frozenset | None" = None,
+    main: bool = False,
 ) -> Callable[..., Awaitable[dict[str, Any]]]:
     """The composite PreToolUse callback for plugin tools (#792 §3.3).
+
+    ``main``: the session is a role's main (``role_tree``). Its records of a
+    call carry no expiry: they are closed when the call, the worker that made
+    it, the main's turn or the session ends. Every other session's records
+    are capped as before.
 
     ``guest_tools``: on a guest run, the plugin tools the run may call. A
     plugin tool outside the set is denied before everything else — before
@@ -1446,7 +1452,7 @@ def make_plugin_admission_hook(
                 CALLS.open(client_id=client_id, tool_use_id=str(tool_use_id or ""),
                            tool_name=tool_name, role=role, plugin=seg, identity=identity,
                            origin=dict(agent_mod.origin_var.get(None) or {}),
-                           agent_id=agent_id, capped=True)
+                           agent_id=agent_id, capped=not main)
                 recorded = True
             # A helper working on a task the operator started with someone
             # else: what this call posts for reading does not notify.
@@ -1461,7 +1467,7 @@ def make_plugin_admission_hook(
                     # S5 §2: a proposal's buttons are judged against the
                     # session's own maps and this tool's server
                     contract_map=contract_map, protected=protected, entry=entry,
-                    quiet=quiet, agent_id=agent_id, capped=True)
+                    quiet=quiet, agent_id=agent_id, capped=not main)
                 opened = True
             if entry.consumes:
                 updated = dict(tool_input)
@@ -1488,7 +1494,7 @@ def make_plugin_admission_hook(
                             tool_name=tool_name,
                             tool_use_id=str(tool_use_id or ""),
                             identity=identity, provides=(), quiet=quiet,
-                            agent_id=agent_id, capped=True)
+                            agent_id=agent_id, capped=not main)
                     return {"hookSpecificOutput": {
                         "hookEventName": "PreToolUse",
                         "updatedInput": updated,
@@ -2049,11 +2055,14 @@ async def _deliver_and_replace(store: ReferenceStore, seg: str, call: _InFlight,
     cancellation — is the link path's. A message receipt carries the page
     count of the plan that was judged, a file receipt the media kind; a
     proven message or file post is also recorded on the echo ledger under
-    the call's owner (§6)."""
+    the call's owner (§6). A post made for a worker's call (the call's record
+    names its ``agent_id``) is also noted for the agent of the chat it went
+    to: what it was, and its caption or label (``role_tree.record_shown``)."""
     from channels import DeliveryOutcome
     slot = next(iter(call.delivers))
     dkind = call.delivers[slot]
     delivered = False
+    shown: "tuple[str, str] | None" = None   # what was shown, and its label
     detail: dict[str, Any] = {}
     event: PostEvent | None = None
     withheld_reason: str | None = None
@@ -2140,6 +2149,7 @@ async def _deliver_and_replace(store: ReferenceStore, seg: str, call: _InFlight,
                         _post_operator_message(to, text, post=post, silent=call.quiet),
                         DELIVERY_TIMEOUT_S)
                     delivered = outcome is DeliveryOutcome.DELIVERED
+                    shown = ("a message", "")
                     if delivered:
                         from channels import tg_rich
                         pages = len(tg_rich.split(text))
@@ -2155,6 +2165,7 @@ async def _deliver_and_replace(store: ReferenceStore, seg: str, call: _InFlight,
                                             entities=shown_entities),
                         FILE_DELIVERY_TIMEOUT_S)
                     delivered = outcome is DeliveryOutcome.DELIVERED
+                    shown = (_MEDIA_WORDS.get(media_kind, "a file"), caption or "")
                     if delivered:
                         detail = {"kind": media_kind}
                         _remember(detail)
@@ -2165,6 +2176,7 @@ async def _deliver_and_replace(store: ReferenceStore, seg: str, call: _InFlight,
                     delivered, detail, event, withheld_reason = await _post_proposal(
                         identity, seg, slot, call, proposal, head, post, warning=warning,
                         on_proven=_remember)
+                    shown = ("a card with choices", caption or "")
                 else:
                     text, entities, plain = compose_operator_link(
                         value, caption=caption, label=label, head=head)
@@ -2177,6 +2189,7 @@ async def _deliver_and_replace(store: ReferenceStore, seg: str, call: _InFlight,
                                                     button_entities)),
                         DELIVERY_TIMEOUT_S)
                     delivered = outcome is DeliveryOutcome.DELIVERED
+                    shown = ("a link", label or caption or "")
                     if delivered:
                         _remember(detail)
                         _note_link(call, seg, identity.enforcement_role, to)
@@ -2202,6 +2215,9 @@ async def _deliver_and_replace(store: ReferenceStore, seg: str, call: _InFlight,
     if not delivered:
         return _withheld(seg, withheld_reason
                          or _NOT_DELIVERED_REASONS.get(dkind, _REASON_LINK_NOT_DELIVERED))
+    if shown is not None and call.agent_id and to is not None:
+        import role_tree
+        role_tree.record_shown(bot_id, to.chat_id, *shown)   # the bot it went through
     if event is not None and not echoed:
         POSTS.record(_post_owner(identity), event)
     receipt = dict(parsed)
@@ -2503,13 +2519,16 @@ def broker_matchers(
     authz_hook: Callable | None = None, protected: dict | None = None,
     store: ReferenceStore | None = None, owner=None,
     guest_tools: "frozenset | None" = None,
+    main: bool = False,
 ) -> dict[str, list]:
     """The three ``HookMatcher`` lists a plugin-bearing SDK session appends —
     code-side, beside the authz hook, never from a hooks document. ``owner``
     (S5): on a pinned one-call turn the contract map is the one the tap
     CAPTURED when the tap was taken — never rebuilt here — and the three
     callbacks run inside the owner's guard. ``guest_tools`` (a guest run's
-    allow-list) reaches the admission hook only."""
+    allow-list) reaches the admission hook only. ``main``: the builder of a
+    role's main says so (the admission's records then have no expiry); no
+    other builder does."""
     from claude_agent_sdk import HookMatcher
 
     if owner is not None:
@@ -2526,7 +2545,7 @@ def broker_matchers(
             hooks=[make_plugin_admission_hook(
                 role, contract_map, client_id=client_id,
                 authz_hook=authz_hook, protected=protected, store=store, owner=owner,
-                guest_tools=guest_tools)])],
+                guest_tools=guest_tools, main=main)])],
         "PostToolUse": [HookMatcher(
             matcher=PLUGIN_TOOL_MATCHER, timeout=HOOK_TIMEOUT_S,
             hooks=[make_result_hook(contract_map, client_id=client_id, store=store,

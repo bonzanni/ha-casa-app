@@ -269,12 +269,12 @@ async def test_a_specialists_main_too(home):
     _assert_main(opts, name="finance-42", role="finance", display="Alex")
 
     # The same specialist run for someone else's task keeps the limits, and
-    # is granted exactly what its main is.
+    # is granted what its main is but posting in its own chat.
     task = tools_mod._build_specialist_options(home.finance.config)
     _assert_clamped(task)
     assert set(task.disallowed_tools) - set(opts.disallowed_tools) == RELAXED
     assert opts.tools == [*task.tools, *MAIN_TOOLS]
-    assert opts.allowed_tools == task.allowed_tools
+    assert opts.allowed_tools == [*task.allowed_tools, "mcp__casa-framework__send_message"]
 
 
 # --- every other session ---------------------------------------------------------------------
@@ -622,6 +622,9 @@ _MAIN_ONLY_CALLS = {
                               ("tools.py", "_build_specialist_options")},
     "main_extra_args": {("agent.py", "Agent._as_main")},
     "tree_matcher": {("agent.py", "Agent._as_main")},
+    # Every hook of a main runs a helper's call as the helper's: wrapped there
+    # and nowhere else.
+    "wrap_hooks": {("agent.py", "Agent._as_main")},
     "_as_main": {("agent.py", "Agent._build_options"),
                  ("agent.py", "Agent._build_specialist_session_options")},
     # Who a turn's main is: decided once per turn, where the turn is run; the
@@ -637,6 +640,9 @@ _MAIN_KEYWORD = {
                       ("tools.py", "_build_specialist_options")},
     "broker_env": {("agent.py", "Agent._build_options"),
                    ("tools.py", "_build_specialist_options")},
+    "broker_matchers": {("agent.py", "Agent._build_options"),
+                        ("tools.py", "_build_specialist_options")},
+    "_send_message_grants": {("tools.py", "_build_specialist_options")},
     "_build_specialist_options": {("agent.py", "Agent._build_specialist_session_options")},
     "_build_specialist_session_options": {("agent.py", "Agent._build_options")},
     # The pooled attempt of a turn, and no other attempt: the per-turn path

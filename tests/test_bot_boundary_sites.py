@@ -1023,7 +1023,7 @@ BOT_ID_READS = {
     ("role_tree.py", "note_message"): (1, FIELD, "the identity's own bot"),
     ("run_admission.py", "Confirmations.by_key"): (1, FIELD, "the confirmation's own bot"),
     ("run_admission.py", "Confirmations.open_cards"): (1, FIELD, "the confirmation's own bot"),
-    ("run_admission.py", "_spawn_status_card._post"): (1, POST_TIME, "the run card, once posted"),
+    ("run_admission.py", "_spawn_status_card._post"): (2, POST_TIME, "the run card, once posted, and its note"),
     ("stored_call_settler.py", "handle_tap"): (2, RECEIPT, "the endpoint that received the tap"),
     ("specialist_install_consent.py", "approval_card_hooks._note_card"): (1, POST_TIME, "the bot that posted the card, read once it is posted"),
     ("task_model.py", "delivery_for"): (2, PRE_POST, "test_task_model.py::test_the_resident_born_before_its_bot_has_an_id_delivers_nothing"),

@@ -13,13 +13,21 @@ mains of other roles. This module holds what only Casa can know about that:
   one rule for a worker's tool call (:func:`worker_call_refusal`);
 - the facts Casa reads off the session's message stream (:class:`TreeState`):
   whether a turn is running and which workers are alive;
-- the line Casa itself writes into a main (:func:`note_message`).
+- the record a worker's call is judged by: every hook of a main runs a
+  worker's call under the worker's own record (:func:`as_caller`,
+  :func:`wrap_hooks`);
+- the line Casa itself writes into a main (:func:`note_message`), and the line
+  it keeps for the agent about what a worker showed the person
+  (:func:`record_shown`).
 
 Nothing here reads a message's text, and nothing here limits how many workers
 a main starts or how many messages mains exchange.
 """
 from __future__ import annotations
 
+import dataclasses
+import functools
+import logging
 import re
 import time
 from collections.abc import Callable, Mapping
@@ -43,6 +51,8 @@ from log_cid import new_cid
 
 if TYPE_CHECKING:
     from config import AgentConfig
+
+logger = logging.getLogger(__name__)
 
 #: The id the SDK gives a sub-agent: what a main addresses a worker by.
 WORKER_ID = re.compile(r"^a[0-9a-f]{16}$")
@@ -69,6 +79,10 @@ _CASA_SERVERS = "mcp__casa-"
 _WORKER_REFUSAL = ("Only the main conversation talks to the person or changes Casa's own "
                    "state. Say what you need in your result and end.")
 _NOBODY = "There is nobody you can write to from here."
+_NO_RECORD = "This call could not be checked, so it was not made. Try it again."
+
+#: The longest line Casa keeps about one thing a worker showed the person.
+SHOWN_MAX = 120
 
 # A session name ends in the person's id, written the one way ``main_name``
 # writes it; the role is everything before that last hyphen.
@@ -292,6 +306,86 @@ class TreeBinding:
 #: The binding of the main whose stream the current task reads; ``None`` in
 #: every other task.
 tree_var: ContextVar[TreeBinding | None] = ContextVar("tree_var", default=None)
+
+
+def as_caller(hook: Callable) -> Callable:
+    """*hook*, running a worker's call under the worker's own record.
+
+    A hook, and the code it calls several layers down, reads the record of
+    the call it judges from ``agent.origin_var``; in a main that is whatever
+    turn happens to be running. When the task reads a main's stream
+    (``tree_var`` is bound) and the call carries ``agent_id``, the record is
+    the worker's (``TreeBinding.worker_origin``) for the duration of the call,
+    and is put back after it. The SDK runs each hook callback in a task of
+    its own, so the setting is local to that call. Any other call runs the
+    hook unchanged. A worker whose record cannot be built has its call
+    denied, never judged as the main's."""
+    @functools.wraps(hook)
+    async def _as_caller(input_data: Any, tool_use_id: Any, context: Any) -> Any:
+        binding = tree_var.get()
+        agent_id = input_data.get("agent_id") if isinstance(input_data, dict) else None
+        if binding is None or not agent_id:
+            return await hook(input_data, tool_use_id, context)
+        import agent as agent_mod
+        try:
+            record = binding.worker_origin(str(agent_id))
+        except Exception:  # noqa: BLE001 — never judged as the main's call
+            logger.exception("a helper's record could not be built; its call is refused")
+            if input_data.get("hook_event_name") == "PreToolUse":
+                from hooks import _deny
+                return _deny(_NO_RECORD)
+            return {}
+        token = agent_mod.origin_var.set(record)
+        try:
+            return await hook(input_data, tool_use_id, context)
+        finally:
+            agent_mod.origin_var.reset(token)
+
+    _as_caller._casa_as_caller = True  # type: ignore[attr-defined]
+    return _as_caller
+
+
+def is_as_caller(hook: Any) -> bool:
+    """Whether *hook* is wrapped by :func:`as_caller`."""
+    return getattr(hook, "_casa_as_caller", False) is True
+
+
+def wrap_hooks(hooks: dict) -> dict:
+    """A copy of *hooks* (``{event: [HookMatcher, ...]}``) with every callback
+    of every matcher wrapped by :func:`as_caller`, once. The two builders of a
+    main pass their finished hooks through it as their last step."""
+    return {
+        event: [dataclasses.replace(
+            matcher, hooks=[h if is_as_caller(h) else as_caller(h) for h in matcher.hooks])
+            for matcher in matchers]
+        for event, matchers in hooks.items()
+    }
+
+
+def all_as_caller(hooks: dict | None) -> bool:
+    """Whether every callback in *hooks* is wrapped by :func:`as_caller`."""
+    return all(is_as_caller(h) for matchers in (hooks or {}).values()
+               for matcher in matchers for h in matcher.hooks)
+
+
+def shown_line(what: str, label: str = "") -> str:
+    """The line the agent reads about one thing a worker of its main showed
+    the person: *what* it was (``"a link"``), and its caption or label in
+    quotes, on one line, within :data:`SHOWN_MAX` characters."""
+    import chat_notes
+    label = " ".join(str(label or "").split())
+    if not label:
+        return chat_notes.bounded_line(f"Your helper showed him {what}.", label="",
+                                       limit=SHOWN_MAX)
+    return chat_notes.bounded_line(f"Your helper showed him {what}: “{{label}}”.",
+                                   label=label, limit=SHOWN_MAX)
+
+
+def record_shown(bot_id: int, chat_id: int, what: str, label: str = "") -> None:
+    """Keep :func:`shown_line` for the agent of the chat *chat_id* on the bot
+    *bot_id*, which reads it on its next turn there."""
+    import chat_notes
+    chat_notes.record(bot_id, chat_id, shown_line(what, label))
 
 
 def note_message(identity: MainIdentity, line: str, **marks: Any) -> BusMessage:

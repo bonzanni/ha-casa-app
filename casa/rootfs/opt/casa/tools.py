@@ -2901,6 +2901,16 @@ def _stop_work_grants(cfg, *, engagement: bool) -> tuple[str, ...]:
     return (_STOP_WORK_GRANT,)
 
 
+_SEND_MESSAGE_GRANT = "mcp__casa-framework__send_message"
+
+
+def _send_message_grants(*, main: bool) -> tuple[str, ...]:
+    """``send_message`` for a specialist's main session, its own chat with the
+    operator, granted in code: there it posts on purpose in that chat, whatever
+    turn is running. No other build of a specialist gets it."""
+    return (_SEND_MESSAGE_GRANT,) if main else ()
+
+
 def _build_specialist_options(
     cfg,
     *,
@@ -2918,9 +2928,10 @@ def _build_specialist_options(
     with the configured operator (``Agent._build_specialist_session_options``
     passes it, and nothing else does). A main is offered the tools that start
     a sub-agent and write to another session, is not denied them, accepts
-    messages from other sessions, and its plugins are told what kind of
-    session they run in. Every other build (a delegated run, a pinned run, an
-    engagement, a job) keeps the sub-agent and cross-session clamps.
+    messages from other sessions, may post in its chat with ``send_message``,
+    its plugins are told what kind of session they run in, and its records of
+    their calls carry no expiry. Every other build (a delegated run, a pinned
+    run, an engagement, a job) keeps the sub-agent and cross-session clamps.
 
     ``task_id``: the task this build runs — a job's id, passed by its
     launcher; a delegated build's task is the delegation its run serves (the
@@ -3083,7 +3094,8 @@ def _build_specialist_options(
         _client_id = result_broker.new_client_id()
         for _event, _matchers in result_broker.broker_matchers(
                 _authz_role, resolution, client_id=_client_id,
-                authz_hook=_authz_hook, protected=_protected, owner=_owner).items():
+                authz_hook=_authz_hook, protected=_protected, owner=_owner,
+                main=main).items():
             resolved_hooks[_event] = [
                 *resolved_hooks.get(_event, []), *_matchers]
         _broker_env = result_broker.broker_env(_client_id, main=main)
@@ -3103,7 +3115,8 @@ def _build_specialist_options(
             allowed_tools.append(grant)
     _code_granted_tools = (*_handoff_grants(cfg, engagement=bool(extra_casa_tools)),
                            *_guest_grants(cfg, engagement=bool(extra_casa_tools)),
-                           *_stop_work_grants(cfg, engagement=bool(extra_casa_tools)))
+                           *_stop_work_grants(cfg, engagement=bool(extra_casa_tools)),
+                           *_send_message_grants(main=main))
     for grant in _code_granted_tools:
         if grant not in allowed_tools:
             allowed_tools.append(grant)
@@ -3150,7 +3163,7 @@ def _build_specialist_options(
     if _mcp_registry is not None:
         # S6 (diff round 1, Astra): a casa-framework tool granted in code — the
         # engagement and job launch grants, the inbox tools, start_job,
-        # hand_off, guest_access, stop_work (R2 acceptance F1: a role declaring no servers had hand_off
+        # hand_off, guest_access, stop_work, a main's send_message (R2 acceptance F1: a role declaring no servers had hand_off
         # granted and invisible) — needs the server that exposes it, whatever
         # the config's own server list says
         _server_names = list(cfg.mcp_server_names)
