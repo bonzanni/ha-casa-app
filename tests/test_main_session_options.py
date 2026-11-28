@@ -19,6 +19,7 @@ import ast
 import contextlib
 import dataclasses
 import json
+import logging
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -509,7 +510,14 @@ def _tree_hook(wake, role_map=lambda: tools_mod._agent_role_map):
     return hook
 
 
-async def test_the_tree_hook_refuses_and_allows(home):
+def _counted(caplog) -> list[str]:
+    """The messages between mains counted in the log, by whom to whom."""
+    return [r.getMessage().split(" ", 3)[3] for r in caplog.records
+            if r.name == "role_tree" and r.getMessage().startswith("peer_messages ")]
+
+
+async def test_the_tree_hook_refuses_and_allows(home, caplog):
+    caplog.set_level(logging.INFO, logger="role_tree")
     wake = _Wake("unreachable")
     hook = _tree_hook(wake)
 
@@ -526,6 +534,7 @@ async def test_the_tree_hook_refuses_and_allows(home):
         # was woken.
         assert _reason(await hook(TO_A_COLLEAGUE, TO_A_COLLEAGUE["tool_use_id"], {})) is None
         assert wake.asked == ["assistant"]
+        assert _counted(caplog) == ["from=finance to=assistant"]      # counted once
 
         # To a name the lists do not allow: refused with the names it may
         # use, and nobody is woken for it.
@@ -534,6 +543,7 @@ async def test_the_tree_hook_refuses_and_allows(home):
             _identity("finance", FINANCE_BOT), TO_AN_UNLISTED_NAME["tool_input"],
             agent_id=None, role_map=tools_mod._agent_role_map)
         assert "assistant-42" in refusal and "garden" not in refusal
+        assert _counted(caplog) == ["from=finance to=assistant"]      # not counted
 
         # A helper's call to its plugin runs; its call to a tool of Casa's
         # that talks to the person is the main's.

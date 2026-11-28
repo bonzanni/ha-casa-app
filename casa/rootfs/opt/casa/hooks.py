@@ -1083,7 +1083,8 @@ def tree_matcher(
       map *role_map* returns at the call. When the recipient is another
       role's main, ``await wake(role)`` first makes sure it is there to take
       the message; the text it returns, if any, is the reason the message is
-      not sent.
+      not sent. A message that goes to a colleague is counted in the log
+      (``role_tree.count_peer_message``).
 
     A refusal is a deny carrying its reason. A failure in here denies too: an
     exception that escaped would reach the CLI as an error, not as a deny.
@@ -1124,6 +1125,7 @@ def tree_matcher(
                 reason = await wake(colleague[0])
                 if reason is not None:
                     return _deny(reason)
+                role_tree.count_peer_message(binding.identity.role, colleague[0])
             return {}
         except asyncio.CancelledError:
             raise

@@ -4,6 +4,8 @@ itself writes into it."""
 from __future__ import annotations
 
 import dataclasses
+import logging
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -696,3 +698,27 @@ def test_a_mark_cannot_replace_what_a_note_is():
     assert msg.context["_tg_bot"] == identity.bot_id
     assert build_scoped_session_key("telegram", "finance", msg.context["chat_id"]) == \
         identity.channel_key
+
+
+# --- the count of messages between mains --------------------------------------------------------
+
+def test_messages_between_mains_are_counted_per_day(caplog):
+    monday, tuesday = date(2026, 3, 2), date(2026, 3, 3)
+    with caplog.at_level(logging.INFO, logger="role_tree"):
+        assert role_tree.count_peer_message("finance", "assistant",
+                                            today=lambda: monday) == 1
+        assert role_tree.count_peer_message("assistant", "finance",
+                                            today=lambda: monday) == 2
+        assert role_tree.count_peer_message("finance", "garden",
+                                            today=lambda: monday) == 3
+        # a new day starts a new count
+        assert role_tree.count_peer_message("assistant", "finance",
+                                            today=lambda: tuesday) == 1
+    lines = [(r.levelno, r.getMessage()) for r in caplog.records
+             if r.name == "role_tree"]
+    assert lines == [
+        (logging.INFO, "peer_messages day=2026-03-02 total=1 from=finance to=assistant"),
+        (logging.INFO, "peer_messages day=2026-03-02 total=2 from=assistant to=finance"),
+        (logging.INFO, "peer_messages day=2026-03-02 total=3 from=finance to=garden"),
+        (logging.INFO, "peer_messages day=2026-03-03 total=1 from=assistant to=finance"),
+    ]

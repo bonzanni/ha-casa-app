@@ -18,7 +18,9 @@ mains of other roles. This module holds what only Casa can know about that:
   :func:`wrap_hooks`);
 - the line Casa itself writes into a main (:func:`note_message`), and the line
   it keeps for the agent about what a worker showed the person
-  (:func:`record_shown`).
+  (:func:`record_shown`);
+- the day's count of messages between mains, in the log
+  (:func:`count_peer_message`).
 
 Nothing here reads a message's text, and nothing here limits how many workers
 a main starts or how many messages mains exchange.
@@ -33,6 +35,7 @@ import time
 from collections.abc import Callable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
+from datetime import date
 from enum import Flag, auto
 from typing import TYPE_CHECKING, Any
 
@@ -386,6 +389,27 @@ def record_shown(bot_id: int, chat_id: int, what: str, label: str = "") -> None:
     *bot_id*, which reads it on its next turn there."""
     import chat_notes
     chat_notes.record(bot_id, chat_id, shown_line(what, label))
+
+
+# The day the count of messages between mains is for, and the count so far.
+_peer_day: date | None = None
+_peer_total = 0
+
+
+def count_peer_message(sender: str, recipient: str, *,
+                       today: Callable[[], date] = date.today) -> int:
+    """Count one message the main of *sender* sends to the main of
+    *recipient*, and return how many messages between mains the day has seen.
+    Each is logged with the day's total. The count is kept in memory and starts
+    again when the day changes; it limits nothing."""
+    global _peer_day, _peer_total
+    day = today()
+    if day != _peer_day:
+        _peer_day, _peer_total = day, 0
+    _peer_total += 1
+    logger.info("peer_messages day=%s total=%d from=%s to=%s",
+                day.isoformat(), _peer_total, sender, recipient)
+    return _peer_total
 
 
 def note_message(identity: MainIdentity, line: str, **marks: Any) -> BusMessage:
