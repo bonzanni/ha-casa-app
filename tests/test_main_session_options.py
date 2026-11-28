@@ -666,6 +666,15 @@ _MAIN_KEYWORD = {
     # The pooled attempt of a turn, and no other attempt: the per-turn path
     # builds without it, also when it stands in for a pool that took no turn.
     "_build_options": {("agent.py", "Agent._process")},
+    # A surface is rendered as a main's where the turn arms it, and read by
+    # the two chat builders. A build splices the main's text of whatever
+    # surface its turn armed, also when it builds that session as no main's
+    # (the per-turn path standing in for a main's pool), so a session always
+    # carries what the digest it is registered with describes.
+    "_render_prompt_surface": {("agent.py", "_carried_prompt_surface"),
+                               ("agent.py", "Agent._armed_prompt_surface")},
+    "_carried_prompt_surface": {("agent.py", "Agent._build_options"),
+                                ("agent.py", "Agent._build_specialist_session_options")},
 }
 
 

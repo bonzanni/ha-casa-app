@@ -45,7 +45,21 @@ from test_main_turns import (  # noqa: F401 — the household fixtures
 # Literals on purpose: a test that read them from the constants it pins would
 # pass with the constants emptied.
 FIRST_RULE = "You are the one {name} the person talks to."
-LAST_RULE = "- Use delegate_to_agent only when an instruction from Casa in this turn names it."
+DELEGATE_WITH_LIST = (
+    "- Use delegate_to_agent only for a role in the <delegates> list above, or when an "
+    "instruction from Casa in this turn names it. A colleague in the list below is asked by "
+    "message.")
+DELEGATE_WITHOUT_LIST = (
+    "- Use delegate_to_agent only when an instruction from Casa in this turn names it. A "
+    "colleague in the list below is asked by message.")
+POST_ON_PURPOSE = (
+    "- A message from a colleague, a helper's result or a line from Casa does not reach the "
+    "person by itself. If they should know, post it to them on purpose; otherwise say nothing.")
+REPEATED = (
+    "- If you are told a message was not delivered because it repeated your previous one, do "
+    "not send it again as it was: if it still matters, put it, in other words, into your next "
+    "message to that colleague; if the person is waiting on it, tell them.")
+DELEGATE_RULE = "Use delegate_to_agent"
 HELPER_LAST = "say exactly what you need as your result and end: you will be resumed with the answer."
 MONEY = DelegateEntry(agent="finance", purpose="household money", when="when it is about money")
 PAPERWORK = DelegateEntry(agent="assistant", purpose="the household's paperwork",
@@ -131,19 +145,51 @@ async def test_a_colleague_is_listed_once(wired, monkeypatch):
         assert "<colleagues>" not in opts.system_prompt
 
 
+def _rules(prompt: str, name: str) -> list[str]:
+    """The lines of the rules in a main's *prompt*: from their first line to
+    the blank line before ``<colleagues>`` (or to the end)."""
+    tail = prompt[prompt.index(FIRST_RULE.format(name=name)):]
+    return tail.split("\n\n<colleagues>")[0].splitlines()
+
+
 async def test_a_main_is_told_its_rules_after_its_own_prompt(wired):
     """The rules close a main's prompt, then its colleagues, for a resident
     (after its delegates and jobs) and a specialist (after its channel)."""
     for role, name in (("assistant", "Ellen"), ("finance", "Alex")):
         prompt = (await _main(wired, role)).system_prompt
-        rules = role_tree.MAIN_RULES.format(name=name, role=role)
-        assert rules.startswith(FIRST_RULE.format(name=name))
-        assert rules.splitlines()[-1] == LAST_RULE
-        assert f"start {role}-worker in the background" in rules
-        assert prompt.count(rules) == 1
-        tail = prompt[prompt.index(rules):]
-        assert tail == f"{rules}\n\n{_block(prompt, 'colleagues')}"
-        assert prompt.index("</channel_context>") < prompt.index(rules)
+        rules = _rules(prompt, name)
+        assert prompt.count(FIRST_RULE.format(name=name)) == 1
+        assert f"start {role}-worker in the background" in rules[1]
+        assert REPEATED in rules and "say it in other words" not in prompt
+        assert prompt.endswith("\n".join(rules) + "\n\n" + _block(prompt, "colleagues"))
+        assert prompt.index("</channel_context>") < prompt.index(rules[0])
+
+
+# The last rule, in its three forms: the tool and a <delegates> list above it;
+# the tool and no list (every delegate is a colleague); no tool.
+
+async def test_a_main_with_delegates_is_told_when_to_use_them(wired, monkeypatch):
+    _with_butler(monkeypatch)
+    _lists(wired, monkeypatch, assistant=[MONEY, DEVICES])
+    prompt = (await _main(wired, "assistant")).system_prompt
+    rules = _rules(prompt, "Ellen")
+    assert rules[-2:] == [POST_ON_PURPOSE, DELEGATE_WITH_LIST]
+    assert prompt.index("</delegates>") < prompt.index(DELEGATE_WITH_LIST)
+    assert prompt.index(DELEGATE_WITH_LIST) < prompt.index("<colleagues>")
+
+
+async def test_a_main_whose_delegates_are_all_colleagues_is_not_told_of_a_list(wired):
+    prompt = (await _main(wired, "assistant")).system_prompt
+    assert "<delegates>" not in prompt
+    assert _rules(prompt, "Ellen")[-2:] == [POST_ON_PURPOSE, DELEGATE_WITHOUT_LIST]
+
+
+async def test_a_main_without_the_tool_is_not_told_of_it(wired, monkeypatch):
+    _with_butler(monkeypatch)
+    _lists(wired, monkeypatch, finance=[DEVICES])
+    prompt = (await _main(wired, "finance")).system_prompt
+    assert _rules(prompt, "Alex")[-1] == POST_ON_PURPOSE
+    assert "delegate_to_agent" not in prompt
 
 
 async def test_a_role_with_no_chat_stays_a_delegate(wired, monkeypatch):
@@ -203,7 +249,7 @@ async def test_the_worker_gets_the_roles_own_prompt_and_no_memory(wired, monkeyp
         # the chat or of what only the main is told
         assert "SECRET-FACT" in opts.system_prompt
         for only_the_mains in ("SECRET-FACT", "<channel_context>", "<colleagues>", "<delegates>",
-                               "<jobs>", FIRST_RULE.format(name=name), LAST_RULE):
+                               "<jobs>", FIRST_RULE.format(name=name), DELEGATE_RULE):
             assert only_the_mains not in helper
 
 
@@ -242,7 +288,7 @@ async def test_no_other_session_is_given_these_rules(wired, monkeypatch, role, s
     name = "Alex" if role == "finance" else "Ellen"
     prompt = await _other(wired, role, session)
 
-    for mains_only in (FIRST_RULE.format(name=name), LAST_RULE, "<colleagues>",
+    for mains_only in (FIRST_RULE.format(name=name), DELEGATE_RULE, "<colleagues>",
                        f"{role}-worker", "-42 (", HELPER_LAST):
         assert mains_only not in prompt
 
@@ -254,6 +300,46 @@ async def test_no_other_session_is_given_these_rules(wired, monkeypatch, role, s
     monkeypatch.setattr(role_tree, "colleagues_block", lambda identity, role_map: "OTHER LIST")
     assert (await _main(wired, role)).system_prompt != main_before
     assert await _other(wired, role, session) == prompt
+
+
+async def _armed_build(agent, identity, *, main):
+    """Arm the surface of *identity*'s turn, as the turn does, and build that
+    session's options as the main (*main*) or as the per-turn path does when
+    it stands in for the main's pool; the options and the digest the turn
+    registers."""
+    token = agent_mod.origin_var.set(
+        {"_origin_route": "telegram", "_origin_clearance": "private"})
+    try:
+        async with agent._armed_prompt_surface("telegram", identity):
+            opts = await agent._build_options(
+                channel="telegram", channel_key=identity.channel_key, resume_sid=None,
+                main=identity if main else None)
+            return opts, agent_mod._armed_surface_digest()
+    finally:
+        agent_mod.origin_var.reset(token)
+
+
+@pytest.mark.parametrize("role", ["assistant", "finance"])
+async def test_a_mains_turn_on_the_per_turn_path_carries_what_its_record_describes(
+        wired, role):
+    """A main's turn whose pool cannot take it is built as no main's, and
+    registered with the main's digest. Its conversation, if it starts one,
+    is resumed by the main's later turns and keeps the prompt it was created
+    with: so that prompt is the main's, rules and colleagues included. Its
+    options stay those of a session that is not a main."""
+    agent = getattr(wired, role)
+    identity = agent._main_identity(_typed(role, bot=_bot(role)), use_pool=True)
+    name = "Alex" if role == "finance" else "Ellen"
+
+    pooled, pooled_digest = await _armed_build(agent, identity, main=True)
+    fallback, fallback_digest = await _armed_build(agent, identity, main=False)
+
+    assert fallback_digest == pooled_digest
+    assert fallback.system_prompt == pooled.system_prompt
+    assert FIRST_RULE.format(name=name) in fallback.system_prompt
+    assert _block(fallback.system_prompt, "colleagues") is not None
+    options_world._assert_clamped(fallback)
+    assert "Agent" not in fallback.tools and "SendMessage" not in fallback.tools
 
 
 # --- a change of wiring --------------------------------------------------------------------------
@@ -352,3 +438,64 @@ async def test_stop_still_reaches_a_reply_that_was_under_way_when_the_wiring_cha
     assert await interrupt_turns(cid) == 0
     assert ellen.key not in ellen.agent._pool._entries
     assert main.state == "closed" and ellen.sdk.last.disconnects == 1
+
+
+async def _two_mains(home, *, ellen_lists=(), alex_lists=()):
+    """Both agents with the lists given and a warm main each; the two mains."""
+    ellen, alex = home.ellen, home.alex
+    ellen.agent.config = dataclasses.replace(ellen.agent.config, delegates=list(ellen_lists))
+    alex.agent.config = dataclasses.replace(alex.agent.config, delegates=list(alex_lists))
+    tools_mod.sync_agent_role_map(_runtime(home))
+    await his_turn(home, ellen, "hello")
+    await his_turn(home, alex, "hello")
+    return ellen.entry(), alex.entry()
+
+
+def _still_open(side, main) -> bool:
+    return side.agent._pool._entries.get(side.key) is main and main.state == "warm"
+
+
+async def test_a_colleague_renamed_closes_the_main_that_does_not_list_it(home):
+    """Only Ellen lists Alex. Ellen's new name is in Alex's list of colleagues
+    and in nothing of hers: Alex's main is closed, hers is not."""
+    ellen, alex = home.ellen, home.alex
+    ellen_main, alex_main = await _two_mains(home, ellen_lists=[MONEY])
+
+    ellen.agent.config = dataclasses.replace(
+        ellen.agent.config,
+        character=dataclasses.replace(ellen.agent.config.character, name="Elena"))
+    await _refresh(home)
+
+    assert tools_mod.agent_display_names()["assistant"] == "Elena"
+    assert _still_open(ellen, ellen_main)
+    assert not _still_open(alex, alex_main) and alex_main.state == "closed"
+
+
+async def test_a_link_that_changes_direction_closes_both_mains(home):
+    """The same purpose, listed first by Alex, then by Ellen instead: each
+    side's colleague is the same role for the same thing, but which way the
+    link runs is not."""
+    ellen, alex = home.ellen, home.alex
+    same = DelegateEntry(agent="finance", purpose=PAPERWORK.purpose, when=PAPERWORK.when)
+    ellen_main, alex_main = await _two_mains(home, alex_lists=[PAPERWORK])
+
+    ellen.agent.config = dataclasses.replace(ellen.agent.config, delegates=[same])
+    alex.agent.config = dataclasses.replace(alex.agent.config, delegates=[])
+    await _refresh(home)
+
+    assert ellen_main.state == "closed" and alex_main.state == "closed"
+    assert ellen.key not in ellen.agent._pool._entries
+    assert alex.key not in alex.agent._pool._entries
+
+
+async def test_a_change_the_colleagues_do_not_show_closes_nothing(home):
+    """When to ask is not in the list of colleagues: changing it closes no
+    main."""
+    ellen, alex = home.ellen, home.alex
+    ellen_main, alex_main = await _two_mains(home, ellen_lists=[MONEY])
+
+    ellen.agent.config = dataclasses.replace(ellen.agent.config, delegates=[
+        dataclasses.replace(MONEY, when="whenever money comes up")])
+    await _refresh(home)
+
+    assert _still_open(ellen, ellen_main) and _still_open(alex, alex_main)

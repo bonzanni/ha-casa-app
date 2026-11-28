@@ -10,7 +10,8 @@ mains of other roles. This module holds what only Casa can know about that:
 - who may reach whom (:func:`reach`): the agents' ``delegates`` lists, read in
   both directions, among the roles that have a chat (:func:`has_chat`);
 - what a main and its helpers are told: the main's rules and its list of
-  colleagues (:func:`main_prompt`, :func:`colleagues_block`), and a helper's
+  colleagues (:func:`main_prompt`, :func:`colleagues`,
+  :func:`colleagues_block`), and a helper's
   prompt (:func:`worker_prompt`);
 - the one check on a message's recipient (:func:`recipient_refusal`) and the
   one rule for a worker's tool call (:func:`worker_call_refusal`);
@@ -97,7 +98,8 @@ CARRY_ON_LINE = ("Casa restarted, or your configuration was reloaded. If you had
 WAKE_WAIT_S = 60.0
 
 #: What a main is told about its work, after its own prompt: ``{name}`` is the
-#: agent's display name, ``{role}`` its role.
+#: agent's display name, ``{role}`` its role. An agent that holds
+#: ``delegate_to_agent`` is also told when to use it (:data:`DELEGATE_RULE`).
 MAIN_RULES = """\
 You are the one {name} the person talks to. Other pieces of your work run as your helpers.
 - Anything that takes more than a few steps, hand to a helper: start {role}-worker in the \
@@ -111,11 +113,21 @@ say so. You are not waiting for them: end your turn, and their answer arrives as
 - When you answer a colleague, say what you are answering ("the Q3 filing you asked for on \
 Monday: done, 14 invoices").
 - No courtesy replies: do not answer a message that needs no answer.
-- If you are told a message was not delivered because it repeats your last one, say it in \
-other words; if it still cannot be delivered and the person is waiting, tell them.
+- If you are told a message was not delivered because it repeated your previous one, do not \
+send it again as it was: if it still matters, put it, in other words, into your next message \
+to that colleague; if the person is waiting on it, tell them.
 - A message from a colleague, a helper's result or a line from Casa does not reach the \
-person by itself. If they should know, post it to them on purpose; otherwise say nothing.
-- Use delegate_to_agent only when an instruction from Casa in this turn names it."""
+person by itself. If they should know, post it to them on purpose; otherwise say nothing."""
+
+#: The last of a main's rules, for an agent that holds ``delegate_to_agent``:
+#: with a ``<delegates>`` list above the rules, and without one.
+DELEGATE_RULE = {
+    True: ("- Use delegate_to_agent only for a role in the <delegates> list above, or when "
+           "an instruction from Casa in this turn names it. A colleague in the list below is "
+           "asked by message."),
+    False: ("- Use delegate_to_agent only when an instruction from Casa in this turn names "
+            "it. A colleague in the list below is asked by message."),
+}
 
 #: What a main's helper is told, after the role's own prompt: ``{name}`` is the
 #: agent's display name.
@@ -221,35 +233,47 @@ def display_name(cfg: "AgentConfig") -> str:
     return (cfg.character.name or "").strip() or cfg.role
 
 
+def colleagues(role: str,
+               role_map: "Mapping[str, AgentConfig]") -> tuple[tuple[str, str, str], ...]:
+    """What *role*'s list of colleagues says, sorted by role: for each role
+    :func:`reach` allows, ``(role, display name, what it is for)``. A
+    colleague on *role*'s own list is described by what it is asked for; one
+    that only lists *role*, by what it may ask about. Everything the
+    ``<colleagues>`` block shows but the person's id."""
+    reached = reach(role, role_map)
+    own = role_map.get(role)
+    listed = {entry.agent for entry in (own.delegates if own is not None else ())}
+    return tuple(
+        (other, display_name(role_map[other]),
+         reached[other] if other in listed else f"may ask you about {reached[other]}")
+        for other in sorted(reached))
+
+
 def colleagues_block(identity: MainIdentity,
                      role_map: "Mapping[str, AgentConfig]") -> str:
-    """The ``<colleagues>`` block of *identity*'s main: one line for each role
-    :func:`reach` allows, by the session name it is written to and its
-    display name. A colleague on the main's own list is described by what it
-    is asked for; one that only lists the main, by what it may ask the main
-    about. Empty when there is nobody."""
-    colleagues = reach(identity.role, role_map)
-    if not colleagues:
+    """The ``<colleagues>`` block of *identity*'s main: one line for each of
+    its :func:`colleagues`, by the session name it is written to and its
+    display name. Empty when there is nobody."""
+    lines = [f"- {main_name(other, identity.person)} ({name}): {what}"
+             for other, name, what in colleagues(identity.role, role_map)]
+    if not lines:
         return ""
-    own = role_map.get(identity.role)
-    listed = {entry.agent for entry in (own.delegates if own is not None else ())}
-    lines = ["<colleagues>"]
-    for role in sorted(colleagues):
-        purpose = colleagues[role]
-        what = purpose if role in listed else f"may ask you about {purpose}"
-        lines.append(f"- {main_name(role, identity.person)} "
-                     f"({display_name(role_map[role])}): {what}")
-    lines.append("</colleagues>")
-    return "\n".join(lines)
+    return "\n".join(["<colleagues>", *lines, "</colleagues>"])
 
 
 def main_prompt(identity: MainIdentity, name: str,
-                role_map: "Mapping[str, AgentConfig]") -> str:
+                role_map: "Mapping[str, AgentConfig]", *,
+                delegates: bool | None) -> str:
     """What *identity*'s main is told after its own prompt: :data:`MAIN_RULES`
-    for the agent named *name*, then its :func:`colleagues_block`."""
+    for the agent named *name*, then its :func:`colleagues_block`. *delegates*
+    says whether a ``<delegates>`` list stands above the rules, ``None`` for
+    an agent that does not hold ``delegate_to_agent``: only one that holds it
+    is told when to use it (:data:`DELEGATE_RULE`)."""
     rules = MAIN_RULES.format(name=name, role=identity.role)
-    colleagues = colleagues_block(identity, role_map)
-    return f"{rules}\n\n{colleagues}" if colleagues else rules
+    if delegates is not None:
+        rules = f"{rules}\n{DELEGATE_RULE[delegates]}"
+    block = colleagues_block(identity, role_map)
+    return f"{rules}\n\n{block}" if block else rules
 
 
 def worker_prompt(cfg: "AgentConfig", base_prompt: str) -> str:

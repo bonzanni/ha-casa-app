@@ -1159,14 +1159,17 @@ def _refresh_role_map(runtime: Any, *, context: str) -> list[str]:
     whose name or presence CHANGED pay it.
 
     A list changes the colleagues of the agents at both of its ends
-    (``role_tree.reach`` reads every list both ways). The main of every
-    agent whose colleagues differ before and after is closed, and only its
-    main, whether or not a name changed: a turn the SDK starts there (a
+    (``role_tree.reach`` reads every list both ways), and so does a
+    colleague's new display name. The main of every agent whose list of
+    colleagues reads differently before and after (``role_tree.colleagues``:
+    each colleague, its display name, and what it is for, which says which
+    way the link runs) is closed, and only its main, whether or not the
+    agent's own list names the change: a turn the SDK starts there (a
     colleague's message, a helper's result) does not pass the check that
     starts a conversation afresh on a changed prompt, so a main left open
     would go on with its old list.
     """
-    from role_tree import reach
+    from role_tree import colleagues
 
     before = _delegate_directory()
     map_before = _role_map()
@@ -1212,7 +1215,7 @@ def _refresh_role_map(runtime: Any, *, context: str) -> list[str]:
     closed = 0
     for role, agent in list(getattr(runtime, "agents", {}).items()):
         try:
-            changed_colleagues = reach(role, map_before) != reach(role, map_after)
+            changed_colleagues = colleagues(role, map_before) != colleagues(role, map_after)
         except Exception:  # noqa: BLE001 — a diff input, never worth failing on
             logger.warning("colleagues of role=%s could not be compared (%s)",
                            role, context, exc_info=True)

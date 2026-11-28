@@ -615,16 +615,19 @@ def _render_prompt_surface(caller_role, delegates, registry, *, live_names=None,
     of only the roles it cannot write to, and only when it holds the tool the
     block tells it to use."""
     shown = delegates
-    main_block = ""
     if main is not None:
         role_map = _live_role_map()
         colleagues = role_tree.reach(caller_role, role_map)
         holds = allowed_tools is None or _DELEGATE_TOOL in allowed_tools
         shown = [d for d in delegates if d.agent not in colleagues] if holds else []
-        main_block = role_tree.main_prompt(main, name or caller_role, role_map)
     delegates_block = _render_delegates_block(
         shown, registry, live_names=live_names,
     )
+    main_block = ""
+    if main is not None:
+        main_block = role_tree.main_prompt(
+            main, name or caller_role, role_map,
+            delegates=bool(delegates_block) if holds else None)
     jobs_block = _render_jobs_block(
         caller_role, delegates, registry, live_names=live_names,
         allowed_tools=allowed_tools,
@@ -4029,7 +4032,11 @@ class Agent:
         if surface.jobs:
             system_parts.append("\n" + surface.jobs)
         # A main is told, last, how to work with its helpers and colleagues.
-        if main is not None and surface.main:
+        # Whenever the turn's surface is a main's, also when the per-turn path
+        # builds the main's session as no main's: the session is registered
+        # with that surface's digest, a later turn resumes it, and a resumed
+        # session keeps the prompt it was created with.
+        if surface.main:
             system_parts.append("\n" + surface.main)
         # NOTE: <current_time> is intentionally NOT part of the system prompt —
         # a per-second timestamp in the cached prefix would invalidate Anthropic
@@ -4676,18 +4683,18 @@ class Agent:
         if memory_block:
             base = f"{memory_block}\n\n{base}"
         system_parts = [base, _channel_context_block(channel)]
-        if main is not None:
-            # A main is told, last, how to work with its helpers and
-            # colleagues: this turn's surface, the one its resume was decided
-            # on. A specialist holds no tool to delegate with, so no
-            # ``<delegates>`` block.
-            surface = _carried_prompt_surface(
-                self.config.role, self.config.delegates, self._agent_registry,
-                live_names=_live_agent_directory(),
-                allowed_tools=self.config.tools.allowed,
-                main=main, name=role_tree.display_name(self.config))
-            if surface.main:
-                system_parts.append("\n" + surface.main)
+        # A main is told, last, how to work with its helpers and colleagues:
+        # this turn's surface, the one its resume was decided on and its
+        # registration stores; whenever that surface is a main's, as in
+        # ``_build_options``. A specialist holds no tool to delegate with, so
+        # no ``<delegates>`` block.
+        surface = _carried_prompt_surface(
+            self.config.role, self.config.delegates, self._agent_registry,
+            live_names=_live_agent_directory(),
+            allowed_tools=self.config.tools.allowed,
+            main=main, name=role_tree.display_name(self.config))
+        if surface.main:
+            system_parts.append("\n" + surface.main)
         system_prompt = "\n".join(system_parts)
         self._stash_explanation_draft(
             projection="legacy", bundle=None, system_prompt=system_prompt,
