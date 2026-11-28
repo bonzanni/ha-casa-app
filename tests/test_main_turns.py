@@ -266,6 +266,8 @@ async def household(tmp_path, monkeypatch):
     installed and no lifecycle is left behind."""
     chat_notes.reset()
     agent_inbox._reset_for_tests()
+    agent_mod._resumed_mains.clear()
+    agent_mod._carry_on_owed.clear()
     built: list[SimpleNamespace] = []
 
     async def build(**kw) -> SimpleNamespace:
@@ -286,6 +288,8 @@ async def household(tmp_path, monkeypatch):
                     store_root=tmp_path / "store")
     chat_notes.reset()
     agent_inbox._reset_for_tests()
+    agent_mod._resumed_mains.clear()
+    agent_mod._carry_on_owed.clear()
 
 
 @pytest.fixture
@@ -1126,8 +1130,16 @@ async def test_a_process_that_dies_in_a_colleagues_turn_keeps_his_conversation(h
     await alex.finished()
 
     assert home.registry.get(ALEX_KEY)["sdk_session_id"] == SID
-    assert len(alex.sdk.clients) == 1               # not started again from blank
     assert said(alex.bot) == ["hi", _USER_MESSAGES[ErrorKind.UNKNOWN]]
+
+    # the colleague's turn was cut off with the process: the agent is asked to
+    # carry on, on the same conversation, never one started again from blank
+    u = await alex.sdk.wrote()
+    assert alex.sdk.prompt().endswith(role_tree.CARRY_ON_LINE)
+    alex.sdk.feed(init(), echo(u), result())
+    await alex.finished()
+    assert len(alex.sdk.clients) == 2
+    assert [c.options.resume for c in alex.sdk.clients] == [None, SID]
 
     # his next message resumes the same conversation
     await home.bus.send(his("still there?", alex))

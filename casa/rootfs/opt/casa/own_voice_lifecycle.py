@@ -1529,7 +1529,17 @@ class Lifecycle:
                                    f"{label}'s chat is set up: @{rec['username']}.")
         rec["phase"] = BOUND
         await self.store.save()
+        self._bound(bot_id)
         self._speak_first(bot_id)
+
+    def _bound(self, bot_id: int) -> None:
+        """The bot is published as bound. Its endpoint, already up, may have
+        found its agent's chat not open yet when it first came up: it looks
+        again whether its agent is to be asked to carry on after Casa
+        started (once at most)."""
+        ep = self.host.endpoint(bot_id)
+        if ep is not None:
+            ep.ask_agent_to_carry_on()
 
     def _speak_first(self, bot_id: int) -> None:
         """A bot just bound: its agent says hello by itself, unless its chat
@@ -1614,6 +1624,7 @@ class Lifecycle:
             await self._start(bot_id, token, role)
             rec["phase"] = BOUND
             await self.store.save()
+            self._bound(bot_id)
             await self._self_setup(bot_id, role)
             self._reconciled.add(bot_id)
             await self._release_locked(bot_id)

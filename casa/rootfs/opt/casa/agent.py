@@ -380,6 +380,63 @@ async def _wake_colleague(sender: str, role: str) -> str | None:
     return await colleague.wake_main(_display_name_for_role(sender))
 
 
+# -- asking a main to carry on after a start or a loss ------------------------
+#
+# Casa keeps no record of the work a main had in flight. After it starts, an
+# agent whose conversation would be resumed is asked to carry on, with one
+# line of Casa's own (``role_tree.CARRY_ON_LINE``); so is an agent whose
+# main's process was closed or lost with work in flight. The conversation is
+# resumed to read the line, and Claude Code tells the agent which of its
+# helpers did not finish. Both sets below live in memory only, keyed by the
+# main's session key, and are empty when Casa starts.
+
+#: The mains a turn of Casa's has resumed since Casa started or since their
+#: client was last lost: a write of Casa's was taken up there (its echo). A
+#: line that finds its main here has nothing to do: that turn was told by
+#: Claude Code what did not finish.
+_resumed_mains: set[str] = set()
+#: The mains a line asking them to carry on is on its way to: from its
+#: dispatch until its turn's ``_process`` has returned, however it ended.
+_carry_on_owed: set[str] = set()
+_carry_on_tasks: set[asyncio.Task] = set()
+
+
+class _NothingToResume(Exception):
+    """A line asking a main to carry on found no conversation to resume: it
+    ends where it stands, before a client, a memory view or a session entry
+    is made for a conversation started afresh."""
+
+
+async def _dispatch_carry_on(bus: Any, line: BusMessage, key: str) -> None:
+    """Put *line* on the bus. A line that is not taken leaves its main free
+    to be asked again."""
+    taken: str | None = None
+    try:
+        taken = await bus.send_checked(line)
+    except Exception:  # noqa: BLE001 — logged; the main can be asked again
+        logger.warning("main session: the line asking %s to carry on was not "
+                       "dispatched", line.target, exc_info=True)
+    finally:
+        if taken != "accepted":
+            _carry_on_owed.discard(key)
+    if taken not in (None, "accepted"):
+        logger.warning("main session: the line asking %s to carry on was not "
+                       "dispatched: %s", line.target, taken)
+
+
+def carry_on_after_start(role: str) -> bool:
+    """At a start: ask the agent Casa runs for *role* to carry on, when its
+    chat with the operator is open and can be posted to now (as
+    :meth:`Agent.wake_main` checks); one that cannot be a main is asked
+    nothing (:meth:`Agent.ask_to_carry_on`). True when it was asked; the
+    caller (the agent's Telegram endpoint) asks no more after that."""
+    agent = (getattr(active_runtime, "agents", None) or {}).get(role)
+    if agent is None or agent._chat_unreachable() is not None:
+        return False
+    agent.ask_to_carry_on()
+    return True
+
+
 def _role_lookups(registry, live_names):
     """Return the ``(known, display_name)`` role lookups the prompt blocks use.
 
@@ -2516,6 +2573,11 @@ class Agent:
             msg.context.get("chat_id"),
         )
         user_text = str(msg.content)
+        # A line of Casa's asking the main to carry on (``ask_to_carry_on``):
+        # it only ever reads a conversation that is resumed, and it never
+        # takes the chat's notes.
+        carry_on = (msg.context.get("synthetic") == NOTE_MARK
+                    and msg.context.get("carry_on") is True)
 
         # #1038: the turn's scope — minted by handle_message; a direct caller
         # of _process (tests, the setup-evidence turn) gets one minted here so
@@ -2682,7 +2744,9 @@ class Agent:
                 # last turn (a task it ran for someone else, and how it
                 # ended), drained once, under one frame line that hands them
                 # to the agent as its own memory, each line marked as Casa's.
-                chat_lines = _drain_chat_notes(
+                # A line asking the main to carry on may end without a turn,
+                # so it leaves them for the next turn that runs.
+                chat_lines = [] if carry_on else _drain_chat_notes(
                     msg.context.get("_tg_bot"), msg.context.get("chat_id"))
                 if chat_lines:
                     notes.append("\n".join([CHAT_NOTES_FRAME, *(
@@ -2771,7 +2835,7 @@ class Agent:
                     last_resume["sid"] = resume_sid
                     options = await self._build_options(
                         channel=msg.channel, channel_key=channel_key,
-                        resume_sid=resume_sid, main=main,
+                        resume_sid=resume_sid, main=main, resume_only=carry_on,
                     )
                     if main is not None and REPLAY_USER_MESSAGES_ARG not in (
                             options.extra_args or {}):
@@ -2904,7 +2968,7 @@ class Agent:
                     await self._session_registry.touch(channel_key)
                 options = await self._build_options(
                     channel=msg.channel, channel_key=channel_key,
-                    resume_sid=resume_sid,
+                    resume_sid=resume_sid, resume_only=carry_on,
                 )
                 # A turn that never takes a pooled client (a scheduled fire,
                 # a webhook one-shot) and whose session has been quiet for
@@ -2992,6 +3056,11 @@ class Agent:
                     if (last_resume["sid"] is None
                             or _failed_attempt().get("received")):
                         raise
+                    if carry_on:
+                        # Its retry would start the conversation afresh. The
+                        # stored session is left as it is for the next turn.
+                        raise _NothingToResume(
+                            "its resume failed before any frame") from exc
                     # Phase 4b Bug 5: structured retry telemetry. exc.stderr
                     # is populated by Bug 4's stderr callback; truncate to a
                     # 200-char tail with newlines escaped so one log line
@@ -3076,6 +3145,10 @@ class Agent:
                             "by turn evidence before it ran (role=%s)",
                             _episode, self.config.role)
                         return None
+                # A line asking the main to carry on, decided here, under
+                # the gate and before anything of the turn is made.
+                if carry_on and not self._carry_on_due(msg.channel, channel_key):
+                    return None
                 # A specialist's conversation: this turn's session extras,
                 # keyed by its session key (its pad lives as long as its
                 # session).
@@ -3134,6 +3207,12 @@ class Agent:
                         response_text, sdk_session_id, usage, used_resume, \
                             session_published, reply_messages = \
                             await _attempt_with_stale_recovery(_attempt_bypass_turn)
+                except _NothingToResume as ended:
+                    # A line asking the main to carry on, whose conversation
+                    # turned out to start afresh: no turn, nothing kept.
+                    logger.info("line asking %s to carry on ended: %s",
+                                self.config.role, ended)
+                    return None
                 except asyncio.CancelledError:
                     raise  # a cancelled turn is not health evidence
                 except Exception as exc:
@@ -3287,6 +3366,10 @@ class Agent:
 
             return response_text or None
         finally:
+            if carry_on:
+                # This line has run, ended early or failed: a later loss of
+                # the main's work may ask it again.
+                _carry_on_owed.discard(channel_key)
             if extras_token is not None:
                 _session_extras_var.reset(extras_token)
             # #521: correlate a Casa-dispatched setup turn's outcome with its
@@ -3507,6 +3590,7 @@ class Agent:
 
     async def _serve_memory_view(
         self, *, channel: str, channel_key: str, resume_sid: str | None,
+        resume_only: bool = False,
     ):
         """This session's frozen memory view and the resume sid to connect
         with: ``(view or None, resume_sid)``. The view is read off the event
@@ -3514,9 +3598,11 @@ class Agent:
         starts afresh: its resume pointer is dropped durably FIRST, so a
         retry of this turn or any later turn sees a session to start, never
         one to resume, and only then is the new view rendered and recorded;
-        it comes back with ``resume_sid=None``. No store, a store or registry
-        that fails, or a clearance that reads no ledger serves no view and
-        leaves the resume as it was."""
+        it comes back with ``resume_sid=None``. A turn that may only resume
+        (*resume_only*) stops there instead, with nothing dropped, rendered
+        or recorded. No store, a store or registry that fails, or a clearance
+        that reads no ledger serves no view and leaves the resume as it
+        was."""
         from memory import capture
         from memory import view as memory_view
         store = capture.active_store()
@@ -3536,11 +3622,15 @@ class Agent:
         try:
             served = await asyncio.to_thread(
                 serve, resume_sid=resume_sid, as_of=as_of)
+            if served.reset and resume_only:
+                raise _NothingToResume("its memory view cannot be reproduced")
             if served.reset:
                 await self._session_registry.clear_sdk_session(
                     channel_key, expected_sid=resume_sid)
                 resume_sid = None
                 served = await asyncio.to_thread(serve, as_of=as_of)
+        except _NothingToResume:
+            raise
         except Exception:  # noqa: BLE001 — the turn runs without memory
             # A resumed session keeps the frozen view its CLI session was
             # created with; a new one starts without a view, recorded for
@@ -3761,6 +3851,7 @@ class Agent:
         self, *, channel: str, channel_key: str,
         resume_sid: str | None,
         main: MainIdentity | None = None,
+        resume_only: bool = False,
     ) -> ClaudeAgentOptions:
         """Assemble the connect-time ClaudeAgentOptions for one conversation
         (spec §4.3 steps 2b–6). Extracted verbatim from _process so BOTH the
@@ -3772,7 +3863,11 @@ class Agent:
         Only a main is offered the tools that start a helper and write to
         another session, accepts messages from other sessions and carries a
         name and a helper definition (:meth:`_as_main`); every other
-        conversation is built with the limits all sessions have."""
+        conversation is built with the limits all sessions have.
+
+        With *resume_only* the build is for a turn that may only resume its
+        conversation: one whose memory view cannot be reproduced is not
+        started afresh, and the build raises :class:`_NothingToResume`."""
         if main is not None and main.channel_key != channel_key:
             # An identity names its session. One handed to the build of any
             # other session is a caller's mistake, never a second main.
@@ -3842,7 +3937,7 @@ class Agent:
         if self.config.memory.token_budget > 0:
             memory_view, resume_sid = await self._serve_memory_view(
                 channel=channel, channel_key=channel_key,
-                resume_sid=resume_sid,
+                resume_sid=resume_sid, resume_only=resume_only,
             )
         memory_block = memory_view.text if memory_view is not None else ""
 
@@ -4203,8 +4298,10 @@ class Agent:
         its stream, the record a call runs under while no turn of Casa's is
         running (:meth:`_between_turns`), one record per helper, built at
         the helper's first call and kept until the helper ends
-        (:meth:`_worker_origin`), and what is done about each fact the
-        client's reader reports (:meth:`_on_fact`).
+        (:meth:`_worker_origin`), what is done about each fact the client's
+        reader reports (:meth:`_on_fact`), the mark that a write of Casa's
+        was taken up there (the conversation is resumed), and what is done
+        when the client is lost with work in flight (:meth:`_main_lost`).
 
         *built* is what the build of the client's options recorded: under
         ``"client"`` the id its plugins call Casa back with (none for a
@@ -4213,7 +4310,8 @@ class Agent:
         reports that helper's end (a helper's id is the id of its task), the
         main's own at the result of each of its turns, and all of them when
         the client is closed."""
-        state = TreeState()
+        state = TreeState(on_casa_turn=functools.partial(
+            _resumed_mains.add, identity.channel_key))
         helpers: dict[str, dict] = {}
         client_id = (built or {}).get("client")
 
@@ -4242,8 +4340,70 @@ class Agent:
                                 worker_origin=worker_origin),
             "between_turns": functools.partial(self._between_turns, identity),
             "on_fact": on_fact,
+            "on_lost": functools.partial(self._main_lost, identity),
             "on_closed": functools.partial(_close_client_calls, client_id),
         }
+
+    def _main_lost(self, identity: MainIdentity) -> None:
+        """The client of *identity*'s main was closed or lost with work in
+        flight (never by a reset or by Casa stopping): the conversation is no
+        longer resumed, and the agent Casa runs for the role now (after a
+        reload, the replacement; when the role is gone, nobody) is asked to
+        carry on."""
+        _resumed_mains.discard(identity.channel_key)
+        current = (getattr(active_runtime, "agents", None) or {}).get(identity.role)
+        if current is None:
+            logger.info("main of %s lost its work; the role is not run any more",
+                        identity.role)
+            return
+        current.ask_to_carry_on()
+
+    def ask_to_carry_on(self) -> None:
+        """Dispatch ``role_tree.CARRY_ON_LINE`` to this agent's main as a
+        line of Casa's own, marked ``carry_on``: its text is not posted, and
+        it runs only on a conversation that is resumed (``_process``). While
+        one is on its way to the main, from its dispatch until its turn has
+        returned, no second one is dispatched. Nothing for an agent with no
+        main now, or with no bus."""
+        identity = self._own_main()
+        bus = getattr(active_runtime, "bus", None)
+        if identity is None or bus is None:
+            return
+        key = identity.channel_key
+        if key in _carry_on_owed:
+            return
+        _carry_on_owed.add(key)
+        line = note_message(identity, role_tree.CARRY_ON_LINE, carry_on=True)
+        task = asyncio.get_running_loop().create_task(
+            _dispatch_carry_on(bus, line, key))
+        _carry_on_tasks.add(task)
+        task.add_done_callback(_carry_on_tasks.discard)
+
+    def _carry_on_due(self, channel: str, channel_key: str) -> bool:
+        """Under the session gate: whether a line asking the main of
+        *channel_key* to carry on is to run. Not when a turn of Casa's has
+        resumed the conversation since Casa started or since the main was
+        lost (it was told what did not finish), and not when the
+        conversation would not be resumed (more than its window quiet, its
+        prompt changed, or a reset retiring it): the line never starts one."""
+        if channel_key in _resumed_mains:
+            logger.info("line asking %s to carry on ended: another turn resumed "
+                        "the conversation first", self.config.role)
+            return False
+        decision = _resume_decision(
+            channel, self._session_registry.get(channel_key),
+            datetime.now(timezone.utc),
+            role_id=self.config.role_id,
+            binding_digest=self.config.binding_digest,
+            prompt_surface_digest=_armed_surface_digest(),
+        )
+        retiring = getattr(self._session_registry, "retirement_pending",
+                           lambda _k: False)(channel_key)
+        if decision.action != "resume" or retiring:
+            logger.info("line asking %s to carry on ended: nothing to resume (%s)",
+                        self.config.role, "retiring" if retiring else decision.reason)
+            return False
+        return True
 
     def _between_turns(self, identity: MainIdentity) -> dict:
         """The record a call in *identity*'s main runs under while no turn of
@@ -4335,29 +4495,15 @@ class Agent:
         own, a line of Casa's dispatched like any message, and the sender
         waits until its session is connected, for at most
         ``role_tree.WAKE_WAIT_S``."""
-        import own_voice
-        from channels.telegram_transport import telegram_transport
-
         role = self.config.role
         name = (self.config.character.name or "").strip() or role
         unreachable = f"{name} can't be reached right now."
-        if self.config.own_chat is not None:
-            # The lifecycle's own state, not the rule its surfaces post by:
-            # that rule also lets them post while the agent's first greeting
-            # is on its way, in a chat that is not open yet.
-            if own_voice.own_chat_state(role) != "open":
-                return (f"{name} can't be reached: that chat hasn't been "
-                        "opened yet. Tell the person to open it, then ask "
-                        "again.")
-            endpoint = own_voice.endpoint_for(role)
-        else:
-            transport = telegram_transport()
-            try:
-                endpoint = (transport.casa_endpoint()
-                            if transport is not None else None)
-            except RuntimeError:        # a transport with no Casa endpoint
-                endpoint = None
-        if endpoint is None or not endpoint.is_ready:
+        blocked = self._chat_unreachable()
+        if blocked == "not_open":
+            return (f"{name} can't be reached: that chat hasn't been "
+                    "opened yet. Tell the person to open it, then ask "
+                    "again.")
+        if blocked is not None:
             return unreachable
         identity = self._own_main()
         if identity is None:
@@ -4376,6 +4522,32 @@ class Agent:
                     await asyncio.sleep(_WAKE_POLL_S)
         except TimeoutError:
             return unreachable
+        return None
+
+    def _chat_unreachable(self) -> str | None:
+        """Why this agent's chat with the operator cannot be posted to now:
+        ``"not_open"`` for an agent with a chat of its own that the person
+        has not opened, ``"unreachable"`` while the bot it posts through (its
+        own, or Casa's for the resident) is not up; ``None`` when it can."""
+        import own_voice
+        from channels.telegram_transport import telegram_transport
+
+        if self.config.own_chat is not None:
+            # The lifecycle's own state, not the rule its surfaces post by:
+            # that rule also lets them post while the agent's first greeting
+            # is on its way, in a chat that is not open yet.
+            if own_voice.own_chat_state(self.config.role) != "open":
+                return "not_open"
+            endpoint = own_voice.endpoint_for(self.config.role)
+        else:
+            transport = telegram_transport()
+            try:
+                endpoint = (transport.casa_endpoint()
+                            if transport is not None else None)
+            except RuntimeError:        # a transport with no Casa endpoint
+                endpoint = None
+        if endpoint is None or not endpoint.is_ready:
+            return "unreachable"
         return None
 
     def _as_main(

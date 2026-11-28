@@ -977,6 +977,9 @@ class TelegramChannel(Channel):
         # settle edits must not fire against a ``None`` bot (they would fail closed
         # and the ledger would never settle). Loop-agnostic since Py3.10.
         self._ready_event: asyncio.Event = asyncio.Event()
+        # Whether this endpoint's agent was asked to carry on after Casa
+        # started (``ask_agent_to_carry_on``): once at most.
+        self._carry_on_asked = False
         # r1-1/r1-2 (Sol): turn-owned typing leases. ``_typing_leases`` maps a
         # chat_id to ``{lease_id: monotonic_expiry}``; ``_typing_loops`` holds
         # ONE loop task per chat, running while that chat's lease dict is
@@ -1371,7 +1374,10 @@ class TelegramChannel(Channel):
         # means ``self._app``/``self.bot`` are usable, so the boot open-question
         # reconcilers may now run their confirmed settle edits. Idempotent (a
         # later rebuild re-sets an already-set event) — never cleared.
+        first_ready = not self._ready_event.is_set()
         self._ready_event.set()
+        if first_ready:
+            self.ask_agent_to_carry_on()
 
         # L6 (v0.52.0): a successful rebuild proves token+transport are
         # healthy (initialize() performs getMe and raises InvalidToken on a
@@ -5123,6 +5129,23 @@ class TelegramChannel(Channel):
         ``_rebuild`` (transport up, ``bot`` usable). Exposed so casa_core can
         gate reconcile EXECUTION on transport readiness without blocking replay."""
         return self._ready_event
+
+    def ask_agent_to_carry_on(self) -> None:
+        """After Casa started, the agent this bot's private chat belongs to is
+        asked to carry on with what it was doing, once: when this endpoint is
+        ready for the first time, or, for an agent's own bot, when the chat's
+        lifecycle publishes the bot as bound while this endpoint is already
+        up (until then its chat does not count as open). Whichever of the two
+        finds the agent able to post in an open chat asks; a later reconnect
+        asks nobody. Nothing is read from disk for this."""
+        if self._carry_on_asked or not self.is_ready or not self.default_agent:
+            return
+        import agent as agent_mod
+        try:
+            self._carry_on_asked = agent_mod.carry_on_after_start(self.default_agent)
+        except Exception:  # noqa: BLE001 — a bring-up never fails on this
+            logger.warning("%s was not asked to carry on", self.default_agent,
+                           exc_info=True)
 
     @property
     def is_ready(self) -> bool:

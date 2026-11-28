@@ -1691,12 +1691,12 @@ async def reload_agent(runtime: Any, *, role: str | None = None) -> list[str]:
     # idempotent no-op for roles that already have one.
     _start_bus_loop(runtime, role)
     actions.append("reregister_bus")
-    if tier == "specialist":
-        await _conversation_queue_registered(role)
 
     # F12: drain/close the replaced Agent's SDK client pool in the
     # background so no warm subprocess outlives this swap. Sol #4: track its
     # binding on runtime.draining so verify discloses the still-draining turn.
+    # Scheduled before the first await after the swap: a reload cancelled
+    # there still closes the agent it replaced.
     _schedule_agent_close(old_agent, runtime=runtime, role=role)
     actions.append("rebuild_agent_registry")
 
@@ -1704,7 +1704,11 @@ async def reload_agent(runtime: Any, *, role: str | None = None) -> list[str]:
     # without this, delegate_to_agent keeps resolving the PRE-reload
     # AgentConfig (stale tools.allowed etc.) for every fresh delegation.
     # #436: and refresh the prompts of whoever advertises this role.
+    # Before the same await, for the same reason.
     actions += _refresh_role_map(runtime, context=f"role={role}")
+
+    if tier == "specialist":
+        await _conversation_queue_registered(role)
 
     # Re-register triggers for that role only.
     scheduled_asks.revoke_role(role, "trigger_reloaded")
@@ -1819,11 +1823,12 @@ async def _reload_role_after_policies(
     runtime.agents[role] = new_agent
     runtime.bus.register(role, new_agent.handle_message)
     _start_bus_loop(runtime, role)
+    # F12: drain/close the replaced Agent's SDK client pool in the
+    # background so no warm subprocess outlives this swap. Scheduled before
+    # the await below: a cascade cancelled there still closes it.
+    _schedule_agent_close(old_agent, runtime=runtime, role=role)
     if tier == "specialist":
         await _conversation_queue_registered(role)
-    # F12: drain/close the replaced Agent's SDK client pool in the
-    # background so no warm subprocess outlives this swap.
-    _schedule_agent_close(old_agent, runtime=runtime, role=role)
 
 
 async def reload_policies(runtime: Any, *, role: str | None = None) -> list[str]:

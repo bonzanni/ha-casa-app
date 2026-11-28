@@ -640,10 +640,11 @@ _MAIN_ONLY_CALLS = {
     "_as_main": {("agent.py", "Agent._build_options"),
                  ("agent.py", "Agent._build_specialist_session_options")},
     # Who a turn's main is: decided once per turn, where the turn is run; the
-    # agent's own main, also for waking it. A main's client is built only by
-    # the pooled attempt of that turn.
+    # agent's own main, also for waking it and for asking it to carry on. A
+    # main's client is built only by the pooled attempt of that turn.
     "_main_identity": {("agent.py", "Agent._process")},
-    "_own_main": {("agent.py", "Agent._main_identity"), ("agent.py", "Agent.wake_main")},
+    "_own_main": {("agent.py", "Agent._main_identity"), ("agent.py", "Agent.wake_main"),
+                  ("agent.py", "Agent.ask_to_carry_on")},
     "_main_client": {("agent.py", "Agent._process")},
 }
 # The calls that take ``main=``, and where they may be given it.

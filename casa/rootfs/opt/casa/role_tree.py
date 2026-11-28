@@ -16,8 +16,9 @@ mains of other roles. This module holds what only Casa can know about that:
 - the record a worker's call is judged by: every hook of a main runs a
   worker's call under the worker's own record (:func:`as_caller`,
   :func:`wrap_hooks`);
-- the line Casa itself writes into a main (:func:`note_message`), and the line
-  it keeps for the agent about what a worker showed the person
+- the line Casa itself writes into a main (:func:`note_message`), among them
+  the one that asks it to carry on after a start (:data:`CARRY_ON_LINE`), and
+  the line it keeps for the agent about what a worker showed the person
   (:func:`record_shown`);
 - the day's count of messages between mains, in the log
   (:func:`count_peer_message`).
@@ -79,6 +80,15 @@ NOTE_MARK = "tree_note"
 #: his and, with it, helpers of the main; ``{ended}`` is their descriptions.
 STOP_NOTE = ("The person pressed Stop. That also ended: {ended}. "
              "Start again only what is still wanted.")
+
+#: The line Casa writes into a main after Casa started, or after the main's
+#: process was closed or lost while it had work in flight. Only a conversation
+#: that is resumed reads it; an agent with nothing pending does nothing.
+CARRY_ON_LINE = ("Casa restarted, or your configuration was reloaded. If you had helpers "
+                 "running or owe someone an answer, see what did not finish and carry on "
+                 "with what is still wanted. Do not repeat a request you made with "
+                 "delegate_to_agent: Casa reports those itself. If there is nothing, do "
+                 "nothing and say nothing.")
 
 #: How long a sender waits for a main that had to be woken, in seconds.
 WAKE_WAIT_S = 60.0
@@ -229,14 +239,17 @@ class TreeState:
     completion), and ``None`` between turns. ``private`` says that something
     of a colleague's or a worker's has arrived since the last result.
     ``workers`` are the workers alive now; ``known`` is every id that was
-    ever a worker of this client."""
+    ever a worker of this client. ``on_casa_turn``, when given, is called
+    each time a turn becomes one Casa started."""
 
-    def __init__(self, *, clock: Callable[[], float] = time.time) -> None:
+    def __init__(self, *, clock: Callable[[], float] = time.time,
+                 on_casa_turn: Callable[[], None] | None = None) -> None:
         self.turn: str | None = None
         self.private = False
         self.workers: dict[str, Worker] = {}
         self.known: set[str] = set()
         self._clock = clock
+        self._on_casa_turn = on_casa_turn
 
     @property
     def in_flight(self) -> bool:
@@ -252,6 +265,8 @@ class TreeState:
         """The running turn is one Casa started: called where the stream
         echoes the message Casa wrote."""
         self.turn = "casa"
+        if self._on_casa_turn is not None:
+            self._on_casa_turn()
 
     def observe(self, frame: Any) -> Seen:
         """Take one frame of the stream in and report what it was.
