@@ -1056,6 +1056,10 @@ def guest_pin_matcher(allowed: frozenset[str]):
     return HookMatcher(matcher=None, hooks=[_hook])
 
 
+#: What the hook of a main has beyond the longest wait for a colleague it
+#: wakes, in seconds: the rest of what it does is quick.
+TREE_HOOK_SPARE_S = 30.0
+
 _TREE_INTERNAL_DENY = (
     "This call could not be checked, so it was not made. Try it again."
 )
@@ -1082,7 +1086,12 @@ def tree_matcher(
       not sent.
 
     A refusal is a deny carrying its reason. A failure in here denies too: an
-    exception that escaped would reach the CLI as an error, not as a deny."""
+    exception that escaped would reach the CLI as an error, not as a deny.
+
+    *wake* may wait for a colleague that had to be started, for up to
+    ``role_tree.WAKE_WAIT_S``. A matcher's hooks get 60 seconds unless it says
+    otherwise, so this one says so: the wake's own wait and half a minute more
+    (:data:`TREE_HOOK_SPARE_S`)."""
     from claude_agent_sdk import HookMatcher
     import role_tree
 
@@ -1122,7 +1131,8 @@ def tree_matcher(
             _logger.exception("tree hook failed; denying the call")
             return _deny(_TREE_INTERNAL_DENY)
 
-    return HookMatcher(matcher=None, hooks=[_hook])
+    return HookMatcher(matcher=None, hooks=[_hook],
+                       timeout=role_tree.WAKE_WAIT_S + TREE_HOOK_SPARE_S)
 
 
 # ---------------------------------------------------------------------------

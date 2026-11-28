@@ -375,7 +375,12 @@ class Provenance:
     synthetic turn replaying an inline-button answer), "setup" (the turn
     Casa itself dispatches to run a plugin's setup tool, addressed to the
     configured operator's chat — #1015), or "other" (anything else — voice,
-    webhook, group traffic, malformed/missing ids, ...).
+    webhook, group traffic, malformed/missing ids, ...). A line Casa itself
+    writes into a role's main (``synthetic: "tree_note"``,
+    ``role_tree.note_message``) is "other" too: it comes from Casa, not from
+    Telegram, and no person wrote it. So is the record of every turn in a
+    main that nobody of Casa's started, which is built as that of such a
+    line.
 
     ``execution``: "direct" (the resident handling its own turn),
     "delegated" (a specialist/executor running on behalf of a different
@@ -419,7 +424,8 @@ def turn_provenance() -> Provenance:
             # rebuilt from its binding (plugin_continuations) — the operator's
             # grant identity, no operator words
             transport = "continuation"
-        # any other marker value falls through, leaving transport "other"
+        # any other marker value falls through, leaving transport "other".
+        # ``tree_note`` never gets this far: its source is Casa.
 
     if tools_mod.engagement_var.get(None) is not None:
         execution = "engagement"

@@ -1410,7 +1410,7 @@ async def test_a_warm_main_whose_process_dies_under_a_waiting_message_keeps_its_
 
     async def as_a_main(**kw):
         asked.append(kw["prompt"])
-        return await pool_turn(**kw, tree_factory=rig.factory)
+        return await pool_turn(**{**kw, "tree_factory": rig.factory})
     monkeypatch.setattr(agent._pool, "turn", as_a_main)
     key = build_scoped_session_key("telegram", "assistant", "42")
 

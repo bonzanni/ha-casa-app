@@ -34,6 +34,7 @@ from claude_agent_sdk import (
 
 import guest_run
 import plugin_registry
+import role_tree
 import tool_descriptions
 from guest_run import GUEST_CHANNEL
 from plugin_grants import (
@@ -49,6 +50,7 @@ from channels import ChannelManager, DeliveryOutcome
 from channels.tg_rich import FORMAT_GUIDE
 from claude_runtime import (
     CLAUDE_CLI_PATH,
+    REPLAY_USER_MESSAGES_ARG,
     SDK_MAX_BUFFER_SIZE,
     builtin_tools,
     brief_cache_env,
@@ -60,7 +62,9 @@ from claude_runtime import (
     with_cross_session_tools_denied,
 )
 from config import AgentConfig, effort_for
-from role_tree import MainIdentity, has_chat, main_name
+from role_tree import (
+    NOTE_MARK, MainIdentity, TreeBinding, TreeState, has_chat, main_name, note_message,
+)
 from specialist_registry import CLOSING_MARKER, DelegationComplete
 from hooks import read_evidence_matchers, resolve_hooks
 from output_boundary import (
@@ -281,6 +285,11 @@ GUEST_CALL_NOTE = "The person summoned you in the group «{title}»." + _GUEST_C
 GUEST_CALL_NOTE_CHAT = "The person summoned you in a chat with «{name}»." + _GUEST_CALL_TAIL
 GUEST_CALL_NOTE_ELSEWHERE = "The person summoned you in another chat." + _GUEST_CALL_TAIL
 
+#: What the chat a summons came from is shown when the answer went to the
+#: person's own chat with the agent instead: the turn that answered also took
+#: in something that chat never saw.
+GUEST_ANSWERED_IN_CHAT = "I've answered in our chat."
+
 
 def _projection_name_for_turn(channel: str, origin_route: str | None) -> str:
     """Name the bundle projection actually SERVED for this turn, in lockstep
@@ -334,11 +343,20 @@ def _live_role_map() -> Mapping[str, AgentConfig]:
 _WORKER_PROMPT = "Do the piece of work you were given and report the result."
 
 
-async def _wake_colleague(role: str) -> str | None:
-    """What a main's hook awaits before a message goes to *role*'s main: the
-    reason that colleague cannot be reached, else ``None``. Every colleague
-    is taken as it is: one whose session is not running is not started."""
-    return None
+#: How often a main that was woken is looked at until it is connected.
+_WAKE_POLL_S = 0.1
+
+
+async def _wake_colleague(sender: str, role: str) -> str | None:
+    """What the hook of *sender*'s main awaits before a message goes to
+    *role*'s main: ``None`` once that colleague is there to take it, else the
+    reason it cannot be reached. The colleague is the agent Casa runs for the
+    role now (:meth:`Agent.wake_main`)."""
+    from tools import _display_name_for_role
+    colleague = (getattr(active_runtime, "agents", None) or {}).get(role)
+    if colleague is None:
+        return f"{_display_name_for_role(role)} can't be reached right now."
+    return await colleague.wake_main(_display_name_for_role(sender))
 
 
 def _role_lookups(registry, live_names):
@@ -1391,6 +1409,9 @@ class Agent:
         # Per-instance so the assistant's and the butler's budgets stay
         # isolated even when the same channel serves both roles.
         self._budget_tracker = BudgetTracker()
+        # When the turn the SDK started in this agent's main began, by the
+        # session's key (monotonic milliseconds), for that turn's log line.
+        self._sdk_turn_started: dict[str, float] = {}
         # Unified plugin architecture (§3.3/§3.9): per-instance ONE-shot
         # snapshot of the registry resolution for this agent's tier:role
         # (resolution + {name: artifact_id} binding + resolver generation),
@@ -1534,6 +1555,12 @@ class Agent:
         # pooled client's read task find it.
         scope = TurnScope.mint(msg, self.config)
         msg.context["_turn_scope"] = scope
+        # A line Casa itself wrote into the agent's main (``role_tree``). It
+        # is a turn of that conversation like any other, and nothing the agent
+        # answers to it is for the person: no draft (its scope is minted with
+        # ``NoStream``), no reply, no line of Casa's about it. The agent still
+        # posts on purpose, with its tools.
+        is_note = msg.context.get("synthetic") == NOTE_MARK
 
         # Obtain a streaming callback from the channel (if available).
         # SCHEDULED turns are buffered: the agent thinks privately and
@@ -1581,11 +1608,13 @@ class Agent:
         # then posted after the reply (``authz_grants``), the model's words
         # above it. A turn whose final text goes elsewhere carries neither,
         # and its cards are posted at the call: a webhook fire delivered to
-        # the operator and a friend's summons are not on this channel, and an
-        # operator's summons in a group answers in that group's message.
+        # the operator and a friend's summons are not on this channel, an
+        # operator's summons in a group answers in that group's message, and
+        # what the agent answers to a line of Casa's own goes nowhere.
         if (reply_out is not None and msg.channel == "telegram"
                 and channel is not None
-                and not delivery_context.get("_guest_query")):
+                and not delivery_context.get("_guest_query")
+                and not is_note):
             scope.reply_chat = _reply_chat(channel, delivery_context)
             if scope.reply_chat is not None:
                 scope.reply_out = reply_out
@@ -1628,6 +1657,10 @@ class Agent:
                     end_stream()
                 except Exception:  # noqa: BLE001 — teardown never breaks the turn
                     logger.exception("ending the reply stream failed")
+
+        if is_note:
+            # Its failure was logged above; the person is told nothing of it.
+            return None
 
         # #650 fix (a): a trusted-ingress turn that consumed SDK retries and
         # ended in nothing but silence is a FAILED ask, not chosen silence —
@@ -1840,7 +1873,25 @@ class Agent:
             outcome = None
             delivered = False
             try:
-                if guest:
+                if guest and error_kind is None and turn_report.get("private"):
+                    # His summons, answered by a turn that also took in a
+                    # colleague's message or a helper's result: the answer
+                    # may speak of what the chat he summoned from never saw,
+                    # so it goes to his own chat with the agent, and that
+                    # chat's one message says where it is. An answer that
+                    # did not reach him is not announced there: the message
+                    # gets the line of a turn that failed.
+                    try:
+                        outcome = await channel.send_response(
+                            text, delivery_context)
+                    finally:
+                        landed = (outcome is DeliveryOutcome.DELIVERED or bool(
+                            delivery_context.get("_delivery_head_sent")))
+                        await channel.guest_finish(
+                            casa_text(GUEST_ANSWERED_IN_CHAT),
+                            None if landed else ErrorKind.UNKNOWN,
+                            delivery_context)
+                elif guest:
                     outcome = await channel.guest_finish(
                         text, error_kind, delivery_context)
                 elif error_kind is None and hasattr(channel, "send_response"):
@@ -2299,47 +2350,23 @@ class Agent:
     # Internal processing pipeline
     # ------------------------------------------------------------------
 
-    async def _process(
-        self,
-        msg: BusMessage,
-        on_token: OnTokenCallback | None = None,
-        turn_report: dict[str, Any] | None = None,
-        *,
+    def _origin_for(
+        self, msg: BusMessage, scope: TurnScope, *, cid: str,
         origin_question: str | None = None,
-    ) -> str | None:
-        # #1160: ``origin_question`` is the question the origin records when it
-        # is not this turn's own text — ``handle_message`` passes it on a turn
-        # synthesized from a delegation completion, and nowhere else. ``None``
-        # (every other turn) records ``str(msg.content)``; ``''`` is a real
-        # value and is recorded as such, never replaced by the turn's body.
-        # #650: ``turn_report`` is the retry-consumption carrier OUT of this
-        # method — an optional out-param so the ``str | None`` return contract
-        # (pinned by many direct callers) stays byte-identical. Written
-        # unconditionally when supplied: ``retries`` (one classified ErrorKind
-        # per consumed retry, both retry loops), ``resumed_sid`` and
-        # ``channel_key`` (stamped by the health note below).
-        report: dict[str, Any] = turn_report if turn_report is not None else {}
-        report.setdefault("retries", [])
-        channel_key = build_scoped_session_key(
-            msg.channel,
-            self.config.role,
-            msg.context.get("chat_id"),
-        )
+    ) -> dict:
+        """The record of the turn *msg* starts: what tool handlers, hooks and
+        the gates under them read about the turn they run in (``origin_var``).
+
+        *cid* is the turn's correlation id, handed in because the ambient one
+        is not always a string: the task that reads a pooled session's stream
+        holds a mutable holder there, the same one for every turn.
+        *origin_question* is as for :meth:`_process`.
+
+        Every turn's record is built here, a turn nobody of Casa's started
+        included (:meth:`_between_turns`, :meth:`_worker_origin`): such a
+        record is the one a line of Casa's own gets, so it carries none of
+        the marks of a message a person wrote."""
         user_text = str(msg.content)
-
-        # #1038: the turn's scope — minted by handle_message; a direct caller
-        # of _process (tests, the setup-evidence turn) gets one minted here so
-        # every turn has exactly one.
-        scope = msg.context.get("_turn_scope")
-        if not isinstance(scope, TurnScope):
-            scope = TurnScope.mint(msg, self.config)
-            msg.context["_turn_scope"] = scope
-
-        # The origin snapshot is set into ``origin_var`` for this task (so the
-        # delegate_to_agent tool handler can read the outer turn) AND handed to
-        # the pool / bypass client as ``origin=`` (the warm client rewrites its
-        # read-task-visible holder from it per turn — spec Q7). Same content on
-        # both seams.
         origin_snapshot = {
             "role": self.config.role,
             "channel": msg.channel,
@@ -2347,7 +2374,7 @@ class Agent:
             # Bug 8 (v0.14.6): propagated through engagement.origin: the
             # operator a job's posts and protected calls are bound to.
             "user_id": msg.context.get("user_id"),
-            "cid": cid_var.get(),
+            "cid": cid,
             # #1336: no person authored this turn's text at ingress (no
             # ``trusted_user_origin`` — the same fact #650 and Task 9 read):
             # a trigger prompt, a delegation notice, an event. Computed here,
@@ -2439,6 +2466,51 @@ class Agent:
                     and callable(getattr(reservation, "release", None))
                     and callable(getattr(reservation, "commit", None))):
                 origin_snapshot["_voice_handoff_reservation"] = reservation
+        return origin_snapshot
+
+    async def _process(
+        self,
+        msg: BusMessage,
+        on_token: OnTokenCallback | None = None,
+        turn_report: dict[str, Any] | None = None,
+        *,
+        origin_question: str | None = None,
+    ) -> str | None:
+        # #1160: ``origin_question`` is the question the origin records when it
+        # is not this turn's own text — ``handle_message`` passes it on a turn
+        # synthesized from a delegation completion, and nowhere else. ``None``
+        # (every other turn) records ``str(msg.content)``; ``''`` is a real
+        # value and is recorded as such, never replaced by the turn's body.
+        # #650: ``turn_report`` is the retry-consumption carrier OUT of this
+        # method — an optional out-param so the ``str | None`` return contract
+        # (pinned by many direct callers) stays byte-identical. Written
+        # unconditionally when supplied: ``retries`` (one classified ErrorKind
+        # per consumed retry, both retry loops), ``resumed_sid`` and
+        # ``channel_key`` (stamped by the health note below).
+        report: dict[str, Any] = turn_report if turn_report is not None else {}
+        report.setdefault("retries", [])
+        channel_key = build_scoped_session_key(
+            msg.channel,
+            self.config.role,
+            msg.context.get("chat_id"),
+        )
+        user_text = str(msg.content)
+
+        # #1038: the turn's scope — minted by handle_message; a direct caller
+        # of _process (tests, the setup-evidence turn) gets one minted here so
+        # every turn has exactly one.
+        scope = msg.context.get("_turn_scope")
+        if not isinstance(scope, TurnScope):
+            scope = TurnScope.mint(msg, self.config)
+            msg.context["_turn_scope"] = scope
+
+        # The origin snapshot is set into ``origin_var`` for this task (so the
+        # delegate_to_agent tool handler can read the outer turn) AND handed to
+        # the pool / bypass client as ``origin=`` (the warm client rewrites its
+        # read-task-visible holder from it per turn — spec Q7). Same content on
+        # both seams.
+        origin_snapshot = self._origin_for(
+            msg, scope, cid=cid_var.get(), origin_question=origin_question)
         origin_token = origin_var.set(origin_snapshot)
         # Task 14 / #199: per-turn explanation scaffolding. ``explain_draft`` is
         # populated by ``_build_options`` (projection + served memory view);
@@ -2509,7 +2581,10 @@ class Agent:
             # What this turn captures into memory; None off a write-trusted
             # channel. The opening is captured in the admitted block below,
             # each resident message by the fold that emits it.
-            turn_capture = _TurnCapture.for_turn(
+            # Nothing of a line Casa itself wrote into the agent's main is
+            # captured: neither the line nor what the agent answers to it.
+            is_note = msg.context.get("synthetic") == NOTE_MARK
+            turn_capture = None if is_note else _TurnCapture.for_turn(
                 role=self.config.role, msg=msg, user_text=user_text,
                 origin=origin_snapshot, scheduled=turn_scheduled,
                 delegated_result=origin_question is not None,
@@ -2604,6 +2679,18 @@ class Agent:
                 msg.type != MessageType.SCHEDULED              # AR-6
                 and not is_webhook_oneshot
             )
+            # Whose main this turn belongs to, if it is a main's: the agent's
+            # pooled conversation with the operator. Decided once, here; the
+            # pooled attempt builds and runs the turn as that main's, and the
+            # per-turn path below never does, also when it stands in for a
+            # pool that could not take the turn.
+            main = self._main_identity(msg, use_pool=use_pool)
+            if is_note and main is None:
+                # A line of Casa's is written into a main. This agent has
+                # none now (the operator's chat is configured otherwise).
+                logger.info("line for the main of %s dropped: it has none",
+                            self.config.role)
+                return None
 
             # The pool decides the resume sid internally (AR-3), but the
             # ProcessError fallback below needs to know whether the failed
@@ -2655,10 +2742,18 @@ class Agent:
                     # the same resume_sid a moment earlier, under the entry
                     # lock, before this cold-connect branch even runs.
                     last_resume["sid"] = resume_sid
-                    return await self._build_options(
+                    options = await self._build_options(
                         channel=msg.channel, channel_key=channel_key,
-                        resume_sid=resume_sid,
+                        resume_sid=resume_sid, main=main,
                     )
+                    if main is not None and REPLAY_USER_MESSAGES_ARG not in (
+                            options.extra_args or {}):
+                        # A main's turn is Casa's from the echo of the message
+                        # Casa wrote: a session that echoes nothing would keep
+                        # every turn waiting for ever, so none is started.
+                        raise RuntimeError(
+                            "a main's session must echo what Casa writes")
+                    return options
 
                 async def _publish(sid):
                     nonlocal session_published
@@ -2694,11 +2789,18 @@ class Agent:
                     on_decision=lambda resume_sid, is_fresh, generation: (
                         last_resume.update(sid=resume_sid, gen=generation)
                     ),
+                    # A main's client is built with what makes it one; a warm
+                    # client built the other way is replaced by the pool.
+                    tree_factory=(functools.partial(self._main_client, main)
+                                  if main is not None else None),
                 )
                 last_resume["sid"] = result.resume_sid
                 # A stop was requested while this attempt ran. Its text may
                 # still be complete: the request can land as the turn ends.
                 state["stopped"] = result.stopped
+                # In a main: a colleague's message or a helper's result
+                # shared the turn that answered.
+                state["private"] = result.private
                 return (
                     state["text"], result.sid, state["usage"],
                     result.resume_sid, session_published,
@@ -3053,6 +3155,11 @@ class Agent:
                     (turn_state.get("state") or {}).get("stopped"))
                 if report["stopped"]:
                     report["error_result"] = None
+                # The WINNING attempt's turn, in a main, also took in a
+                # colleague's message or a helper's result: its reply may
+                # speak of what only the person's own chat should show.
+                report["private"] = bool(
+                    (turn_state.get("state") or {}).get("private"))
                 # #1252: the WINNING attempt's approval cut — an int (the
                 # messages kept) or None. The final-reply admission reads it.
                 _approval = (turn_state.get("state") or {}).get("approval_cut")
@@ -3986,26 +4093,37 @@ class Agent:
             options = self._as_main(options, main)
         return sdk_logging.with_stderr_callback(options, engagement_id=None)
 
-    def _main_identity(self, msg: BusMessage) -> MainIdentity | None:
+    def _main_identity(
+        self, msg: BusMessage, *, use_pool: bool,
+    ) -> MainIdentity | None:
         """Who the main is that *msg*'s turn belongs to; ``None`` for every
         turn that is not a main's.
 
         A main is this agent's pooled Telegram conversation with the operator
         Casa is configured with: a Telegram message that takes the pooled
-        path (a scheduled turn does not), whose chat is the operator's
-        private chat as configured now, for an agent that has a chat (a
-        resident on Telegram, a specialist that declares its own). His
-        summons in a group belongs to it (the turn's chat is his own; the
-        group is only where its answer is shown), and so does a turn Casa
-        itself starts in his chat. Voice, a webhook, a scheduled turn, a
-        friend's summons, a group chat and, with no operator configured,
-        every chat are not a main's.
+        path (*use_pool*, as the turn decided it: a scheduled turn does not),
+        whose chat is the operator's private chat as configured now, for an
+        agent that has a chat (:meth:`_own_main`). His summons in a group
+        belongs to it (the turn's chat is his own; the group is only where
+        its answer is shown), and so does a turn Casa itself starts in his
+        chat. Voice, a webhook, a scheduled turn, a friend's summons, a group
+        chat and, with no operator configured, every chat are not a main's."""
+        if not use_pool or msg.channel != "telegram":
+            return None
+        main = self._own_main()
+        if main is None or str(msg.context.get("chat_id")) != str(main.chat_id):
+            return None
+        return main
+
+    def _own_main(self) -> MainIdentity | None:
+        """This agent's main with the operator Casa is configured with now;
+        ``None`` for an agent that has no chat (a resident on Telegram has
+        one, and a specialist that declares its own), with no operator
+        configured, and while its bot has no id.
 
         The identity is the same for every turn of the session: its bot is
-        the agent's own (Casa's for an agent with none), whatever bot the
-        turn was born on."""
-        if msg.channel != "telegram" or msg.type == MessageType.SCHEDULED:
-            return None
+        the agent's own (Casa's for an agent with none), whatever bot a turn
+        was born on."""
         if not has_chat(self.config):
             return None
         from authz_grants import _live_operator_identity
@@ -4018,9 +4136,6 @@ class Agent:
         if live is None or transport is None:
             return None
         chat_id, person = live
-        raw_chat = msg.context.get("chat_id")
-        if str(raw_chat) != str(chat_id):
-            return None
         role = self.config.role
         try:
             bot_id = transport.route_for(role)
@@ -4032,9 +4147,159 @@ class Agent:
             role=role, role_id=self.config.role_id, person=person,
             chat_id=chat_id, bot_id=bot_id,
             clearance=TELEGRAM_OPERATOR_CLEARANCE,
-            channel_key=build_scoped_session_key("telegram", role, raw_chat),
+            channel_key=build_scoped_session_key("telegram", role, chat_id),
             name=main_name(role, person),
         )
+
+    # -- the agent's side of its main ------------------------------------
+
+    def _main_client(self, identity: MainIdentity) -> dict[str, Any]:
+        """What makes a pooled client the client of this agent's main (the
+        pool's ``tree_factory``), built anew for each client: the facts of
+        its stream, the record a call runs under while no turn of Casa's is
+        running (:meth:`_between_turns`), one record per helper, built at
+        the helper's first call and kept until the helper ends
+        (:meth:`_worker_origin`), and what is done about each fact the
+        client's reader reports (:meth:`_on_fact`)."""
+        state = TreeState()
+        helpers: dict[str, dict] = {}
+
+        def worker_origin(agent_id: str) -> dict:
+            record = helpers.get(agent_id)
+            if record is None:
+                record = helpers[agent_id] = self._worker_origin(
+                    identity, agent_id)
+            return record
+
+        async def on_fact(frame: Any, cost: float | None, casa: bool) -> None:
+            task_id = getattr(frame, "task_id", None)
+            if task_id is not None and task_id not in state.workers:
+                helpers.pop(task_id, None)      # that helper has ended
+            await self._on_fact(identity, frame, cost, casa)
+
+        return {
+            "tree": TreeBinding(identity=identity, state=state,
+                                worker_origin=worker_origin),
+            "between_turns": functools.partial(self._between_turns, identity),
+            "on_fact": on_fact,
+        }
+
+    def _between_turns(self, identity: MainIdentity) -> dict:
+        """The record a call in *identity*'s main runs under while no turn of
+        Casa's is running there: in a turn the SDK started (a colleague's
+        message, a helper's result) and between turns. It is the record of a
+        line Casa wrote with nothing in it, built anew each time, with a
+        correlation id and a scope of its own: nobody's message, so nothing
+        that needs a message of the person's runs under it, and a card raised
+        under it is posted at the call."""
+        note = note_message(identity, "")
+        return self._origin_for(note, TurnScope.mint(note, self.config),
+                                cid=note.context["cid"])
+
+    def _worker_origin(self, identity: MainIdentity, agent_id: str) -> dict:
+        """The record the calls of the helper *agent_id* of *identity*'s main
+        run under, whatever turn is running meanwhile: as
+        :meth:`_between_turns`, under a correlation id that names the
+        helper."""
+        note = note_message(identity, "")
+        note.context["cid"] = "w-" + agent_id
+        return self._origin_for(note, TurnScope.mint(note, self.config),
+                                cid=note.context["cid"])
+
+    async def _on_fact(self, identity: MainIdentity, frame: Any,
+                       cost: float | None, casa: bool) -> None:
+        """One fact the reader of *identity*'s main reports, awaited between
+        two frames of its stream: an ``init``, a helper's start or end, a
+        result. *cost* is a result's own cost; *casa* says the frame is in a
+        turn Casa started.
+
+        At the result of a turn the SDK started, that turn's cost is logged
+        the way a turn's is, and the session is marked as just used. A turn
+        of Casa's does both on its own path. Nothing here posts anything or
+        captures anything for memory.
+
+        The reader waits for this, so it waits for nothing a turn holds: the
+        one await is the session registry's own short write."""
+        key = identity.channel_key
+        if (isinstance(frame, SystemMessage)
+                and getattr(frame, "subtype", None) == "init"):
+            self._sdk_turn_started[key] = time.monotonic() * 1000
+            return
+        if not isinstance(frame, ResultMessage):
+            return
+        started_ms = self._sdk_turn_started.pop(key, None)
+        if casa:
+            return
+        sdk_logging.log_turn_done(
+            frame, cost_usd=cost,
+            started_ms=(started_ms if started_ms is not None
+                        else time.monotonic() * 1000))
+        await self._session_registry.touch(key)
+
+    def _main_connected(self, identity: MainIdentity) -> bool:
+        """Whether the session of *identity*'s main has a live process now:
+        its pooled client is a main's and is idle or in a turn."""
+        entry = self._pool._entries.get(identity.channel_key)
+        return (entry is not None and entry.is_main
+                and entry.state in ("warm", "in_turn"))
+
+    async def wake_main(self, sender: str) -> str | None:
+        """Make sure this agent's main is there to take a message from the
+        colleague named *sender*: ``None`` when it is, else the line the
+        sender is told. Called by the hook of the sender's main, for the
+        recipient's agent, before the message is sent.
+
+        Whatever the state of its process, a role whose chat the person has
+        not opened cannot be reached: nothing it showed him would arrive. Nor
+        can one whose bot is not up: a specialist posts through its own
+        endpoint, the resident through Casa's. A main that is connected is
+        taken as it is: nothing is written to it and nothing is waited for,
+        whatever turn it is in. An idle one is started with a turn of its
+        own, a line of Casa's dispatched like any message, and the sender
+        waits until its session is connected, for at most
+        ``role_tree.WAKE_WAIT_S``."""
+        import own_voice
+        from channels.telegram_transport import telegram_transport
+
+        role = self.config.role
+        name = (self.config.character.name or "").strip() or role
+        unreachable = f"{name} can't be reached right now."
+        if self.config.own_chat is not None:
+            # The lifecycle's own state, not the rule its surfaces post by:
+            # that rule also lets them post while the agent's first greeting
+            # is on its way, in a chat that is not open yet.
+            if own_voice.own_chat_state(role) != "open":
+                return (f"{name} can't be reached: that chat hasn't been "
+                        "opened yet. Tell the person to open it, then ask "
+                        "again.")
+            endpoint = own_voice.endpoint_for(role)
+        else:
+            transport = telegram_transport()
+            try:
+                endpoint = (transport.casa_endpoint()
+                            if transport is not None else None)
+            except RuntimeError:        # a transport with no Casa endpoint
+                endpoint = None
+        if endpoint is None or not endpoint.is_ready:
+            return unreachable
+        identity = self._own_main()
+        if identity is None:
+            return unreachable
+        if self._main_connected(identity):
+            return None
+        bus = getattr(active_runtime, "bus", None)
+        if bus is None:
+            return unreachable
+        line = f"{sender} is about to write to you. Nothing to do yet."
+        if await bus.send_checked(note_message(identity, line)) != "accepted":
+            return unreachable
+        try:
+            async with asyncio.timeout(role_tree.WAKE_WAIT_S):
+                while not self._main_connected(identity):
+                    await asyncio.sleep(_WAKE_POLL_S)
+        except TimeoutError:
+            return unreachable
+        return None
 
     def _as_main(
         self, options: ClaudeAgentOptions, main: MainIdentity,
@@ -4050,7 +4315,8 @@ class Agent:
         hooks = dict(options.hooks or {})
         hooks["PreToolUse"] = [
             *hooks.get("PreToolUse", []),
-            tree_matcher(_live_role_map, _wake_colleague),
+            tree_matcher(_live_role_map,
+                         functools.partial(_wake_colleague, main.role)),
         ]
         display = (self.config.character.name or "").strip() or self.config.role
         return dataclasses.replace(

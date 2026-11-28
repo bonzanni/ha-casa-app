@@ -128,6 +128,13 @@ def _typed(role="assistant", *, bot=CASA_BOT, chat=OPERATOR, sender=OPERATOR,
                  "_tg_bot": bot, **context})
 
 
+def _main_of(agent: Agent, msg: BusMessage):
+    """The main *msg*'s turn belongs to, as its turn decides it: asked with
+    whether the turn takes a pooled client (a scheduled turn does not; no
+    message built here is a webhook's one-shot)."""
+    return agent._main_identity(msg, use_pool=msg.type != MessageType.SCHEDULED)
+
+
 async def _built(agent: Agent, msg: BusMessage):
     """The options *agent* builds for the session *msg* belongs to: under the
     key its turn gives that session, as the main its message makes the turn
@@ -140,7 +147,7 @@ async def _built(agent: Agent, msg: BusMessage):
     try:
         return await agent._build_options(
             channel=msg.channel, channel_key=key, resume_sid=None,
-            main=agent._main_identity(msg))
+            main=_main_of(agent, msg))
     finally:
         agent_mod.origin_var.reset(token)
 
@@ -316,20 +323,22 @@ async def test_every_other_session_keeps_the_three_clamps(home, role, session):
         return
     msg = _OTHER_TURNS[session](role)
 
-    assert agent._main_identity(msg) is None
+    assert _main_of(agent, msg) is None
+    # A turn that takes no pooled client is no main's, whatever it looks like.
+    assert agent._main_identity(msg, use_pool=False) is None
     _assert_clamped(await _built(agent, msg))
 
 
 async def test_an_identity_is_only_good_for_its_own_session(home):
     """The identity names its session: handed to the build of another one
     (the same agent on voice), it is refused, not obeyed."""
-    main = home.assistant._main_identity(_typed())
+    main = _main_of(home.assistant, _typed())
     voice = _voice()
     with pytest.raises(ValueError):
         await home.assistant._build_options(
             channel="voice", resume_sid=None, main=main,
             channel_key=build_scoped_session_key("voice", "assistant", "kitchen"))
-    assert home.assistant._main_identity(voice) is None
+    assert _main_of(home.assistant, voice) is None
 
 
 # --- which turns belong to a main ------------------------------------------------------------
@@ -343,9 +352,9 @@ def _identity(role: str, bot: int) -> MainIdentity:
 
 
 def test_the_operators_message_is_his_mains(home):
-    assert home.assistant._main_identity(_typed()) == _identity("assistant", CASA_BOT)
-    assert home.finance._main_identity(
-        _typed("finance", bot=FINANCE_BOT)) == _identity("finance", FINANCE_BOT)
+    assert _main_of(home.assistant, _typed()) == _identity("assistant", CASA_BOT)
+    assert _main_of(home.finance, _typed("finance", bot=FINANCE_BOT)) == _identity(
+        "finance", FINANCE_BOT)
 
 
 async def test_a_summons_runs_in_the_operators_main(home):
@@ -355,7 +364,7 @@ async def test_a_summons_runs_in_the_operators_main(home):
                      _guest_chat={"id": GROUP, "title": "Family", "type": "supergroup"},
                      _guest_query="q-1")
 
-    identity = home.finance._main_identity(summons)
+    identity = _main_of(home.finance, summons)
 
     assert identity == _identity("finance", FINANCE_BOT)
     assert identity.chat_id == OPERATOR != GROUP
@@ -373,7 +382,7 @@ async def test_a_setup_turn_runs_in_the_main(home):
                        content="set the plugin up", channel="telegram", context=context)
     assert context["_tg_bot"] == CASA_BOT
 
-    assert home.finance._main_identity(setup) == _identity("finance", FINANCE_BOT)
+    assert _main_of(home.finance, setup) == _identity("finance", FINANCE_BOT)
     _assert_main(await _built(home.finance, setup),
                  name="finance-42", role="finance", display="Alex")
 
@@ -390,9 +399,9 @@ async def test_a_group_chat_is_not_a_main(home):
                  "_guest_chat": {"id": GROUP, "title": "Family", "type": "supergroup"}})
     someone_else = _typed(chat=77, sender=77)
 
-    assert home.assistant._main_identity(in_group) is None
-    assert home.finance._main_identity(friend) is None
-    assert home.assistant._main_identity(someone_else) is None
+    assert _main_of(home.assistant, in_group) is None
+    assert _main_of(home.finance, friend) is None
+    assert _main_of(home.assistant, someone_else) is None
     _assert_clamped(await _built(home.assistant, in_group))
     _assert_clamped(await _built(home.assistant, someone_else))
 
@@ -403,8 +412,8 @@ async def test_accept_all_mode_has_no_mains(household):
     private = _typed()
 
     assert world.transport.operator_user_id() is None
-    assert world.assistant._main_identity(private) is None
-    assert world.finance._main_identity(_typed("finance", bot=FINANCE_BOT)) is None
+    assert _main_of(world.assistant, private) is None
+    assert _main_of(world.finance, _typed("finance", bot=FINANCE_BOT)) is None
     _assert_clamped(await _built(world.assistant, private))
     _assert_clamped(await _built(world.finance, _typed("finance", bot=FINANCE_BOT)))
 
@@ -417,7 +426,7 @@ def test_an_agent_without_a_chat_is_never_a_main(home):
                   mcp_registry=McpServerRegistry(),
                   channel_manager=home.finance._channel_manager)
 
-    assert agent._main_identity(_typed("finance", bot=CASA_BOT)) is None
+    assert _main_of(agent, _typed("finance", bot=CASA_BOT)) is None
 
 
 # --- the hook --------------------------------------------------------------------------------
@@ -576,15 +585,26 @@ async def test_a_tree_hook_that_fails_denies(home):
         assert _reason(await hook(HELPERS_PLUGIN_CALL, "t", {})) is None
 
 
-async def test_a_mains_options_carry_the_tree_hook(home):
+async def test_a_mains_options_carry_the_tree_hook(home, monkeypatch):
     """The hook the builder installs is that hook, reading the live role map:
-    driven with the recorded calls it refuses and allows the same."""
+    driven with the recorded calls it refuses and allows the same. A message
+    to a colleague first wakes that colleague's own agent, the one Casa runs
+    for the role now, telling it who is about to write."""
+    woken = []
+
+    async def wake(sender):
+        woken.append(sender)
+        return None
+    monkeypatch.setattr(home.assistant, "wake_main", wake)
+    monkeypatch.setattr(agent_mod, "active_runtime", SimpleNamespace(
+        agents={"assistant": home.assistant, "finance": home.finance}))
     opts = await _built(home.finance, _typed("finance", bot=FINANCE_BOT))
     matcher, = _tree_matchers(opts)
     hook, = matcher.hooks
 
     with _reading_finance_main():
         assert _reason(await hook(TO_A_COLLEAGUE, "t", {})) is None
+        assert woken == ["Alex"]
         assert "assistant-42" in _reason(await hook(TO_AN_UNLISTED_NAME, "t", {}))
         assert _reason(await hook(HELPERS_PLUGIN_CALL, "t", {})) is None
         assert _reason(await hook(HELPERS_SEND_MESSAGE, "t", {})) == (
@@ -604,6 +624,12 @@ _MAIN_ONLY_CALLS = {
     "tree_matcher": {("agent.py", "Agent._as_main")},
     "_as_main": {("agent.py", "Agent._build_options"),
                  ("agent.py", "Agent._build_specialist_session_options")},
+    # Who a turn's main is: decided once per turn, where the turn is run; the
+    # agent's own main, also for waking it. A main's client is built only by
+    # the pooled attempt of that turn.
+    "_main_identity": {("agent.py", "Agent._process")},
+    "_own_main": {("agent.py", "Agent._main_identity"), ("agent.py", "Agent.wake_main")},
+    "_main_client": {("agent.py", "Agent._process")},
 }
 # The calls that take ``main=``, and where they may be given it.
 _MAIN_KEYWORD = {
@@ -613,6 +639,9 @@ _MAIN_KEYWORD = {
                    ("tools.py", "_build_specialist_options")},
     "_build_specialist_options": {("agent.py", "Agent._build_specialist_session_options")},
     "_build_specialist_session_options": {("agent.py", "Agent._build_options")},
+    # The pooled attempt of a turn, and no other attempt: the per-turn path
+    # builds without it, also when it stands in for a pool that took no turn.
+    "_build_options": {("agent.py", "Agent._process")},
 }
 
 

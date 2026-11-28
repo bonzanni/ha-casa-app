@@ -222,6 +222,33 @@ async def _exercise_blocked_session_publish(
 # --------------------------------------------------------------------------
 
 
+async def test_a_chat_that_is_nobodys_main_is_built_and_run_as_before(
+        agent_fixture, scripted_factory, monkeypatch):
+    """No operator is configured here, so this chat is no role's main: the
+    pool is asked for a plain client, which is written a plain string and read
+    with the one-turn read (the scripted client has no other)."""
+    agent, send_turn = agent_fixture
+    asked = []
+    turn = agent._pool.turn
+
+    async def spy(**kw):
+        asked.append(kw["tree_factory"])
+        return await turn(**kw)
+    monkeypatch.setattr(agent._pool, "turn", spy)
+
+    reply = await send_turn("hello")
+
+    assert asked == [None]
+    assert reply.content.startswith("ok: ") and reply.content.endswith("hello")
+    entry = agent._pool._entries[build_scoped_session_key("telegram", "assistant", "42")]
+    assert entry.is_main is False and entry.state == "warm"
+    [client] = scripted_factory.clients
+    assert isinstance(client.queries[0], str)
+    assert not client.options.agents
+    assert "name" not in (client.options.extra_args or {})
+    assert "SendMessage" in client.options.disallowed_tools
+
+
 async def test_second_turn_reuses_warm_client(agent_fixture, scripted_factory):
     """Two REQUEST turns on one telegram chat → exactly ONE construction."""
     agent, send_turn = agent_fixture

@@ -181,7 +181,7 @@ ORIGIN_SITES = {
     ("origin-builders", "agent.py", "<module>"): (1, DERIVED, "turn_reply"),
     ("origin-builders", "agent.py", "Agent._build_options"): (1, NOISE, "reads the ingress kind (_origin_route), not a Telegram route"),
     ("origin-builders", "agent.py", "Agent._limit_line_route"): (1, NOISE, "reads the ingress kind (_origin_route), not a Telegram route"),
-    ("origin-builders", "agent.py", "Agent._process"): (2, DERIVED, "turn_reply"),
+    ("origin-builders", "agent.py", "Agent._origin_for"): (2, DERIVED, "turn_reply"),
     ("origin-builders", "agent.py", "Agent._record_turn_explanation"): (1, NOISE, "reads the ingress kind (_origin_route), not a Telegram route"),
     ("origin-builders", "agent.py", "Agent._send_limit_line"): (1, RULE_C, "test_bot_boundary_invariants.py::test_casas_own_cards_and_notices_post_only_on_casas_bot"),
     ("origin-builders", "agent.py", "Agent._synthesize_delegation_turn"): (2, DERIVED, "completion_synthesis"),
@@ -334,7 +334,7 @@ IDENTITY_SITE_HITS = {
         "OperatorWords.get": 2, "OperatorWords.record": 3, "_login_item_reply": 1, "judge": 1,
         "parse_reply": 1,
     },
-    "agent.py": {"build_restricted_webhook_options": 1},
+    "agent.py": {"build_restricted_webhook_options": 1, "Agent._main_connected": 1},
     "agent_home.py": {"provision_agent_home": 1},
     "agent_lane.py": {"Fault": 1},
     "agent_registry.py": {"KnownAgent": 1},
@@ -758,6 +758,9 @@ IDENTITY_FUNCTIONS = {
                                             "field name"),
     ("tools.py", "_delegation_scope"): (SAFE, "a per-(chat, role) concurrency cap, kept per "
                                                "role by design"),
+    ("agent.py", "Agent._main_connected"): (SAFE, "a look at the agent's own pooled client "
+                                                  "under its session key, which names the "
+                                                  "role and the chat: one role, one bot"),
     ("tools.py", "_erase_gate._run"): (SAFE, "Casa's own erase question: always on Casa's bot"),
     ("result_broker.py", "PostRecord"): (NOISE, "a record's fields"),
     ("result_broker.py", "PostEvent"): (NOISE, "an event's fields"),
@@ -895,7 +898,7 @@ def test_every_bot_keyed_identity_names_a_test_that_keeps_two_bots_apart():
 ROUTE_READERS = {
     ("agent.py", "<module>"): (2, ROUTE, "the route among the turn markers copied into the turn's origin"),
     ("agent.py", "Agent._process"): (1, RECEIPT, "test_fresh_routes.py::test_chat_notes_are_per_bot"),
-    ("agent.py", "Agent._main_identity"): (1, ROUTE, "resolved for the identity of an agent's own conversation with the operator: the role's own bot whatever bot the turn was born on, kept only when it is a bot id"),
+    ("agent.py", "Agent._own_main"): (1, ROUTE, "resolved for the identity of an agent's own conversation with the operator: the role's own bot whatever bot the turn was born on, kept only when it is a bot id"),
     ("callback_episodes.py", "_run_nudge"): (1, ROUTE, "stamped where a callback nudge is born: the bot its sign-in link was delivered on"),
     ("agent.py", "_TurnCapture._opening"): (1, RECEIPT, "test_agent_route.py::test_the_opening_key_carries_the_receiving_bot"),
     ("casa_core.py", "_make_invoke_handler.invoke_handler"): (1, ROUTE, "stamped where an /invoke, webhook or setup turn is born"),
