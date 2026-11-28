@@ -4221,11 +4221,15 @@ class Agent:
 
         async def on_fact(frame: Any, cost: float | None, casa: bool) -> None:
             task_id = getattr(frame, "task_id", None)
-            if task_id is not None and task_id not in state.workers:
-                helpers.pop(task_id, None)      # that helper has ended
-                _close_plugin_calls(client_id, task_id)
-            elif isinstance(frame, ResultMessage):
-                _close_plugin_calls(client_id, None)
+            try:
+                if task_id is not None and task_id not in state.workers:
+                    helpers.pop(task_id, None)      # that helper has ended
+                    _close_plugin_calls(client_id, task_id)
+                elif isinstance(frame, ResultMessage):
+                    _close_plugin_calls(client_id, None)
+            except Exception:  # noqa: BLE001 — the fact is still taken in
+                logger.warning("main session: plugin call records not closed",
+                               exc_info=True)
             await self._on_fact(identity, frame, cost, casa)
 
         return {

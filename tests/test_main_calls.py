@@ -20,6 +20,7 @@ import asyncio
 import contextlib
 import contextvars
 import json
+import logging
 from types import SimpleNamespace
 
 import pytest
@@ -55,7 +56,8 @@ from test_main_session_options import (
 )
 from test_main_session_options import _household as _options_household
 from test_main_turns import (  # noqa: F401 — fixtures
-    ALEX_BOT, ALEX_KEY, OPERATOR, Side, his, his_turn, home, household, said, until,
+    ALEX_BOT, ALEX_KEY, OPERATOR, Side, his, his_turn, home, household, said,
+    turn_done_lines, until,
 )
 from test_operator_link_delivery import LINK, SLOT, URL, _map
 from two_endpoints import FINANCE_BOT
@@ -382,6 +384,49 @@ async def test_the_mains_own_records_close_with_its_turn(main):
     await alex.agent._pool.close_key(ALEX_KEY)
     assert operator_calls.CALLS.find(client, "toolu_w1") == (None, "no_call_in_flight")
     assert rb.STORE._inflight == {}
+
+
+async def test_an_empty_helper_id_is_recorded_as_the_sessions_own_call(main):
+    alex, home = main.alex, main.home
+    await his_turn(home, alex, "hello", says="hi")
+    client = _client(alex)
+    admission = _admission(alex)
+    for tool, tid in ((BROWSE, "toolu_blank"), (FETCH, "toolu_blank_fetch")):
+        data = {**_call(tool, tid=tid), "agent_id": ""}
+        assert await _as_the_session(alex, admission, data) == {}
+    assert operator_calls.CALLS.find(client, "toolu_blank")[0].agent_id is None
+    assert rb.STORE._inflight[(client, "toolu_blank_fetch")].agent_id is None
+
+    # so the result of the main's next turn closes them
+    alex.sdk.feed(init(), user(origin=PEER), result(origin=PEER))
+    await alex.sdk.read()
+    assert operator_calls.CALLS.find(client, "toolu_blank") == (None, "no_call_in_flight")
+    assert rb.STORE._inflight == {}
+
+
+async def test_a_failed_close_of_call_records_still_logs_the_turns_cost(main, monkeypatch,
+                                                                         caplog):
+    alex, home = main.alex, main.home
+    await his_turn(home, alex, "hello", says="hi", total=0.01)
+    touched = home.registry.get(ALEX_KEY)["last_active"]
+
+    def broken(client_id, agent_id):
+        raise RuntimeError("store unavailable")
+    monkeypatch.setattr(agent_mod, "_close_plugin_calls", broken)
+
+    with caplog.at_level(logging.INFO):
+        alex.sdk.feed(init(), user(origin=PEER), text("for the colleague"),
+                      result(origin=PEER, total=0.04))
+        await alex.sdk.read()
+
+    [line] = turn_done_lines(caplog)
+    assert line.startswith("turn_done turns=1 cost_usd=0.0300 ")
+    assert home.registry.get(ALEX_KEY)["last_active"] > touched
+    warned = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert warned == ["main session: plugin call records not closed"]
+    # the reader goes on: his next message is answered in the same session
+    await his_turn(home, alex, "still there?", says="yes")
+    assert len(alex.sdk.clients) == 1
 
 
 async def test_a_delegated_run_started_from_a_main_keeps_the_two_clocks(main):

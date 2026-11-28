@@ -1256,7 +1256,8 @@ class SdkClientPool:
         ``tree_factory``, given for a turn in a role's main session, returns
         the keyword arguments that make a client the client of one (``tree``,
         ``between_turns``, ``on_fact``, ``on_lost``, ``on_closed``); it is
-        called when a client is built, after its options. A warm client built the other way is not reused.
+        called when a client is built, after its options. A warm client
+        built the other way is not reused.
 
         When provided, ``on_success`` is awaited exactly once when the SDK
         turn returns a non-None session id. It runs while the

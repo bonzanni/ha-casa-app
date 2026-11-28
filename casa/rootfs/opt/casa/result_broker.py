@@ -1325,7 +1325,7 @@ def make_plugin_admission_hook(
             return _deny(f"not executed: {tool_name} is not offered to guests")
         # the worker (a sub-agent of this session) that makes the call; a hook
         # input from the session itself carries none
-        agent_id = (input_data or {}).get("agent_id")
+        agent_id = (input_data or {}).get("agent_id") or None
         recorded = False
         opened = False
 
@@ -2158,11 +2158,11 @@ async def _deliver_and_replace(store: ReferenceStore, seg: str, call: _InFlight,
                         event = PostEvent(call.tool_use_id, seg, slot,
                                           post_label(identity.enforcement_role), pages, None)
                 elif dkind == OPERATOR_FILE:
-                    shown, shown_entities = compose_file_caption(head, caption)
+                    file_caption, caption_entities = compose_file_caption(head, caption)
                     outcome = await asyncio.wait_for(
-                        _post_operator_file(to, value, media_kind, shown,
+                        _post_operator_file(to, value, media_kind, file_caption,
                                             post=post, delivered_name=filename,
-                                            entities=shown_entities),
+                                            entities=caption_entities),
                         FILE_DELIVERY_TIMEOUT_S)
                     delivered = outcome is DeliveryOutcome.DELIVERED
                     shown = (_MEDIA_WORDS.get(media_kind, "a file"), caption or "")
