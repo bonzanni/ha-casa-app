@@ -252,6 +252,14 @@ class ManagedSdkClient:
         return self._tree is not None
 
     @property
+    def work_in_flight(self) -> bool:
+        """Is this a main's client with a turn running or a helper alive?
+        Such a client is neither closed for being idle or old nor closed to
+        make room, and is not counted against the pool's caps. A client that
+        is not a main's never is."""
+        return self._tree is not None and self._tree.state.in_flight
+
+    @property
     def turn_cid(self) -> str | None:
         """The correlation id a stop finds the turn in flight by. In a main
         session that is the id of the turn Casa is running there, whatever
@@ -674,7 +682,8 @@ class ManagedSdkClient:
         session id is taken from an ``init``, the tree's stream facts take
         the frame in, a result is costed once against the running total, and
         ``on_fact`` is told of an ``init``, a helper's start, a helper's end
-        and a result, with whether the frame is in a turn of Casa's."""
+        and a result, with whether the frame is in a turn of Casa's; each of
+        those four marks the client as just used."""
         from claude_agent_sdk import (
             AssistantMessage, ResultMessage, SystemMessage, UserMessage,
         )
@@ -718,6 +727,10 @@ class ManagedSdkClient:
         else:
             casa = state.turn == "casa"
         if is_init or is_result or alive_was != (task_id in state.workers):
+            # the session's last use, for the idle sweep and the caps: a turn
+            # the SDK started, or a helper's end, is a use as much as a turn
+            # of Casa's
+            self.last_used = self._monotonic()
             await self._tell(frame, cost, casa)
 
         root = getattr(frame, "parent_tool_use_id", None) is None
@@ -1853,8 +1866,15 @@ class SdkClientPool:
     def _channel_of(self, channel_key: str) -> str:
         return channel_key.partition("-")[0]
 
+    def _counted(self) -> int:
+        """The entries counted against the caps: all but a main's client
+        with work in flight."""
+        return sum(1 for e in self._entries.values() if not e.work_in_flight)
+
     async def _enforce_caps(self, protect: str) -> None:
-        """Caller holds no locks. LRU-close overage; never the protected key."""
+        """Caller holds no locks. LRU-close overage; never the protected key,
+        and never a main's client with work in flight, which is not counted
+        either."""
         fleet_cap = _env_int("SDK_POOL_FLEET_CAP", 8)
 
         def _lru(pools):
@@ -1862,18 +1882,19 @@ class SdkClientPool:
                 (e.last_used, p, k, e)
                 for p in pools
                 for k, e in p._entries.items()
-                if e.state == "warm" and not (p is self and k == protect)
+                if e.state == "warm" and not e.work_in_flight
+                and not (p is self and k == protect)
             ]
             return min(candidates, key=lambda c: c[0], default=None)
 
-        while len(self._entries) > self.max_per_agent:
+        while self._counted() > self.max_per_agent:
             victim = _lru([self])
             if victim is None:
                 break
             _, p, k, e = victim
             logger.info("pool cap: LRU-closing %s", k)
             await p._evict(k, e)
-        while sum(len(p._entries) for p in SdkClientPool._instances) > fleet_cap:
+        while sum(p._counted() for p in SdkClientPool._instances) > fleet_cap:
             victim = _lru(SdkClientPool._instances)
             if victim is None:
                 break
@@ -1886,7 +1907,7 @@ class SdkClientPool:
         doomed: list[tuple[str, ManagedSdkClient]] = []
         async with self._pool_lock:
             for key, e in list(self._entries.items()):
-                if e.state != "warm":
+                if e.state != "warm" or e.work_in_flight:
                     continue
                 bound = min(
                     self._freshness(self._channel_of(key)).total_seconds(),

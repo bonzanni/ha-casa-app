@@ -583,8 +583,8 @@ IDENTITY_SITE_HITS = {
     },
     "scratchpad.py": {"PadStore.from_plugin": 1},
     "sdk_client_pool.py": {
-        "SdkClientPool.__init__": 1, "SdkClientPool._drop": 2,
-        "SdkClientPool._enforce_caps": 1, "SdkClientPool._enforce_caps._lru": 1,
+        "SdkClientPool.__init__": 1, "SdkClientPool._counted": 1, "SdkClientPool._drop": 2,
+        "SdkClientPool._enforce_caps._lru": 1,
         "SdkClientPool._entry_stub": 2, "SdkClientPool._evict": 2,
         "SdkClientPool._sweep_once": 1, "SdkClientPool.close_key": 1, "SdkClientPool.turn": 6,
         "interrupt_turns": 1,
