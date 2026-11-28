@@ -532,6 +532,29 @@ async def test_a_line_of_casas_runs_in_no_chat_that_is_not_a_main(home, monkeypa
     assert everything(alex.bot) == ([], [], [], [], [])
 
 
+async def test_a_dropped_line_of_casas_leaves_the_chats_notes(home, monkeypatch):
+    """What helpers showed him waits for the next turn of the agent that owns
+    the chat: a line of Casa's that is dropped for want of a main does not
+    take it."""
+    alex = home.alex
+    line = note_message(alex.identity, "Ellen left a file for you.")
+    chat_notes.record(ALEX_BOT, OPERATOR, "You sent him a file: statement.pdf")
+    monkeypatch.setattr(home.alex.ep, "chat_id", "")
+    monkeypatch.setattr(home.ellen.ep, "chat_id", "")
+
+    await home.bus.send(line)
+    await alex.finished()
+    assert alex.sdk.clients == []
+
+    # the operator is configured again; his next turn is handed the note
+    monkeypatch.setattr(home.alex.ep, "chat_id", str(OPERATOR))
+    monkeypatch.setattr(home.ellen.ep, "chat_id", str(OPERATOR))
+    await his_turn(home, alex, "anything new?", says="Yes.")
+    assert "\n".join([agent_mod.CHAT_NOTES_FRAME,
+                      "(Casa) You sent him a file: statement.pdf"]) in alex.sdk.prompt()
+    assert chat_notes.drain(ALEX_BOT, OPERATOR) == []
+
+
 # --- a summons -------------------------------------------------------------------------------
 
 async def _summon(home) -> str:

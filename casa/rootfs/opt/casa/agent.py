@@ -2595,6 +2595,42 @@ class Agent:
             capture_observe = (turn_capture.observe
                                if turn_capture is not None else None)
 
+            # Eligibility gate (spec §4, AR-6/AR-7): a pooled warm turn iff the
+            # pool is enabled, the turn is not a SCHEDULED heartbeat, and it is
+            # not a webhook one-shot (random-uuid chat_id). Ineligible turns —
+            # and any PoolUnavailable — fall to the per-turn bypass path, which
+            # reproduces today's semantics exactly (decision here → one-shot
+            # ManagedSdkClient → aclose in finally).
+            # A2: computed once and reused both for pool eligibility AND the
+            # persisted registry scope_class (a v2 key's hashed remainder is
+            # never uuid-shaped, so session_sweeper can no longer re-derive
+            # this from the key — it reads scope_class off the entry instead).
+            is_webhook_oneshot = (
+                msg.channel == "webhook"
+                and _is_uuid_scope(str(msg.context.get("chat_id", "")))
+            )
+            # v0.125.0 (#228): pooling is unconditional. The `sdk_client_pool`
+            # kill-switch was the v0.66.0 rollback path; that insurance period
+            # is long over and the pool has been the only exercised path since.
+            use_pool = (
+                msg.type != MessageType.SCHEDULED              # AR-6
+                and not is_webhook_oneshot
+            )
+            # Whose main this turn belongs to, if it is a main's: the agent's
+            # pooled conversation with the operator. Decided once, here; the
+            # pooled attempt builds and runs the turn as that main's, and the
+            # per-turn path below never does, also when it stands in for a
+            # pool that could not take the turn.
+            main = self._main_identity(msg, use_pool=use_pool)
+            if is_note and main is None:
+                # A line of Casa's is written into a main. This agent has
+                # none now (the operator's chat is configured otherwise).
+                # Dropped before the turn's notes are read: the chat's notes
+                # wait for the next turn of the agent that owns the chat.
+                logger.info("line for the main of %s dropped: it has none",
+                            self.config.role)
+                return None
+
             # <current_time> rides on the per-turn query text (NOT the cached
             # system prompt) so the agent still knows the wall-clock time to
             # second precision without busting prompt caching (M27). user_text
@@ -2657,40 +2693,6 @@ class Agent:
             prompt_text = (
                 compose_turn_preamble(datetime.now(resolve_tz()), notes) + user_text
             )
-
-            # Eligibility gate (spec §4, AR-6/AR-7): a pooled warm turn iff the
-            # pool is enabled, the turn is not a SCHEDULED heartbeat, and it is
-            # not a webhook one-shot (random-uuid chat_id). Ineligible turns —
-            # and any PoolUnavailable — fall to the per-turn bypass path, which
-            # reproduces today's semantics exactly (decision here → one-shot
-            # ManagedSdkClient → aclose in finally).
-            # A2: computed once and reused both for pool eligibility AND the
-            # persisted registry scope_class (a v2 key's hashed remainder is
-            # never uuid-shaped, so session_sweeper can no longer re-derive
-            # this from the key — it reads scope_class off the entry instead).
-            is_webhook_oneshot = (
-                msg.channel == "webhook"
-                and _is_uuid_scope(str(msg.context.get("chat_id", "")))
-            )
-            # v0.125.0 (#228): pooling is unconditional. The `sdk_client_pool`
-            # kill-switch was the v0.66.0 rollback path; that insurance period
-            # is long over and the pool has been the only exercised path since.
-            use_pool = (
-                msg.type != MessageType.SCHEDULED              # AR-6
-                and not is_webhook_oneshot
-            )
-            # Whose main this turn belongs to, if it is a main's: the agent's
-            # pooled conversation with the operator. Decided once, here; the
-            # pooled attempt builds and runs the turn as that main's, and the
-            # per-turn path below never does, also when it stands in for a
-            # pool that could not take the turn.
-            main = self._main_identity(msg, use_pool=use_pool)
-            if is_note and main is None:
-                # A line of Casa's is written into a main. This agent has
-                # none now (the operator's chat is configured otherwise).
-                logger.info("line for the main of %s dropped: it has none",
-                            self.config.role)
-                return None
 
             # The pool decides the resume sid internally (AR-3), but the
             # ProcessError fallback below needs to know whether the failed

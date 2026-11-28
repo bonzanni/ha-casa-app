@@ -360,6 +360,10 @@ class ClaudeSDKClient:
         self._written: asyncio.Queue = asyncio.Queue()
         # Set by ``interrupt``: the scripted wait of the turn in flight ends.
         self._stop = asyncio.Event()
+        # Set by ``interrupt`` until the stopped turn's result is read or a
+        # new message is written: a one-turn read meanwhile only ends that
+        # turn, as on the real client.
+        self._interrupted = False
         # Reuse session id on resume so registry round-tripping is observable.
         # A caller-chosen session id (--session-id) names the new session.
         self._session_id: str = (options.resume or options.session_id
@@ -391,6 +395,7 @@ class ClaudeSDKClient:
                 content = (message.get("message") or {}).get("content", "")
                 written.append((content, message.get("uuid")))
         for content, mark in written:
+            self._interrupted = False
             self._last_prompt = content
             _log({
                 "event": "query",
@@ -401,8 +406,11 @@ class ClaudeSDKClient:
 
     async def interrupt(self) -> None:
         """Ask the turn in flight to stop: its scripted wait ends at once and
-        the turn ends with its reply and its result."""
+        the turn ends with its reply and its result. A one-turn read that
+        follows with nothing newly written (the turn's own reader was
+        cancelled) reads that result alone."""
         _log({"event": "interrupt", "session_id": self._session_id})
+        self._interrupted = True
         self._stop.set()
 
     async def _wait(self, seconds: float) -> None:
@@ -435,6 +443,7 @@ class ClaudeSDKClient:
         if replay is not None:
             yield replay
         yield AssistantMessage(content=[TextBlock(text=reply)])
+        self._interrupted = False           # this turn's result is read now
         yield ResultMessage(
             session_id=self._session_id,
             usage={
@@ -450,6 +459,12 @@ class ClaudeSDKClient:
         )
 
     async def receive_response(self):
+        if self._interrupted:
+            # A read after an ``interrupt`` with nothing newly written: the
+            # stopped turn ends with its result, and no new turn begins.
+            self._interrupted = False
+            yield ResultMessage(session_id=self._session_id)
+            return
         if not self._written.empty():
             self._written.get_nowait()      # answered here, not by a session read
         async for frame in self._turn():

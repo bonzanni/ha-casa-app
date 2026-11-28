@@ -444,6 +444,45 @@ async def test_mock_interrupt_ends_the_turn_in_flight(tmp_path, monkeypatch):
     assert _events(tmp_path) == ["client_init", "query", "interrupt"]
 
 
+async def test_mock_read_after_an_interrupt_ends_the_turn_it_stopped(tmp_path, monkeypatch):
+    """A turn whose reader was cancelled is interrupted, and its result read
+    with one more one-turn read: that read ends the stopped turn at once. It
+    begins no turn of its own, so it waits nothing and calls no tool."""
+    mock = _quiet_mock(tmp_path, monkeypatch)
+    monkeypatch.setenv("MOCK_SDK_LATENCY_SEC", "2")
+    invocations = tmp_path / "invocations.json"
+    invocations.write_text(json.dumps([{"server": "casa", "tool": "t"}] * 2), encoding="utf-8")
+    monkeypatch.setenv("MOCK_SDK_TOOL_INVOKE_FILE", str(invocations))
+    client = mock.ClaudeSDKClient(mock.ClaudeAgentOptions())
+    loop = asyncio.get_running_loop()
+
+    await client.query("hello")
+    stream = client.receive_response()
+    reading = asyncio.ensure_future(anext(stream))
+    await asyncio.sleep(0)
+    assert not reading.done()                       # the turn is in its scripted wait
+    reading.cancel()                                # its reader is cancelled
+    await asyncio.gather(reading, return_exceptions=True)
+    await stream.aclose()
+
+    await client.interrupt()
+    began = loop.time()
+    drained = [f async for f in client.receive_response()]
+    waited = loop.time() - began
+    called = _events(tmp_path).count("mcp_invoke_skipped")
+    assert ([type(f).__name__ for f in drained], called, waited < 1) == (
+        ["ResultMessage"], 0, True)
+    assert drained[0].session_id == client.session_id
+
+    # the next message written is a whole turn again
+    monkeypatch.setenv("MOCK_SDK_LATENCY_SEC", "0")
+    await client.query("again")
+    frames = [f async for f in client.receive_response()]
+    assert [type(f).__name__ for f in frames] == [
+        "SystemMessage", "AssistantMessage", "ResultMessage"]
+    assert _events(tmp_path).count("mcp_invoke_skipped") == 1
+
+
 # The application's own pooled client of a main, run over the mock in a child
 # interpreter whose only claude_agent_sdk is the mock: two turns of Casa's,
 # each written, played back, answered and ended.
