@@ -1,12 +1,7 @@
-"""The general hand-off: who asked, through which agents, in whose words.
+"""Who asked, through which agents, in whose words.
 
-Design (browser executor v9.1 §5.4–§5.5): any of the operator's agents can hand
-work to any specialist through Casa. Each hand-off carries the operator's own
-words (for run admission) and the chain of requesters (so a result returns to
-whoever asked). The bounds are mechanical and agent-agnostic: a chain never
-hands work back to an agent already in it, and holds at most
-``MAX_HANDOFFS`` hand-offs after the agent it started from (a resident, or a
-specialist asked in its own chat).
+A delegated run carries the operator's own words (for run admission) and the
+chain of requesters (so a result returns to whoever asked).
 
 Everything here is a pure function of a turn's origin snapshot. The origin's
 keys it reads are server-set: ``_operator_turn`` and ``synthetic`` are reserved
@@ -16,18 +11,8 @@ markers no external context can carry (``provenance.sanitize_external_context``)
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Any
 
 from provenance import OPERATOR_TASK_KEY
-
-# A stop for a runaway chain, not a budget: no real request comes near it, and
-# the no-agent-twice rule already ends a chain at the number of specialists.
-MAX_HANDOFFS = 10
-
-# The synthetic marker a tapped model-written suggested reply's turn will carry
-# (design §5.5: "A tapped suggested reply counts as his own words"); that
-# feature's dispatch stamps ``_operator_words`` with the tapped text.
-SUGGESTED_REPLY = "suggested_reply"
 
 
 def handoff_chain(origin: dict | None) -> tuple[str, ...]:
@@ -73,13 +58,11 @@ def operator_words(origin: dict | None) -> str | None:
 
     Read only from the reserved ``_operator_words`` key, which exactly one
     place stamps: the Telegram channel for a message (or a file's caption) the
-    configured operator typed — a tapped suggested reply's dispatch is the
-    second, when that feature lands
-    (``SUGGESTED_REPLY``). Absent on every other turn: a button or approval
+    configured operator typed. Absent on every other turn: a button or approval
     continuation, a stored-call tap, a setup turn, a narration, a continuation,
     a scheduled, webhook, voice or engagement turn. The key is reserved
-    (``provenance.sanitize_external_context``), and it travels down a hand-off
-    chain because a delegated run's origin copies its parent's. ``_operator_turn``
+    (``provenance.sanitize_external_context``), and it travels down a
+    delegation chain because a delegated run's origin copies its parent's. ``_operator_turn``
     and the Telegram channel are required as well, belt and braces."""
     origin = origin or {}
     if origin.get("_operator_turn") is not True or origin.get("channel") != "telegram":
@@ -99,24 +82,3 @@ def helper_under_operator_task(origin: Mapping | None, chain: Sequence[str]) -> 
     return (isinstance(origin, Mapping) and origin.get(OPERATOR_TASK_KEY) is True
             and len(chain) > 2)
 
-
-def handoff_refusal(chain: tuple[str, ...], target: str) -> dict[str, Any] | None:
-    """The mechanical bounds of one more hand-off from the agent ending
-    *chain* to *target*: never to an agent already in the chain, and never
-    past ``MAX_HANDOFFS`` hand-offs after the root. ``None`` when allowed."""
-    if target in chain:
-        return {
-            "status": "error", "kind": "handoff_cycle",
-            "message": (f"{target!r} is already working on this request "
-                        f"({' > '.join(chain)}); a hand-off never goes back "
-                        "to an agent in the chain."),
-        }
-    if len(chain) > MAX_HANDOFFS:
-        return {
-            "status": "error", "kind": "handoff_chain_too_long",
-            "message": (f"This request has already been handed on "
-                        f"{len(chain) - 1} times ({' > '.join(chain)}); at "
-                        f"most {MAX_HANDOFFS} hand-offs are allowed. Answer "
-                        "with what you have."),
-        }
-    return None

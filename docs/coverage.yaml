@@ -489,8 +489,6 @@
   doc: architecture/memory-tools.md
 - item: tool:delegate_to_agent
   doc: architecture/tool-outcomes.md
-- item: tool:hand_off
-  doc: architecture/specialist-handoff.md
 - item: tool:emit_completion
   doc: architecture/tool-outcomes.md
 - item: tool:event_ack_revoke

@@ -6,7 +6,7 @@ from __future__ import annotations
 import pytest
 
 
-@pytest.mark.parametrize("name", ["delegate_to_agent", "start_job", "hand_off"])
+@pytest.mark.parametrize("name", ["delegate_to_agent", "start_job"])
 def test_task_field_states_the_limit(name):
     import specialist_limits
     import tools

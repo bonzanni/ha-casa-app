@@ -139,8 +139,7 @@ stamped when an ephemeral delegated child's origin is built AND when the job lau
 creates a job's engagement, so a job's specialist runs at depth one and is refused onward
 delegation exactly as an ephemeral delegate is.
 
-What it does not cover: a specialist's `hand_off` is not this tool and has its own bounds
-(INV-ENG-025, [`specialist-handoff.md`](specialist-handoff.md)). The guarantee is "delegated work cannot chain the delegation tool",
+What it does not cover: the guarantee is "delegated work cannot chain the delegation tool",
 not "agent-created work cannot exist".
 
 **INV-ENG-008**: Engagements created from agent context never exceed a fixed global live count, and refusal is side-effect-free.

@@ -491,7 +491,6 @@ CONDITIONAL_DELIVERY_EXAMPLES = {
 # notice) — so membership here is not a claim that a tool writes nothing.
 NOT_A_DELIVERY = {
     "scratchpad.py::_scratchpad",  # the conversation's own pad: it posts nothing to any chat
-    "tools.py::hand_off",          # a specialist-only sync run; it posts nothing
     "tools.py::report_job_progress",  # saves a job's note on its record; it posts nothing
     "tools.py::ack_event",
     "tools.py::callback_ack_revoke",

@@ -81,32 +81,11 @@ conversation, as it would a resident's
 ([`plugin-continuations.md`](plugin-continuations.md)). Run admission admits such a request
 at once, as it admits every other ([`plugin-operator-calls.md`](plugin-operator-calls.md)).
 
-**One chain, one global slot.** The chain's root delegation holds a global concurrency
-slot for as long as the chain runs, so a hand-off inside it takes only its per-scope permit
-(`SpecialistLimiter.try_acquire_scope_only`): one target per chat at a time, and a long
-chain is not refused at the default cap of two. A hand-off from a specialist's own chat has
-no delegation above it, so it takes the full permit (`SpecialistLimiter.try_acquire`) and
-is the one that counts for its chain.
-
 **A requester waiting on a hand-off is not running away.** Each bounded run has a ceiling
 clock (`tools._CeilingClock`); `hand_off` pauses its requester's clock for exactly the
 wait, so the requester's ceiling counts only its own running time.
 
 ## Contracts & invariants
-
-**INV-ENG-025**: `hand_off` runs only for a specialist, in its delegated or pinned run or in a turn of its own chat, to a loaded specialist that is not already in the request's chain, and never past ten hand-offs after the agent the chain started from; every refusal happens before any run, permit or record exists.
-
-Enforced in `tools.hand_off` with the pure bounds in `handoff.handoff_refusal`: the caller
-must be a specialist, not in an engagement, a job or a tapped stored call, and not on
-voice; the target resolves among loaded specialists only, a
-display name shared by two is refused rather than guessed; a target already in the chain
-is `handoff_cycle`, an eleventh hand-off (`handoff.MAX_HANDOFFS`, a stop for a runaway
-chain, not a budget) is `handoff_chain_too_long`.
-
-What it does not cover: `delegate_to_agent`, whose depth cap (INV-ENG-004) still stops
-delegated work from chaining that tool; an engagement or job, which has no hand-off; and
-whether the target's answer is correct — the requester checks it against what it said a
-correct result looks like (`expected_result`), by its own judgement.
 
 **INV-ENG-026**: The time a delegated run spends waiting on its own hand-offs does not count against its wall-clock ceiling.
 
@@ -127,8 +106,7 @@ Enforced by `provenance.RESERVED_CONTEXT_KEYS` (which `sanitize_external_context
 origin keys, and by `job_owner_turn.owner_origin`, which reads the starter from the job's state.
 
 What it does not cover: whether the operator still wants the work — the mark lasts as long as
-the task's path does, bounded only by the owner-turn count (INV-BGJOB-027) and the hand-off
-bounds (INV-ENG-025).
+the task's path does, bounded only by the owner-turn count (INV-BGJOB-027).
 
 ## Failure behavior
 
@@ -159,11 +137,8 @@ for the hand-off's answer, which today is the waiting tool call.
 
 **Source**
 - `casa/rootfs/opt/casa/handoff.py`
-- `casa/rootfs/opt/casa/tools.py::hand_off`
-- `casa/rootfs/opt/casa/tools.py::_handoff_grants`
 - `casa/rootfs/opt/casa/tools.py::_CeilingClock`
 - `casa/rootfs/opt/casa/tools.py::_wait_under_ceiling`
-- `casa/rootfs/opt/casa/specialist_limits.py::SpecialistLimiter.try_acquire_scope_only`
 
 **Tests**
 - `tests/test_handoff.py`

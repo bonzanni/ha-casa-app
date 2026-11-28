@@ -621,7 +621,7 @@ async def test_an_overlong_streamed_reply_is_sent_whole_at_the_end(
     assert ch._streams == {}
 
 
-async def test_stop_ends_a_synchronous_hand_off(tmp_path, monkeypatch):
+async def test_stop_ends_a_synchronous_delegation(tmp_path, monkeypatch):
     from tools import init_tools
 
     # One agent the turn may hand work to, and the bus a hand-off's

@@ -2604,39 +2604,6 @@ async def _e_delegated_run(env, tmp_path, monkeypatch):
     return [o.get("_tg_bot") for o in _CapturingClient.origins]
 
 
-async def _e_handoff_child(env, tmp_path, monkeypatch):
-    import agent as agent_mod
-    import specialist_limits
-    import tools
-    from test_handoff import _cfg
-    from tools import DelegatedOutput
-
-    roles = {"finance": _cfg("finance", "Alex", kind="resident"),
-             "tax": _cfg("tax", "Tess"), "browser": _cfg("browser", "Fido")}
-    monkeypatch.setattr(tools, "_agent_role_map", roles, raising=False)
-    monkeypatch.setattr(tools, "_specialist_limiter",
-                        specialist_limits.SpecialistLimiter(max_global=1),
-                        raising=False)
-    seen: list = []
-
-    async def bounded(cfg, task_text, context_text, resolution=None,
-                      output_format=None):
-        seen.append((agent_mod.origin_var.get(None) or {}).get("_tg_bot"))
-        return DelegatedOutput(text="saved")
-
-    monkeypatch.setattr(tools, "_run_delegated_agent_bounded", bounded)
-    origin = _e_origin(role="finance", execution_role="tax", delegation_depth=1,
-                       _handoff_chain=("finance", "tax"), _operator_turn=True,
-                       _operator_words="collect them")
-    token = agent_mod.origin_var.set(origin)
-    try:
-        await tools.hand_off.handler({"agent": "browser", "task": "download",
-                                      "expected_result": "two PDFs"})
-    finally:
-        agent_mod.origin_var.reset(token)
-    return seen
-
-
 async def _e_delegated_child(env, tmp_path, monkeypatch):
     """A resident's delegation: the child run's origin and the delegation's
     durable row both keep the delegating turn's route."""
@@ -2722,7 +2689,6 @@ DERIVED_CASES = {
     "delegation_envelope": _e_delegation_envelope,
     "engagement_envelope": _e_engagement_envelope,
     "delegated_run": _e_delegated_run,
-    "handoff_child": _e_handoff_child,
     "delegated_child": _e_delegated_child,
     "voice_job_run": _e_voice_job_run,
 }

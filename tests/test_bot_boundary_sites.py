@@ -275,7 +275,6 @@ ORIGIN_SITES = {
     ("whole-copies", "tools.py", "_run_delegated_turn"): (1, DERIVED, "delegated_run"),
     ("whole-copies", "tools.py", "_start_voice_async_job"): (1, DERIVED, "voice_job_run"),
     ("whole-copies", "tools.py", "delegate_to_agent"): (1, DERIVED, "delegated_child"),
-    ("whole-copies", "tools.py", "hand_off"): (1, DERIVED, "handoff_child"),
     # broker-registrations
     ("broker-registrations", "operator_calls.py", "post_question"): (1, PRE_POST, "test_bot_boundary_invariants.py::test_before_casas_bot_has_an_id_a_card_that_names_it_is_not_posted"),
     ("broker-registrations", "own_voice_lifecycle.py", "TelegramHost.post_ask"): (1, PRE_POST, "test_own_voice_invariants.py::test_casas_ask_card_before_casas_bot_has_an_id_registers_and_posts_nothing"),
