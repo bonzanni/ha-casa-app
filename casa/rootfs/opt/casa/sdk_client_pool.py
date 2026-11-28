@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, NamedTuple
 
 if TYPE_CHECKING:
+    from error_kinds import ErrorKind
     from role_tree import TreeBinding
 
 logger = logging.getLogger(__name__)
@@ -129,10 +130,19 @@ class _Submission:
         #: that turn is somebody else's: a colleague's message or a helper's
         #: completion entered it, or it echoed another line Casa wrote
         self.foreign = False
+        #: that turn carried an API fault on a frame of its main loop
+        self.fault = False
+        #: a frame of the stream has been handed to this turn
+        self.handed = False
         #: the turn's cost, known when its result is handed over
         self.cost: float | None = None
         #: its result has been handed over
         self.ended = False
+
+    def hand(self, frame: Any) -> None:
+        """Hand one frame of the stream to the turn."""
+        self.handed = True
+        self.frames.put_nowait(frame)
 
 
 class ManagedSdkClient:
@@ -222,6 +232,10 @@ class ManagedSdkClient:
         # raised, if it raised.
         self._stream_over = False
         self._stream_error: BaseException | None = None
+        # This client's process has delivered a frame: it was serving the
+        # conversation, so its death is a connection lost, not a conversation
+        # that would not start.
+        self._delivered = False
         # Whether this client's disconnect cut work off has been decided.
         self._loss_settled = False
         #: After a turn of Casa's in a main session: a colleague's message or
@@ -363,9 +377,7 @@ class ManagedSdkClient:
         from claude_agent_sdk import AssistantMessage, ResultMessage, SystemMessage
 
         import sdk_logging
-        from error_kinds import (
-            ApiErrorTurn, ErrorKind, api_error_kind, result_api_error_kind,
-        )
+        from error_kinds import ErrorKind, api_error_kind
 
         assert self.state == "warm", f"run_turn on state={self.state}"
         self.state = "in_turn"
@@ -393,7 +405,8 @@ class ManagedSdkClient:
                     # (``parent_tool_use_id`` set) is that sub-agent's
                     # problem, and the turn can still answer. First one wins:
                     # the fault that ended the turn is the earliest, not the
-                    # last thing on the wire.
+                    # last thing on the wire. (_run_main_turn reads the same
+                    # carrier the same way: change the two together.)
                     if (
                         api_error is None
                         and getattr(sdk_msg, "parent_tool_use_id", None) is None
@@ -421,6 +434,18 @@ class ManagedSdkClient:
         except BaseException:
             await self._invalidate()
             raise
+        return await self._end_turn(result_msg, api_error)
+
+    async def _end_turn(self, result_msg: Any,
+                        api_error: "ErrorKind | None") -> str | None:
+        """The ending of a turn whose stream has been read to its result (or
+        to its end), given the first API fault a frame of its main loop
+        carried: the fault is raised, an error result invalidates the entry
+        unless the turn was stopped, and any other turn leaves the client
+        warm and returns its session id. One ending for both kinds of
+        session."""
+        from error_kinds import ApiErrorTurn, result_api_error_kind
+
         self.last_used = self._monotonic()
         # #568: the result's own stop_reason is the second carrier — read so a
         # refusal reported ONLY there (no synthesized assistant message) still
@@ -647,11 +672,15 @@ class ManagedSdkClient:
         the frame in, a result is costed once against the running total, and
         ``on_fact`` is told of an ``init``, a helper's start, a helper's end
         and a result, with whether the frame is in a turn of Casa's."""
-        from claude_agent_sdk import ResultMessage, SystemMessage, UserMessage
+        from claude_agent_sdk import (
+            AssistantMessage, ResultMessage, SystemMessage, UserMessage,
+        )
 
         import sdk_logging
+        from error_kinds import api_error_kind, result_api_error_kind
         from role_tree import Seen
 
+        self._delivered = True
         state = self._tree.state
         sub = self._pending
         is_result = isinstance(frame, ResultMessage)
@@ -670,14 +699,16 @@ class ManagedSdkClient:
             total = sdk_logging.result_total_cost(frame)
             cost = sdk_logging.turn_cost(total, self.cost_total)
             self.cost_total = total
-        # A turn that began after Casa's write and ends in an error without
-        # echoing it is the answer to that write, unless something shows the
-        # turn to be somebody else's.
+        # A turn that began after Casa's write and ends without echoing it,
+        # in an error or carrying an API fault (on a frame of its main loop
+        # or as its result's stop reason, whatever the result's error flag
+        # says), is the answer to that write, unless something shows the turn
+        # to be somebody else's.
         fault_of_his = (
-            is_result and sub is not None and sub.stage == _WRITTEN
-            and sub.in_turn and not sub.foreign
-            and bool(getattr(frame, "is_error", False))
+            is_result and sub is not None and self._candidate_of_his(sub)
             and _origin_kind(frame) not in _PRIVATE_KINDS
+            and (bool(getattr(frame, "is_error", False)) or sub.fault
+                 or result_api_error_kind(frame) is not None)
         )
         if is_result:
             casa = turn_was == "casa" or fault_of_his
@@ -706,7 +737,7 @@ class ManagedSdkClient:
             if is_result:
                 self._end_his_turn(sub, frame, cost, private_was)
             elif root:
-                sub.frames.put_nowait(frame)
+                sub.hand(frame)
         elif echoed == sub.uuid:
             self._take_up(sub, frame)
         elif is_init:
@@ -715,24 +746,38 @@ class ManagedSdkClient:
             # its other frames are held.
             sub.in_turn = True
             sub.foreign = False
+            sub.fault = False
             sub.held.clear()
-            sub.frames.put_nowait(frame)
+            sub.hand(frame)
         elif sub.in_turn:
             if is_result:
                 if fault_of_his:
                     for held in sub.held:
-                        sub.frames.put_nowait(held)
+                        sub.hand(held)
                     self._end_his_turn(sub, frame, cost, False)
                 sub.in_turn = False
                 sub.held.clear()
             elif root:
                 if echoed is not None or Seen.PRIVATE in seen:
+                    # Somebody else's turn: nothing of it is kept.
                     sub.foreign = True
-                sub.held.append(frame)
+                    sub.held.clear()
+                if not sub.foreign:
+                    if (isinstance(frame, AssistantMessage)
+                            and api_error_kind(frame) is not None):
+                        sub.fault = True
+                    sub.held.append(frame)
         if is_result:
             waiting = self._pending
             if waiting is not None and waiting.stage == _WAITING:
                 waiting.wake.set()
+
+    @staticmethod
+    def _candidate_of_his(sub: _Submission) -> bool:
+        """Is the running turn one that began after the write of *sub*, has
+        not echoed it, and has shown nothing that makes it somebody else's?
+        Such a turn is taken to be the answer to that write."""
+        return sub.stage == _WRITTEN and sub.in_turn and not sub.foreign
 
     async def _tell(self, frame: Any, cost: float | None, casa: bool) -> None:
         if self._on_fact is None:
@@ -753,7 +798,7 @@ class ManagedSdkClient:
         self.origin_holder.update(sub.origin)
         self.cid_box.value = sub.cid
         self._tree.state.begin_casa_turn()
-        sub.frames.put_nowait(frame)
+        sub.hand(frame)
         sub.settled.set()
         if sub.stop and self._client is not None:
             sub.stop = False
@@ -765,7 +810,7 @@ class ManagedSdkClient:
         it was given; the session is between turns again."""
         sub.cost = cost
         sub.ended = True
-        sub.frames.put_nowait(frame)
+        sub.hand(frame)
         sub.settled.set()
         self.turn_private = (
             private_was or _origin_kind(frame) in _PRIVATE_KINDS
@@ -792,7 +837,9 @@ class ManagedSdkClient:
     async def _stream_ended(self, error: BaseException | None) -> None:
         """The stream ended by itself. A turn of Casa's that waits on it
         fails, and invalidates the client as it does; an idle client is
-        invalidated here, so the next turn connects afresh."""
+        closed here, so the next turn connects afresh and the pool owes this
+        client no further cut. The reader is the caller: it has already
+        taken itself off the list of what a close stops and waits for."""
         self._stream_over = True
         self._stream_error = error
         self._reader = None         # ending: nothing to cancel or join
@@ -805,30 +852,54 @@ class ManagedSdkClient:
         if sub is not None:
             self._fail(sub)
         elif self.state == "warm":
-            await self._invalidate()
+            await self.aclose()
 
     def _fail(self, sub: _Submission) -> None:
         sub.frames.put_nowait(_STREAM_OVER)
         sub.wake.set()
         sub.settled.set()
 
-    def _stream_failure(self) -> BaseException:
+    def _stream_failure(self, sub: _Submission | None = None) -> BaseException:
         """What a turn fails with when the stream it waits on is gone: what
-        the stream raised, else the SDK's own connection error."""
-        if self._stream_error is not None:
-            return self._stream_error
-        from claude_agent_sdk import CLIConnectionError
-        return CLIConnectionError("the session's message stream has ended")
+        the stream raised, else the SDK's own connection error.
+
+        One case is told apart. The process exited, it had delivered frames
+        (it was serving the conversation), and nothing of the stream was
+        handed to this turn: that is a connection lost under a message that
+        only waited, and it is raised as one. A caller that reads an exited
+        process with nothing received as a conversation that would not
+        resume would otherwise discard a conversation that was running. A
+        process that exits before its first frame still raises what the
+        stream raised."""
+        from claude_agent_sdk import CLIConnectionError, ProcessError
+
+        error = self._stream_error
+        if error is None:
+            return CLIConnectionError("the session's message stream has ended")
+        if (isinstance(error, ProcessError) and self._delivered
+                and (sub is None or not sub.handed)):
+            lost = CLIConnectionError(
+                "the session's process ended while a message waited")
+            lost.__cause__ = error
+            return lost
+        return error
 
     def _note_disconnect(self) -> None:
         """Decide, once and when the disconnect is asked for, whether it cuts
         work off: a helper alive, or a turn the SDK started still running.
-        A reset and the process's own stop report nothing."""
+        A turn that is taken to answer a message Casa wrote and has not
+        echoed it yet is Casa's own in the making, not such a turn: it fails
+        as a turn of Casa's does. A reset and the process's own stop report
+        nothing."""
         if self._loss_settled:
             return
         self._loss_settled = True
         state = self._tree.state
-        if not state.workers and state.turn != "sdk":
+        sub = self._pending
+        owed = state.turn == "sdk" and not (
+            sub is not None and self._candidate_of_his(sub)
+        )
+        if not state.workers and not owed:
             return
         if self._on_lost is None or _process_stopping():
             return
@@ -895,9 +966,7 @@ class ManagedSdkClient:
         from claude_agent_sdk import AssistantMessage, ResultMessage
 
         import sdk_logging
-        from error_kinds import (
-            ApiErrorTurn, ErrorKind, api_error_kind, result_api_error_kind,
-        )
+        from error_kinds import ErrorKind, api_error_kind
 
         if self._stream_over:
             # The stream ended as this turn was on its way in.
@@ -922,9 +991,10 @@ class ManagedSdkClient:
             while result_msg is None:
                 sdk_msg = await sub.frames.get()
                 if sdk_msg is _STREAM_OVER:
-                    raise self._stream_failure()
+                    raise self._stream_failure(sub)
                 if isinstance(sdk_msg, AssistantMessage):
-                    # First main-loop fault wins, as in run_turn_locked.
+                    # First main-loop fault wins. (run_turn_locked reads the
+                    # same carrier the same way: change the two together.)
                     if (
                         api_error is None
                         and getattr(sdk_msg, "parent_tool_use_id", None) is None
@@ -953,30 +1023,11 @@ class ManagedSdkClient:
         finally:
             if self._pending is sub:
                 self._pending = None
-        # From here the turn ends as run_turn_locked ends one: a named API
-        # fault first, then an error result (a stop keeps the client, a
-        # retryable one is raised, any other leaves the entry invalid).
-        self.last_used = self._monotonic()
-        if api_error is None:
-            api_error = result_api_error_kind(result_msg)
-        if api_error is not None:
-            logger.info("turn ended by api error kind=%s", api_error.value)
-            await self._invalidate()
-            raise ApiErrorTurn(api_error)
-        if getattr(result_msg, "is_error", False):
-            if self.stopped:
-                await self._warm_again()
-                return self.sid
-            await self._invalidate()
-            text = str(getattr(result_msg, "result", "") or "")
-            from error_kinds import _classify_error
-            from retry import RETRY_KINDS
-            if _classify_error(SdkTurnError(text)) in RETRY_KINDS:
-                raise SdkTurnError(text)
-            self.state = "invalid"
-            return self.sid
-        await self._warm_again()
-        return self.sid
+        sid = await self._end_turn(result_msg, api_error)
+        if self.state == "warm":
+            # The stream may have ended while the turn was finishing.
+            await self._warm_again()
+        return sid
 
     async def _write_when_quiet(self, sub: _Submission, prompt: str) -> bool:
         """Wait until no turn is running, then write the message. False when
@@ -988,7 +1039,7 @@ class ManagedSdkClient:
             if sub.stop:
                 return False
             if self._stream_over:
-                raise self._stream_failure()
+                raise self._stream_failure(sub)
             if state.quiet:
                 break
             sub.wake.clear()
@@ -1014,6 +1065,10 @@ class ManagedSdkClient:
         sub = self._pending
         if self.state != "in_turn" or sub is None:
             return False            # none running, or its result has come
+        if sub.stage == _TAKEN_UP and self._tree.state.turn != "casa":
+            # Its result has been read and is being told: whatever runs now
+            # is not this turn.
+            return False
         self.stopped = True
         if sub.stage != _TAKEN_UP:
             sub.stop = True
@@ -1061,7 +1116,7 @@ class ManagedSdkClient:
         while True:
             sdk_msg = await sub.frames.get()
             if sdk_msg is _STREAM_OVER:
-                raise self._stream_failure()
+                raise self._stream_failure(sub)
             if isinstance(sdk_msg, ResultMessage):
                 s = getattr(sdk_msg, "session_id", None)
                 if s:

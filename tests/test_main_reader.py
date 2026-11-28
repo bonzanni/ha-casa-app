@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import json
+import logging
 from contextvars import ContextVar
 
 import pytest
@@ -189,7 +190,9 @@ async def test_his_turn_is_the_frames_from_his_echo_to_its_result(main):
     rig.sdk.feed(text("for the colleague"), result(origin=PEER))
     u = await rig.wrote()
     second, his, answer, end = init(), echo(u), text("for him"), result()
-    rig.sdk.feed(second, his, answer, end)
+    # what his own turn delivers before it echoes his message is not handed on
+    rig.sdk.feed(second, system("thinking_tokens"), system("thinking_tokens"), rate_limit(),
+                 his, answer, end)
     assert await done(task) == SID
     assert [id(f) for f in rig.seen] == [id(second), id(his), id(answer), id(end)]
     assert rig.client.state == "warm"
@@ -268,9 +271,12 @@ async def test_a_colleagues_turn_that_fails_first_does_not_fail_his_message(main
     u = await rig.wrote()
     first, second = init(), init()
     his, answer, end = echo(u), text("for him"), result()
-    rig.sdk.feed(first, user(origin=PEER),
-                 text("no", error="authentication_failed"),
-                 result(is_error=True, origin=PEER))
+    rig.sdk.feed(first, tool_use(), user(origin=PEER),
+                 text("no", error="authentication_failed"))
+    await rig.sdk.read()
+    # once a turn is known to be the colleague's, nothing of it is kept
+    assert rig.client._pending.held == []
+    rig.sdk.feed(tool_result(), result(is_error=True, origin=PEER))
     await rig.sdk.read()
     await settle()
     assert not task.done()
@@ -642,6 +648,28 @@ async def test_stop_in_his_turn_interrupts_as_today(main):
     assert rig.sdk.interrupts == 1
 
 
+async def test_a_stop_after_his_result_was_read_interrupts_nothing(main):
+    # His result has been read and is being told; the turn that is running, if
+    # any, is no longer his.
+    rig = await main()
+    at_the_result, go_on = asyncio.Event(), asyncio.Event()
+
+    async def slow(frame, cost, casa):
+        if isinstance(frame, ResultMessage):
+            at_the_result.set()
+            await go_on.wait()
+    rig.client._on_fact = slow
+    task = rig.turn()
+    u = await rig.wrote()
+    rig.sdk.feed(init(), echo(u), text(), result())
+    await asyncio.wait_for(at_the_result.wait(), WAIT)
+    assert rig.state.turn is None
+    assert await rig.client.interrupt_turn() is False
+    assert rig.sdk.interrupts == 0 and rig.client.stopped is False
+    go_on.set()
+    assert await done(task) == SID
+
+
 async def test_a_stop_that_cannot_be_delivered_is_withdrawn(main):
     rig = await main()
     task = rig.turn()
@@ -856,6 +884,47 @@ async def test_a_fault_in_the_turn_after_a_compaction_fails_his_turn(main):
     assert rig.client.state == "invalid"
 
 
+@pytest.mark.parametrize("carrier", ["an assistant frame", "the result's stop reason"])
+async def test_a_fault_before_his_echo_fails_his_turn_whatever_the_results_error_flag(
+        main, carrier):
+    # The fault a turn carries is what ends it, as for any turn; the result of
+    # such a turn does not always say it is an error.
+    rig = await main()
+    task = rig.turn()
+    await rig.wrote()
+    if carrier == "an assistant frame":
+        rig.sdk.feed(init(), text("no", error="authentication_failed"),
+                     result(is_error=False, total=0.0002))
+    else:
+        rig.sdk.feed(init(), text("declined"),
+                     result(is_error=False, total=0.0002, stop_reason="refusal"))
+    with pytest.raises(ApiErrorTurn):
+        await done(task)
+    assert not rig.client.lock.locked()
+    assert rig.results() == [(pytest.approx(0.0002), True)]        # costed once, as his
+    assert rig.costs == [pytest.approx(0.0002)]
+    assert rig.client.state == "invalid"
+
+
+async def test_a_fault_in_a_turn_that_became_a_colleagues_says_nothing_about_the_next(main):
+    rig = await main()
+    task = rig.turn()
+    u = await rig.wrote()
+    first, second, third = init(), init(), init()
+    his, answer, end = echo(u), text("for him"), result()
+    # a fault frame, then a colleague's message: the turn is the colleague's
+    rig.sdk.feed(first, text("no", error="server_error"), user(origin=PEER), result())
+    # the next turn ends well with no echo and no fault: nobody's, dropped
+    rig.sdk.feed(second, text("about something else"), result())
+    await rig.sdk.read()
+    await settle()
+    assert not task.done()
+    rig.sdk.feed(third, his, answer, end)
+    assert await done(task) == SID
+    assert [id(f) for f in rig.seen] == [
+        id(first), id(second), id(third), id(his), id(answer), id(end)]
+
+
 async def test_a_failed_turn_without_a_fault_frame_ends_as_an_error_result_does_today(main):
     rig = await main()
     task = rig.turn()
@@ -884,19 +953,21 @@ async def test_a_resumed_process_that_dies_after_its_init_keeps_the_conversation
     with pytest.raises(ProcessError):
         await done(task)
     assert attempt["received"] is True and attempt["session_id"] == SID
+    assert rig.lost == []                              # his own turn: nobody is asked to carry on
 
 
 STAGES = ["not written", "written", "taken up"]
 
 
 async def _at_stage(rig: Rig, stage: str) -> asyncio.Task:
+    before = len(rig.sdk.written)
     if stage == "not written":
         rig.sdk.feed(init(), user(origin=PEER))
         await rig.sdk.read()
     task = rig.turn()
     if stage == "not written":
         await settle()
-        assert rig.sdk.written == []
+        assert len(rig.sdk.written) == before
         return task
     u = await rig.wrote()
     if stage == "taken up":
@@ -918,16 +989,86 @@ async def test_a_turn_waiting_when_the_stream_ends_fails_and_does_not_hang(main,
     assert rig.lost == ([1] if stage == "not written" else [])
 
 
-@pytest.mark.parametrize("stage", STAGES)
-async def test_a_turn_waiting_when_the_stream_raises_fails_with_what_it_raised(main, stage):
+@pytest.mark.parametrize("stage", ["not written", "written"])
+async def test_a_process_that_dies_under_a_message_that_only_waits_fails_it_as_a_lost_connection(
+        main, stage):
+    # The process had been serving the conversation, and nothing of this turn
+    # had come back from it: a connection that was lost, which is tried again,
+    # and not a conversation that would not resume.
     rig = await main()
+    await his_turn(rig)
+    rig.seen.clear()
     task = await _at_stage(rig, stage)
+    died = ProcessError("Command failed", exit_code=-9)
+    rig.sdk.end(died)
+    with pytest.raises(CLIConnectionError) as raised:
+        await done(task)
+    assert raised.value.__cause__ is died
+    assert rig.seen == [] and rig.client.state == "invalid"
+
+
+async def test_a_process_that_never_delivered_a_frame_fails_the_turn_with_what_the_stream_raised(
+        main):
+    # A process that dies before its first frame may be a conversation that would
+    # not resume: the turn gets what the stream raised, unchanged.
+    rig = await main()
+    task = await _at_stage(rig, "written")
     died = ProcessError("Command failed", exit_code=1)
     rig.sdk.end(died)
     with pytest.raises(ProcessError) as raised:
         await done(task)
     assert raised.value is died
     assert rig.client.state == "invalid"
+
+
+@pytest.mark.parametrize("reached", ["the init of a turn", "his echo"])
+@pytest.mark.parametrize("warm", [True, False])
+async def test_a_process_that_dies_after_a_frame_reached_the_turn_fails_it_with_what_it_raised(
+        main, reached, warm):
+    rig = await main()
+    if warm:
+        await his_turn(rig)
+        rig.seen.clear()
+    task = rig.turn()
+    u = await rig.wrote()
+    rig.sdk.feed(init(), *([echo(u), text("so")] if reached == "his echo" else []))
+    await rig.sdk.read()
+    died = ProcessError("Command failed", exit_code=1)
+    rig.sdk.end(died)
+    with pytest.raises(ProcessError) as raised:
+        await done(task)
+    assert raised.value is died and rig.seen != []
+    assert rig.client.state == "invalid"
+    assert rig.lost == []                              # his own turn, no helper alive
+
+
+async def test_a_turn_of_his_own_that_dies_before_its_echo_is_not_a_loss(main):
+    # Written, the init of the turn that answers it read, no echo yet, no helper
+    # alive: what died is his own turn, and it is reported to him as any failed
+    # turn is. Nobody else is owed anything.
+    rig = await main()
+    await his_turn(rig)
+    task = rig.turn()
+    await rig.wrote()
+    rig.sdk.feed(init())
+    await rig.sdk.read()
+    assert rig.state.turn == "sdk" and rig.state.workers == {}
+    rig.sdk.end(ProcessError("Command failed", exit_code=1))
+    with pytest.raises(ProcessError):
+        await done(task)
+    assert rig.lost == []
+
+
+async def test_a_colleagues_turn_that_dies_after_his_write_is_a_loss(main):
+    rig = await main()
+    task = rig.turn()
+    await rig.wrote()
+    rig.sdk.feed(init(), user(origin=PEER), tool_use())    # the turn is the colleague's
+    await rig.sdk.read()
+    rig.sdk.end()
+    with pytest.raises(CLIConnectionError):
+        await done(task)
+    assert rig.lost == [1]
 
 
 @pytest.mark.parametrize("stage", STAGES)
@@ -1076,21 +1217,30 @@ async def test_a_stream_that_ends_between_turns_leaves_no_warm_client(main):
     rig.sdk.end()
     await rig.sdk.read()
     await settle()
-    assert rig.client.state == "invalid" and rig.sdk.disconnects == 1
+    assert rig.client.state == "closed" and rig.sdk.disconnects == 1
+    assert rig.client.cut_settled                      # nothing is left to cut
     assert rig.lost == []
 
 
-async def test_a_main_whose_stream_ended_is_replaced_at_its_next_turn(pooled):
+async def test_a_main_whose_stream_ended_is_replaced_at_its_next_turn(pooled, caplog):
     rig = Rig()
     pool, reg = pooled(rig)
     await _pooled_turn_of_his(pool, rig)
     reg.data[KEY] = {"sdk_session_id": SID}
+    dead = pool._entries[KEY]
     rig.sdk.end(ProcessError("Command failed", exit_code=1))
     await rig.sdk.read()
     await settle()
-    assert rig.sdks[0].disconnects == 1
+    assert rig.sdks[0].disconnects == 1 and dead.state == "closed"
     assert await _pooled_turn_of_his(pool, rig) is not None
     assert len(rig.sdks) == 2 and rig.sdks[1].options == {"resume": SID}
+    # the dead client was closed, not only set aside: the pool owes it nothing
+    assert dead not in pool._opened and pool._entries[KEY] is not dead
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="sdk_client_pool"):
+        await asyncio.wait_for(pool.aclose(drain_timeout=1.0), WAIT)
+    assert [r.getMessage() for r in caplog.records] == []
+    assert rig.sdks[0].disconnects == 1 and rig.sdks[1].disconnects == 1
 
 
 async def test_a_turn_of_the_sdks_keeps_nothing(main):
@@ -1196,7 +1346,8 @@ async def test_a_reset_that_joins_a_close_already_under_way_reports_nothing(pool
     assert rig.lost == [] and rig.sdk.disconnects == 1
 
 
-async def test_the_registrys_reset_reaches_the_pool_as_a_reset(tmp_path):
+def _an_agent(tmp_path):
+    """A real agent over a real session registry, with nothing to deliver to."""
     from agent import Agent
     from channels import ChannelManager
     from config import AgentConfig, CharacterConfig, MemoryConfig, ToolsConfig
@@ -1216,6 +1367,11 @@ async def test_the_registrys_reset_reaches_the_pool_as_a_reset(tmp_path):
             speaker_provenance=resident_prov("assistant")),
         session_registry=registry, mcp_registry=McpServerRegistry(),
         channel_manager=ChannelManager())
+    return agent, registry
+
+
+async def test_the_registrys_reset_reaches_the_pool_as_a_reset(tmp_path):
+    agent, registry = _an_agent(tmp_path)
     rig = Rig()
     agent._pool._make_client = rig.make_sdk
     try:
@@ -1227,6 +1383,71 @@ async def test_the_registrys_reset_reaches_the_pool_as_a_reset(tmp_path):
         await _with_a_helper_alive(agent._pool, rig)
         await asyncio.wait_for(agent._pool.close_key(KEY), WAIT)
         assert rig.lost == [1]
+    finally:
+        await asyncio.wait_for(agent.aclose(), WAIT)
+
+
+async def test_a_warm_main_whose_process_dies_under_a_waiting_message_keeps_its_conversation(
+        tmp_path, monkeypatch):
+    # The whole turn path of a real agent around the pool: its retry of a fault
+    # that is worth another attempt, and its rule that a resumed conversation
+    # whose process died having delivered nothing is discarded.
+    import retry
+    from bus import BusMessage, MessageType
+    from session_registry import build_scoped_session_key
+    from types import SimpleNamespace
+
+    async def no_wait(_seconds):
+        return None
+    # the retry's own waits only: its module's view of asyncio, nobody else's
+    monkeypatch.setattr(retry, "asyncio", SimpleNamespace(
+        sleep=no_wait, CancelledError=asyncio.CancelledError))
+
+    agent, registry = _an_agent(tmp_path)
+    rig = Rig()
+    agent._pool._make_client = rig.make_sdk
+    pool_turn, asked = agent._pool.turn, []
+
+    async def as_a_main(**kw):
+        asked.append(kw["prompt"])
+        return await pool_turn(**kw, tree_factory=rig.factory)
+    monkeypatch.setattr(agent._pool, "turn", as_a_main)
+    key = build_scoped_session_key("telegram", "assistant", "42")
+
+    def says(words: str) -> asyncio.Task:
+        return asyncio.create_task(agent.handle_message(BusMessage(
+            type=MessageType.REQUEST, source="user", target="assistant", content=words,
+            channel="telegram", context={"chat_id": "42"})))
+
+    async def until(condition) -> None:
+        async def spin():
+            while not condition():
+                await asyncio.sleep(0)
+        await asyncio.wait_for(spin(), WAIT)
+
+    try:
+        first = says("hello")
+        u = await rig.wrote()
+        rig.sdk.feed(init(), echo(u), text("hi"), result())
+        await done(first)
+        assert registry.get(key)["sdk_session_id"] == SID
+        # a colleague's turn is running; his next message waits, unwritten
+        rig.sdk.feed(init(), user(origin=PEER), tool_use())
+        await rig.sdk.read()
+        second = says("and now?")
+        await until(lambda: len(asked) == 2)
+        await settle()
+        assert len(rig.sdk.written) == 1 and not second.done()
+        rig.sdk.end(ProcessError("Command failed", exit_code=-9))
+        # tried again, on a new process that resumes the same conversation
+        u = await rig.wrote()
+        assert len(rig.sdks) == 2 and rig.sdks[1].options.resume == SID
+        assert registry.get(key)["sdk_session_id"] == SID
+        rig.sdk.feed(init(), echo(u), text("here"), result())
+        reply = await done(second)
+        assert "here" in reply.content
+        assert registry.get(key)["sdk_session_id"] == SID
+        assert len(asked) == 3                         # the one retry, and no more
     finally:
         await asyncio.wait_for(agent.aclose(), WAIT)
 
