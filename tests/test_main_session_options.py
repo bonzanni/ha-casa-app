@@ -259,9 +259,11 @@ async def test_a_main_may_send_and_start_helpers(home):
     assert {k: v for k, v in opts.env.items()
             if k not in ("CASA_SESSION_KIND", "CASA_BROKER_CLIENT")} == {
                 k: v for k, v in other.env.items() if k != "CASA_BROKER_CLIENT"}
-    # One hook more, on calls about to be made, and no other.
+    # One hook more on calls about to be made, one after a compaction, and
+    # no other.
     assert {event: len(ms) for event, ms in opts.hooks.items()} == {
-        event: len(ms) + (event == "PreToolUse") for event, ms in other.hooks.items()}
+        **{event: len(ms) + (event == "PreToolUse") for event, ms in other.hooks.items()},
+        "SessionStart": 1}
 
 
 async def test_a_specialists_main_too(home):

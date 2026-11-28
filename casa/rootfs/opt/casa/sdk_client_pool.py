@@ -56,6 +56,14 @@ class PoolUnavailable(Exception):
     turn on the per-turn bypass path instead (AR-7)."""
 
 
+class CompactionFailed(Exception):
+    """A main's conversation was to be compacted ahead of a message and the
+    CLI did not report the compaction done. The message's turn fails with
+    this rather than run on a conversation that was not compacted; it is
+    not a fault worth another attempt (the class name and the text say
+    nothing the retry classification reads as transient)."""
+
+
 class PoolClosing(PoolUnavailable):
     """The refusal specifically means THIS POOL IS CLOSING (#882).
 
@@ -84,6 +92,13 @@ _PRIVATE_KINDS = ("peer", "task-notification")
 
 #: Put on a submission's queue when no further frame can come.
 _STREAM_OVER = object()
+
+#: The line that has the CLI compact a main's conversation in place, and the
+#: two states of a compaction written ahead of a message: written, and
+#: reported done by the CLI's status frame.
+COMPACT_LINE = "/compact"
+_COMPACTING = "compacting"
+_COMPACTED = "compacted"
 
 #: The bounds of the cleanup after a cancelled turn in a main session: the
 #: echo of a message already written, the interrupt, and the rest of the turn.
@@ -138,6 +153,13 @@ class _Submission:
         self.cost: float | None = None
         #: its result has been handed over
         self.ended = False
+        #: a compaction written ahead of its message: ``_COMPACTING`` until
+        #: the CLI reports it done (``_COMPACTED``); ``None`` without one
+        self.compaction: str | None = None
+        #: the write of its own message has begun
+        self.sent = False
+        #: it has failed where it stood; no further frame is its own
+        self.failed = False
 
     def hand(self, frame: Any) -> None:
         """Hand one frame of the stream to the turn."""
@@ -245,6 +267,12 @@ class ManagedSdkClient:
         #: a helper's completion shared that turn, so its reply may speak of
         #: what was not written in the chat the turn answers.
         self.turn_private = False
+        # The helpers alive when a stop of the running turn was acted on.
+        self._alive_at_stop: dict = {}
+        #: After a stopped turn of Casa's in a main session: the description
+        #: of each helper that was alive when the stop was acted on and had
+        #: ended by the turn's end.
+        self.stop_ended: tuple[str, ...] = ()
 
     @property
     def is_main(self) -> bool:
@@ -258,6 +286,13 @@ class ManagedSdkClient:
         make room, and is not counted against the pool's caps. A client that
         is not a main's never is."""
         return self._tree is not None and self._tree.state.in_flight
+
+    def helpers_alive(self) -> list[str]:
+        """The description of each helper alive now, as the session gave it
+        when it started the helper; none for a client that is not a main's."""
+        if self._tree is None:
+            return []
+        return [w.description for w in self._tree.state.workers.values()]
 
     @property
     def turn_cid(self) -> str | None:
@@ -369,6 +404,7 @@ class ManagedSdkClient:
     async def run_turn_locked(
         self, prompt: str, *, origin: dict, cid: str,
         on_message: Callable[[Any], Awaitable[None]],
+        compact: bool = False,
     ) -> str | None:
         """Run one turn on the warm client. Caller holds ``self.lock``.
 
@@ -380,10 +416,13 @@ class ManagedSdkClient:
         leaves the client warm.
 
         In a main session the stream has its one reader, and the turn is run
-        through it instead (see _run_main_turn)."""
+        through it instead (see _run_main_turn); *compact* has the
+        conversation compacted in place ahead of the message. Only the pool
+        asks for that, and only of a main."""
         if self._tree is not None:
             return await self._run_main_turn(
                 prompt, origin=origin, cid=cid, on_message=on_message,
+                compact=compact,
             )
         from claude_agent_sdk import AssistantMessage, ResultMessage, SystemMessage
 
@@ -747,7 +786,17 @@ class ManagedSdkClient:
             self._rest()
         if self._pending is not sub:
             sub = None              # that turn of Casa's ended meanwhile
-        if sub is None or sub.stage == _WAITING:
+        if (sub is not None and sub.compaction == _COMPACTING
+                and isinstance(frame, SystemMessage)
+                and getattr(frame, "subtype", None) == "status"):
+            # The CLI ends every compaction it runs with a status frame
+            # that says how it went.
+            data = getattr(frame, "data", {}) or {}
+            if data.get("compact_result") == "success":
+                sub.compaction = _COMPACTED
+            elif data.get("compact_result") == "failed":
+                self._compaction_failed(sub, data.get("compact_error"))
+        if sub is None or sub.stage == _WAITING or sub.failed:
             pass                    # nobody is waiting for this frame
         elif sub.stage == _TAKEN_UP:
             if is_result:
@@ -755,7 +804,12 @@ class ManagedSdkClient:
             elif root:
                 sub.hand(frame)
         elif echoed == sub.uuid:
-            self._take_up(sub, frame)
+            if sub.compaction == _COMPACTING:
+                # his message is being taken up and the compaction ahead of
+                # it was never reported done
+                self._compaction_failed(sub, "no outcome was reported")
+            else:
+                self._take_up(sub, frame)
         elif is_init:
             # Every turn that begins while the message waits for its echo may
             # be the one that takes it up: its init is handed over at once,
@@ -767,7 +821,10 @@ class ManagedSdkClient:
             sub.hand(frame)
         elif sub.in_turn:
             if is_result:
-                if fault_of_his:
+                if fault_of_his and sub.compaction == _COMPACTING:
+                    # the turn that failed is the compaction's
+                    self._compaction_failed(sub, "its turn ended in an error")
+                elif fault_of_his:
                     for held in sub.held:
                         sub.hand(held)
                     self._end_his_turn(sub, frame, cost, False)
@@ -835,6 +892,21 @@ class ManagedSdkClient:
             self._pending = None
         self._rest()
 
+    def _compaction_failed(self, sub: _Submission, detail: Any) -> None:
+        """The compaction written ahead of *sub*'s message did not succeed:
+        the turn fails where it stands, and nothing more of the stream is
+        its own. Its message is already written, so the turn's failure
+        closes the client before that message can run on the conversation
+        that was not compacted."""
+        logger.warning("main session: the compaction ahead of a message "
+                       "failed: %s", detail)
+        sub.failed = True
+        sub.compaction = None
+        sub.frames.put_nowait(CompactionFailed(
+            "the conversation could not be compacted"))
+        sub.wake.set()
+        sub.settled.set()
+
     def _aside(self, coro) -> None:
         task = asyncio.get_running_loop().create_task(coro)
         self._asides.add(task)
@@ -848,6 +920,7 @@ class ManagedSdkClient:
             await asyncio.wait_for(client.interrupt(), timeout=_INTERRUPT_WAIT_S)
         except Exception as exc:  # noqa: BLE001 — the turn simply continues
             self.stopped = False
+            self._alive_at_stop = {}
             logger.warning("pool client interrupt failed: %r", exc)
 
     async def _stream_ended(self, error: BaseException | None) -> None:
@@ -975,6 +1048,7 @@ class ManagedSdkClient:
     async def _run_main_turn(
         self, prompt: str, *, origin: dict, cid: str,
         on_message: Callable[[Any], Awaitable[None]],
+        compact: bool = False,
     ) -> str | None:
         """Run one turn Casa starts in a main session. Caller holds
         ``self.lock``.
@@ -986,7 +1060,18 @@ class ManagedSdkClient:
         hands every frame that is not a helper's to this loop, which treats
         it as ``run_turn_locked`` treats a frame, and so to ``on_message``.
         The ``init`` of each turn that begins after the write is handed over
-        at once, before it is known whose turn it is."""
+        at once, before it is known whose turn it is.
+
+        With *compact*, :data:`COMPACT_LINE` is written right before the
+        message, with no wait between. The CLI runs the compaction as a turn
+        of its own, ahead of the message, and that turn echoes another line
+        of Casa's, so nothing of it is the message's. Unless the CLI reports
+        the compaction done before the message is taken up, the turn fails
+        with :class:`CompactionFailed`.
+
+        A stop that reached the turn notes which helpers were alive then;
+        when the turn ran (its message was written), the ones that have
+        ended by its end are in ``stop_ended``."""
         from claude_agent_sdk import AssistantMessage, ResultMessage
 
         import sdk_logging
@@ -1001,12 +1086,14 @@ class ManagedSdkClient:
         self.stopped = False
         self.result_received = False
         self.turn_private = False
+        self._alive_at_stop = {}
+        self.stop_ended = ()
         self.last_used = self._monotonic()
         sub = self._pending = _Submission(origin, cid or "-")
         result_msg = None
         api_error: ErrorKind | None = None
         try:
-            if not await self._write_when_quiet(sub, prompt):
+            if not await self._write_when_quiet(sub, prompt, compact=compact):
                 # Stopped where it waited: nothing was written, and the turn
                 # ends as a stopped turn with no text.
                 self.last_used = self._monotonic()
@@ -1016,6 +1103,8 @@ class ManagedSdkClient:
                 sdk_msg = await sub.frames.get()
                 if sdk_msg is _STREAM_OVER:
                     raise self._stream_failure(sub)
+                if isinstance(sdk_msg, BaseException):
+                    raise sdk_msg
                 if isinstance(sdk_msg, AssistantMessage):
                     # First main-loop fault wins. (run_turn_locked reads the
                     # same carrier the same way: change the two together.)
@@ -1047,17 +1136,23 @@ class ManagedSdkClient:
         finally:
             if self._pending is sub:
                 self._pending = None
+        alive = self._tree.state.workers
+        self.stop_ended = tuple(
+            helper.description for task_id, helper in self._alive_at_stop.items()
+            if task_id not in alive)
         sid = await self._end_turn(result_msg, api_error)
         if self.state == "warm":
             # The stream may have ended while the turn was finishing.
             await self._warm_again()
         return sid
 
-    async def _write_when_quiet(self, sub: _Submission, prompt: str) -> bool:
-        """Wait until no turn is running, then write the message. False when
-        a stop cancelled it where it waited. Finding the session quiet and
-        marking the message written are one step with no await between, so
-        every turn that begins afterwards is seen as beginning after it."""
+    async def _write_when_quiet(self, sub: _Submission, prompt: str, *,
+                                compact: bool = False) -> bool:
+        """Wait until no turn is running, then write the message, with
+        *compact* the compaction line right before it. False when a stop
+        cancelled it where it waited. Finding the session quiet and marking
+        the message written are one step with no await between, so every
+        turn that begins afterwards is seen as beginning after it."""
         state = self._tree.state
         while True:
             if sub.stop:
@@ -1069,6 +1164,10 @@ class ManagedSdkClient:
             sub.wake.clear()
             await sub.wake.wait()
         sub.stage = _WRITTEN
+        if compact:
+            sub.compaction = _COMPACTING
+            await self._write(COMPACT_LINE)
+        sub.sent = True
         await self._write(prompt, uuid=sub.uuid)
         return True
 
@@ -1085,7 +1184,8 @@ class ManagedSdkClient:
         Not written yet: it is cancelled where it waits and nothing is
         written. Written and not taken up: the interrupt is sent when its
         echo arrives, since the turn running until then is someone else's.
-        Taken up: the interrupt is sent now."""
+        Taken up: the interrupt is sent now. The helpers alive at the stop
+        are noted (see ``stop_ended``)."""
         sub = self._pending
         if self.state != "in_turn" or sub is None:
             return False            # none running, or its result has come
@@ -1094,6 +1194,7 @@ class ManagedSdkClient:
             # is not this turn.
             return False
         self.stopped = True
+        self._alive_at_stop = dict(self._tree.state.workers)
         if sub.stage != _TAKEN_UP:
             sub.stop = True
             sub.wake.set()
@@ -1103,17 +1204,19 @@ class ManagedSdkClient:
                                    timeout=_INTERRUPT_WAIT_S)
         except Exception as exc:  # noqa: BLE001 — the turn simply continues
             self.stopped = False
+            self._alive_at_stop = {}
             logger.warning("pool client interrupt failed: %r", exc)
             return False
         return True
 
     async def _cleanup_main_cancel(self, sub: _Submission) -> None:
-        """A cancelled turn in a main session. Nothing written: nothing to
-        undo. Otherwise the turn is interrupted and read out to its result
-        through the reader, shielded from further cancellation; any failure,
-        a timeout and a second cancellation included, invalidates the
-        client instead of returning it to warm."""
-        if sub.stage == _WAITING:
+        """A cancelled turn in a main session. Its message not written:
+        nothing to undo (a compaction written ahead of it runs on as a turn
+        of the session's own). Otherwise the turn is interrupted and read out
+        to its result through the reader, shielded from further
+        cancellation; any failure, a timeout and a second cancellation
+        included, invalidates the client instead of returning it to warm."""
+        if sub.stage == _WAITING or not sub.sent:
             await self._warm_again()
             return
         sub.stop = False            # this cleanup sends the one interrupt
@@ -1141,6 +1244,8 @@ class ManagedSdkClient:
             sdk_msg = await sub.frames.get()
             if sdk_msg is _STREAM_OVER:
                 raise self._stream_failure(sub)
+            if isinstance(sdk_msg, BaseException):
+                raise sdk_msg
             if isinstance(sdk_msg, ResultMessage):
                 s = getattr(sdk_msg, "session_id", None)
                 if s:
@@ -1172,6 +1277,10 @@ class PoolTurnResult(NamedTuple):
     #: completion shared the turn (``ManagedSdkClient.turn_private``), read
     #: while the turn still held the entry
     private: bool = False
+    #: in a role's main session, a stopped turn: the description of each
+    #: helper alive at the stop that had ended by the turn's end
+    #: (``ManagedSdkClient.stop_ended``)
+    stop_ended: tuple[str, ...] = ()
 
 
 class DrainOwner(NamedTuple):
@@ -1317,6 +1426,15 @@ class SdkClientPool:
                 resume_sid = (
                     decision.resume_sid if decision.action == "resume" else None
                 )
+                compact = self._compacts(entry, decision, binding_digest,
+                                         tree_factory)
+                if compact:
+                    # A main quiet past its window keeps its conversation
+                    # while it has work in flight: starting afresh would end
+                    # its helpers. The conversation is compacted in place.
+                    logger.info("pool: %s quiet past its window with work in "
+                                "flight; compacted in place", channel_key)
+                    resume_sid = entry.sid
                 is_fresh = resume_sid is None
                 # Finding 2 (final-review): record the decision even when the
                 # turn is a warm reuse (which skips build_options / _build
@@ -1421,6 +1539,7 @@ class SdkClientPool:
                 try:
                     sid = await entry.run_turn_locked(
                         prompt, origin=origin, cid=cid, on_message=on_message,
+                        compact=compact,
                     )
                     if sid is not None and on_success is not None:
                         # Publish the result before the entry lock can hand off
@@ -1457,7 +1576,8 @@ class SdkClientPool:
                 result = PoolTurnResult(sid=sid, resume_sid=resume_sid,
                                         is_fresh=is_fresh,
                                         stopped=entry.stopped,
-                                        private=entry.turn_private)
+                                        private=entry.turn_private,
+                                        stop_ended=entry.stop_ended)
             if result is not None:
                 await self._enforce_caps(channel_key)  # outside entry.lock
                 return result
@@ -1471,6 +1591,21 @@ class SdkClientPool:
         if self._closing:
             raise PoolClosing("pool closing")
         raise PoolUnavailable("entry unstable after retry")
+
+    @staticmethod
+    def _compacts(entry: ManagedSdkClient, decision: Any, binding_digest: str,
+                  tree_factory: Any) -> bool:
+        """Is this turn the one that compacts a main's conversation in place?
+        Only when the conversation has expired and nothing else stands
+        against resuming it, the turn is a main's, and the warm client of
+        that same conversation, built for this identity, has work in flight.
+        In every other case the decision stands."""
+        old = getattr(decision, "old", None)
+        return (decision.action == "new" and decision.reason == "expired"
+                and tree_factory is not None and entry.is_main
+                and entry.state == "warm" and entry.work_in_flight
+                and old is not None and entry.sid == old.sdk_session_id
+                and entry.binding_digest == binding_digest)
 
     async def _entry_stub(self, channel_key: str) -> ManagedSdkClient:
         while True:
@@ -1575,12 +1710,17 @@ class SdkClientPool:
             )
         await entry.aclose()
 
-    async def close_key(self, channel_key: str, *, reset: bool = False) -> None:
+    async def close_key(self, channel_key: str, *,
+                        reset: bool = False) -> list[str]:
         """AR-4 reset-hook target: close (flush) the key's warm client.
 
         ``reset`` says the conversation itself is being reset: a main session
         closed for that reports no loss of the work that ends with it, whether
         this call closes it or joins a close already under way.
+
+        Returns the description of each helper of a main that was alive when
+        this call closed its client, under the entry's lock, so a helper that
+        a turn still running started is among them; none otherwise.
 
         #319: joins any in-flight ``invalidate_all()`` generation for this key
         before returning. The old contract popped the entry and returned
@@ -1613,11 +1753,14 @@ class SdkClientPool:
             # A barrier without a close worker is only the synchronous window
             # inside invalidate_all(); loop back and pick up its close task.
             await asyncio.sleep(0)
+        ended: list[str] = []
         if entry is not None:
             if reset:
                 entry.mark_reset()
             async with entry.lock:
+                ended = entry.helpers_alive()
                 await entry.aclose()
+        return ended
 
     async def invalidate_all(self) -> None:
         """Drop the current entry generation without shutting down the pool.

@@ -163,7 +163,7 @@ async def test_a_new_sent_as_a_reply_resets_the_residents_conversation(world, de
     _post_of_no_task(ch, 32, "configurator", "approval")
     _post_of_no_task(ch, 33, "finance", "operator_proposal")
     ch._session_registry = object()
-    with patch("session_registry.reset_channel", new=AsyncMock()) as reset:
+    with patch("session_registry.reset_channel", new=AsyncMock(return_value=[])) as reset:
         await _handle(ch, _from_bot(_text("/new", reply_to=quoted)))
     assert reset.await_count == 1
     assert [m["text"] for m in ch._app.bot.sent] == [

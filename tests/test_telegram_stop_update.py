@@ -322,3 +322,71 @@ async def test_a_press_is_logged_with_its_cid_and_the_turns_reached(
             if r.name == "channels.telegram"] == [
         ("INFO", f"Stop pressed on a draft (cid=c1): turns interrupted={reached}")]
     assert bot.send_message.await_count == 0
+
+
+# --- Stop in an agent's main, with helpers running -------------------------------------------
+#
+# Driven over a real agent and its endpoint: the household of the main-session
+# tests, whose session streams are fed by hand. The press reaches the real pool.
+
+from test_main_turns import (  # noqa: E402,F401 — the household fixtures
+    his, his_turn, home, household, notes_of, until,
+)
+from sdk_stream import (  # noqa: E402
+    PEER, echo, init, interrupted_result, result, settle, started, text, updated, user,
+)
+
+_W1, _W2 = "a3f09c2d18e47b560", "a7b1e44c0d92f6a35"
+
+
+async def _press_stop(side) -> None:
+    from own_voice_world import OPERATOR
+    [draft_id] = side.ep._streams
+    await side.ep._on_stop_update(types.SimpleNamespace(api_kwargs={
+        "stopped_message_generation": {"chat": {"id": OPERATOR, "type": "private"},
+                                       "draft_id": draft_id}}))
+
+
+async def test_stop_tells_the_main_which_workers_ended(home):
+    import asyncio
+
+    alex = home.alex
+    await his_turn(home, alex, "two things",
+                   started(_W1, description="Check the bank statements"),
+                   started(_W2, description="Find last year's invoice"))
+    await home.bus.send(his("and one more", alex))
+    u = await alex.sdk.wrote()
+    alex.sdk.feed(init(), echo(u), text("Working on"))
+    await alex.sdk.read()
+
+    await _press_stop(alex)
+    await asyncio.wait_for(alex.sdk.last.interrupted.wait(), 5.0)
+    alex.sdk.feed(updated(_W1, "killed"), interrupted_result())
+    await alex.finished()
+
+    # one line of Casa's, once his turn has ended, naming what the Stop ended
+    note = await alex.sdk.wrote()
+    assert notes_of(alex) == [
+        "The person pressed Stop. That also ended: Check the bank statements. "
+        "Start again only what is still wanted."]
+    alex.sdk.feed(init(), echo(note), result())
+    await alex.finished()
+    assert len(alex.turns) == 3
+
+
+async def test_a_stop_of_a_message_still_waiting_sends_no_note(home):
+    alex = home.alex
+    await his_turn(home, alex, "two things",
+                   started(_W1, description="Check the bank statements"))
+    # a colleague's turn is running: his next message waits, unwritten
+    alex.sdk.feed(init(), user(origin=PEER))
+    await alex.sdk.read()
+    await home.bus.send(his("and one more", alex))
+    await until(lambda: alex.entry().state == "in_turn")
+
+    await _press_stop(alex)
+    alex.sdk.feed(updated(_W1, "killed"), text("for the colleague"), result(origin=PEER))
+    await alex.finished()
+    await settle()
+    assert notes_of(alex) == []
+    assert len(alex.sdk.last.written) == 1          # nothing more was written

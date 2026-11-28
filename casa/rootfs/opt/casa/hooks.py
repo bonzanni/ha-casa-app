@@ -1137,6 +1137,46 @@ def tree_matcher(
                        timeout=role_tree.WAKE_WAIT_S + TREE_HOOK_SPARE_S)
 
 
+#: What a main is told after its conversation was compacted while helpers of
+#: its own were running, ahead of one line per helper.
+STILL_RUNNING = "Still running for you: "
+
+
+def main_compaction_matcher():
+    """The ``SessionStart`` matcher of a role's main session. The pinned CLI
+    fires ``SessionStart`` with ``source: "compact"`` after every compaction
+    and puts the hook's ``additionalContext`` into the model's context (the
+    same callback hook as ``background_jobs.compaction_hook_matcher``).
+
+    After a compaction, while helpers of the main are alive (``role_tree.
+    tree_var`` is bound to the main whose stream the task reads), the main is
+    told which: :data:`STILL_RUNNING` and one line per helper,
+    ``<id>: <description>, started <HH:MM>`` (local time). Any other source,
+    no helper alive, or a task bound to no main adds nothing."""
+    import time
+
+    from claude_agent_sdk import HookMatcher
+    import role_tree
+
+    async def _still_running(input_data: Any, tool_use_id: Any,
+                             context: Any) -> dict[str, Any]:
+        source = input_data.get("source") if isinstance(input_data, dict) else None
+        binding = role_tree.tree_var.get()
+        if source != "compact" or binding is None or not binding.state.workers:
+            return {}
+        lines = [
+            f"{w.task_id}: {w.description}, started "
+            f"{time.strftime('%H:%M', time.localtime(w.started_at))}"
+            for w in binding.state.workers.values()
+        ]
+        return {"hookSpecificOutput": {"hookEventName": "SessionStart",
+                                       "additionalContext":
+                                           STILL_RUNNING + "\n".join(lines)}}
+
+    _still_running._casa_main_compaction = True  # type: ignore[attr-defined]
+    return HookMatcher(matcher=None, hooks=[_still_running])
+
+
 # ---------------------------------------------------------------------------
 # managed_component_guard — #210 (v0.101.0): typed-pipeline-only state
 #

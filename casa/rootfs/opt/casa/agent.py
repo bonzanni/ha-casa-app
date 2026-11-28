@@ -2838,6 +2838,11 @@ class Agent:
                 # In a main: a colleague's message or a helper's result
                 # shared the turn that answered.
                 state["private"] = result.private
+                if main is not None and result.stop_ended:
+                    # His Stop also ended helpers of the main: it is told
+                    # which, with a line of Casa's, once this turn is over.
+                    await self._note_to_main(main, role_tree.STOP_NOTE.format(
+                        ended="; ".join(result.stop_ended)))
                 return (
                     state["text"], result.sid, state["usage"],
                     result.resume_sid, session_published,
@@ -4292,6 +4297,22 @@ class Agent:
                         else time.monotonic() * 1000))
         await self._session_registry.touch(key)
 
+    async def _note_to_main(self, identity: MainIdentity, line: str) -> None:
+        """Dispatch *line* to *identity*'s main as a line of Casa's own: a
+        turn of the main's, after any it is running now. A runtime with no
+        bus, or one that does not take it, drops it with a warning."""
+        bus = getattr(active_runtime, "bus", None)
+        try:
+            taken = (await bus.send_checked(note_message(identity, line))
+                     if bus is not None else "no bus")
+        except Exception:  # noqa: BLE001 — a lost line never fails the turn
+            logger.warning("main session: a line for %s was not dispatched",
+                           identity.role, exc_info=True)
+            return
+        if taken != "accepted":
+            logger.warning("main session: a line for %s was not dispatched: %s",
+                           identity.role, taken)
+
     def _main_connected(self, identity: MainIdentity) -> bool:
         """Whether the session of *identity*'s main has a live process now:
         its pooled client is a main's and is idle or in a turn."""
@@ -4365,12 +4386,13 @@ class Agent:
         writes into it; its one helper definition, a sub-agent of this role
         that runs in the background with the session's own tools, model and
         skills; and the hook that checks whom the session writes to and what
-        a helper calls.
+        a helper calls; and the hook that, after a compaction, tells the
+        session which of its helpers are still running.
 
         Last of all, every hook of the session is wrapped so that a helper's
         call runs under the helper's own record (``role_tree.wrap_hooks``):
         nothing the builders add comes after this."""
-        from hooks import tree_matcher
+        from hooks import main_compaction_matcher, tree_matcher
 
         hooks = dict(options.hooks or {})
         hooks["PreToolUse"] = [
@@ -4378,6 +4400,8 @@ class Agent:
             tree_matcher(_live_role_map,
                          functools.partial(_wake_colleague, main.role)),
         ]
+        hooks["SessionStart"] = [*hooks.get("SessionStart", []),
+                                 main_compaction_matcher()]
         hooks = role_tree.wrap_hooks(hooks)
         display = (self.config.character.name or "").strip() or self.config.role
         return dataclasses.replace(

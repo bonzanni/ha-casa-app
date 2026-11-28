@@ -812,13 +812,19 @@ async def test_hooks_of_a_session_that_is_not_a_main_are_not_wrapped(options_hom
     for options in others:
         callbacks = _every_callback(options)
         assert callbacks and not any(role_tree.is_as_caller(h) for h in callbacks)
-    # a main's every callback, its plugins' and its tree hook's included
+        # no other session is told its helpers after a compaction
+        assert not any(getattr(h, "_casa_main_compaction", False) for h in callbacks)
+    # a main's every callback, its plugins', its tree hook's and its
+    # compaction hook's included
     for agent, msg in ((world.assistant, _typed()),
                        (world.finance, _typed("finance", bot=FINANCE_BOT))):
         options = await _built(agent, msg)
         callbacks = _every_callback(options)
-        assert len(callbacks) >= 5 and all(role_tree.is_as_caller(h) for h in callbacks)
+        assert len(callbacks) >= 6 and all(role_tree.is_as_caller(h) for h in callbacks)
         assert any(getattr(h, "_casa_result_broker", None) == "admission" for h in callbacks)
+        [start] = options.hooks["SessionStart"]
+        [still_running] = start.hooks
+        assert still_running.__wrapped__._casa_main_compaction is True
 
 
 async def test_a_specialists_main_can_post_and_its_delegated_run_cannot(options_home, monkeypatch):

@@ -2392,7 +2392,18 @@ class TelegramChannel(Channel):
                 channel_key = build_scoped_session_key(
                     "telegram", self.default_agent, chat_id,
                 )
-                await reset_channel(channel_key, self._session_registry)
+                stopped = await reset_channel(channel_key, self._session_registry)
+                # The helpers the agent had running ended with the reset:
+                # he is told which, in the words the agent gave each.
+                if stopped and self._app is not None:
+                    try:
+                        await self._app.bot.send_message(
+                            chat_id=chat_id,
+                            text=f"I've stopped: {'; '.join(stopped)}.",
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("/new stopped-work line to chat_id=%s "
+                                       "failed: %s", chat_id, exc)
             return  # do NOT feed /new to the agent
 
         await self._dispatch_dm_turn(update, chat_id, update.message.text,

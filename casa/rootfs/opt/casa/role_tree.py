@@ -75,6 +75,11 @@ MAIN_BUILTINS = ("Agent", "SendMessage", "TaskStop")
 #: The ``synthetic`` mark of a line Casa itself writes into a main.
 NOTE_MARK = "tree_note"
 
+#: The line Casa writes into a main after the person's Stop ended a turn of
+#: his and, with it, helpers of the main; ``{ended}`` is their descriptions.
+STOP_NOTE = ("The person pressed Stop. That also ended: {ended}. "
+             "Start again only what is still wanted.")
+
 #: How long a sender waits for a main that had to be woken, in seconds.
 WAKE_WAIT_S = 60.0
 
