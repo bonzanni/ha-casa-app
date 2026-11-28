@@ -54,3 +54,20 @@ def test_launch_grants_come_with_the_server_that_exposes_them(bound, grants):
     listed = _listed_tool_names(opts.mcp_servers["casa-framework"])
     assert {g.rsplit("__", 1)[1] for g in grants} <= listed
     assert cfg.mcp_server_names == []          # the config itself is untouched
+
+
+def test_a_code_granted_tool_comes_with_the_server_that_exposes_it(bound):
+    """A specialist declaring ``mcp_servers: []`` with no launch, inbox or job
+    grants still gets ``guest_access`` in code, and the server that lists it."""
+    from plugin_registry import ResolutionResult
+    from test_file_handoff_grants import _listed_tool_names
+    cfg = AgentConfig(role_artifact=STUB_ROLE_ARTIFACT, role="mtg", model="x",
+                      character=CharacterConfig(name="Judge"), system_prompt="x",
+                      kind="specialist")
+    cfg.mcp_server_names = []
+    opts = tools._build_specialist_options(
+        cfg, resolution=ResolutionResult(registry_valid=True, plugins=[]))
+    assert "mcp__casa-framework__guest_access" in opts.allowed_tools
+    assert "casa-framework" in opts.mcp_servers                  # resolved, not only granted
+    assert "guest_access" in _listed_tool_names(opts.mcp_servers["casa-framework"])
+    assert cfg.mcp_server_names == []          # the config itself is untouched

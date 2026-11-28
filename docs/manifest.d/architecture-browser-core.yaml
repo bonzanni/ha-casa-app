@@ -13,7 +13,7 @@
   related: [architecture/delegation.md, architecture/memory-lifecycle.md, architecture/plugin-operator-calls.md, architecture/agent-lane.md]
   defines_invariants: [INV-ENG-026, INV-ENG-032]
   invariant_tests:
-    INV-ENG-026: [tests/test_handoff.py::test_clock_leaves_paused_time_out]
+    INV-ENG-026: [tests/test_handoff.py::test_clock_leaves_paused_time_out, tests/test_handoff.py::test_the_ceiling_wait_does_not_expire_a_run_while_a_call_pauses_its_clock]
     INV-ENG-032: [tests/test_provenance.py::test_task_proof_keys_are_reserved, tests/test_provenance.py::test_carry_task_proof_keeps_only_well_formed_values, tests/test_plugin_continuations.py::test_a_binding_carries_the_task_proof_into_its_continuation_and_relay_turns, tests/test_job_owner_turn.py::test_owner_origin_carries_the_proof_and_not_the_first_message, tests/test_job_owner_turn.py::test_owner_origin_without_the_proof_for_other_starters, tests/test_job_starter_line.py::test_started_by_follows_the_task_proof_but_scheduled_wins, tests/test_specialist_start_job.py::test_a_job_started_under_an_operators_task_is_the_operators_and_keeps_the_pass_count, tests/test_operator_calls.py::test_a_recorded_call_keeps_the_task_proof_and_its_chain, tests/test_handoff.py::test_helper_under_operator_task_needs_the_proof_and_a_specialist_requester]
 
 - doc: architecture/plugin-operator-calls.md

@@ -1,6 +1,8 @@
 """The requester chain, the operator's words and the ceiling clock."""
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 import agent as agent_mod
@@ -156,6 +158,43 @@ def test_clock_leaves_paused_time_out():
     assert clock.left() == pytest.approx(6.0)
     now[0] = 106.0
     assert clock.left() == pytest.approx(0.0)
+
+
+@pytest.mark.asyncio
+async def test_the_ceiling_wait_does_not_expire_a_run_while_a_call_pauses_its_clock(
+        monkeypatch):
+    """A run whose ceiling is shorter than a paused call still completes: the
+    wait does not count the time the call keeps the clock paused, and it
+    still ends a run that is stuck without a pause."""
+    monkeypatch.setattr(tools, "_CEILING_PAUSE_POLL_S", 0.01)
+
+    @tools._off_the_ceiling
+    async def _install(args):
+        await asyncio.sleep(0.3)              # longer than the ceiling
+        return {}
+
+    async def _run():
+        await _install({})
+        return "done"
+
+    clock = tools._CeilingClock(0.2)
+    tok = tools._ceiling_clock.set(clock)
+    try:
+        inner = asyncio.create_task(_run())
+    finally:
+        tools._ceiling_clock.reset(tok)
+    done, pending = await tools._wait_under_ceiling(inner, clock)
+    assert inner in done and not pending
+
+    clock = tools._CeilingClock(0.05)
+    tok = tools._ceiling_clock.set(clock)
+    try:
+        stuck = asyncio.create_task(asyncio.sleep(5))
+    finally:
+        tools._ceiling_clock.reset(tok)
+    done, pending = await tools._wait_under_ceiling(stuck, clock)
+    assert stuck in pending
+    stuck.cancel()
 
 
 def test_role_yaml_long_runs_reaches_the_runtime_shape():
