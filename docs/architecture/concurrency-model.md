@@ -117,7 +117,10 @@ What it does not cover: anything outside the pool instance holding the lock. The
 orders turns *within one pool*, and a reload constructs a replacement pool over the same
 keys while the old one drains, so this is an inner ordering only — INV-CONC-004's gate is
 the authority that spans pools, and the two together are what make same-key serialization
-true in general. Also not covered: the bus layer above (INV-CONC-001).
+true in general. Also not covered: the bus layer above (INV-CONC-001); and a turn the SDK
+starts by itself in a role's main — a colleague's message, a helper's result — which takes no
+lock of Casa's: a turn of Casa's there is written into the session only once no turn is
+running ([`role-trees.md`](role-trees.md)).
 
 Nor does the lock decide *which* generation the map holds. Admission to the map and
 publication of a session id are separate acts inside one unbroken hold of that lock: a

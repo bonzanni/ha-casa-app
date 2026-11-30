@@ -64,6 +64,14 @@ declares `own_chat` (`role.yaml`; the role and runtime schemas refuse the block 
 kind) is also an `Agent` on the bus under its role, at boot and on every reload
 (`agent_registry.keeps_own_conversation`), so the operator's messages in its own chat reach it;
 every other specialist is reached only through delegation ([`own-voice.md`](own-voice.md)).
+A specialist with a chat may also be written to by the colleagues its list and theirs allow
+([`role-trees.md`](role-trees.md)). A resident keeps its `delegates.yaml` in its own folder; a
+specialist's list is kept beside its install, `/config/specialists/<slug>/delegates.yaml`
+(`agent_loader.specialist_delegates_path`), which survives a rebuild of the specialist's
+folder and goes with its uninstall, is read at every load and is set by the configurator's
+`specialist_set_delegates`. Only an agent that holds `delegate_to_agent` gets a `<delegates>`
+section in its composed prompt (`agent_loader._compose_prompt`), and the load's check that a
+non-empty list comes with that tool applies to a resident's list alone.
 
 **Three more role fields shape a specialist.** In `AgentConfig`, `own_chat` is an
 `OwnChatConfig` of the bot's two profile texts; `session.long_runs: true` marks a role whose

@@ -163,7 +163,7 @@ requirement helper, and rendered by the health phrase for `requirement_unmet`.
 **Another options builder** must call `profile_plan` for its target, apply the list hygiene
 and inject the guard matcher, and must not add a `ClaudeAgentOptions` construction site
 without extending the cross-session sweep ([`mcp-and-tools.md`](mcp-and-tools.md),
-INV-MCP-013).
+INV-MCP-016).
 
 ## Source & test map
 

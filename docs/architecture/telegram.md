@@ -38,7 +38,9 @@ delivering rather than like a configuration error. This is deliberate fail-close
 the route would otherwise accept forged updates from anyone who found the URL. Polling does
 not use that route.
 
-**A direct message becomes an ordinary turn on the bus.** A message from any other chat is
+**A direct message becomes an ordinary turn on the bus.** In the configured operator's chat that
+turn runs in the agent's main, written into its session once no other turn is running there
+([`role-trees.md`](role-trees.md)). A message from any other chat is
 logged and dropped when `telegram_chat_id` is set, and is routed like a direct message when it
 is empty. The text
 handler is one of two message handlers, and the other takes every new non-text message — a
@@ -71,7 +73,7 @@ the message ([`architecture/engagement-turn-admission.md`](engagement-turn-admis
 **Update dispatch is concurrent; ordering is re-imposed per scope, not globally.** Handlers
 run non-blocking, so nothing about arrival order survives dispatch on its own. Direct
 messages re-serialize per chat: `/new` holds its chat's lock across the whole reset (the pool close, then the pointer
-removal, INV-MEM-013),
+removal, INV-MEM-013; when the close ended helpers of the agent's main, one line names them),
 so once the reset holds the lock, no same-chat follow-up can be enqueued — let alone resume
 the dying session — until it finished. Distinct chats never contend. Two boundaries to keep
 in view: the lock serializes in *acquisition* order, which matches arrival order except in

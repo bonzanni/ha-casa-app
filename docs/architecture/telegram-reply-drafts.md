@@ -57,7 +57,7 @@ or supergroup — a chat with a negative id — since a draft exists in a privat
 turn minted `NoStream` (a scheduled turn, an event wake, an own-chat greeting) never asks for
 one. Those replies arrive whole.
 
-**Stop ends the reply, nothing else.** A press arrives as the update
+**Stop ends the reply, and in a role's main the helpers too.** A press arrives as the update
 `stopped_message_generation`, which both bots ask for (`ALLOWED_UPDATES_CASA`,
 `ALLOWED_UPDATES_AGENT`). The client library has no field for it, so a `TypeHandler` in a
 handler group of its own (`TelegramChannel._on_stop_update`) reads it from the update's
@@ -68,9 +68,12 @@ correlation id to stop. Nothing is cancelled: the CLI ends the turn with the tex
 far, the pool keeps the client warm and the turn's session is published as for any turn; the
 turn report carries `stopped`, and what was written is delivered as an ordinary message, with
 no confirmation line. An approval card, a background job or a browsing request the turn
-already started keeps running, each with its own way to end; a synchronous hand-off in
-flight ends because the SDK cancels the parent's tool call and the hand-off's own cancel path
-cancels the child.
+already started keeps running, each with its own way to end; a synchronous delegation in
+flight ends because the SDK cancels the parent's tool call and the delegation's own cancel
+path cancels the child. In a role's main the stop reaches only the turn Casa is running there,
+and Casa relies on the pinned CLI ending, at an interrupt, every helper alive in the session:
+the agent is then told, with a line of Casa's, which of them the Stop ended
+([`role-trees.md`](role-trees.md)).
 
 ## Contracts & invariants
 

@@ -54,7 +54,7 @@ gives the turn the operator's grant identity (`provenance.turn_provenance`'s
 `continuation` transport) and no operator words: a run it starts goes to the operator's
 tap ([`plugin-operator-calls.md`](plugin-operator-calls.md)) — unless the binding kept Casa's
 proof that the work belongs to a task the operator started (`provenance.carry_task_proof`,
-[`specialist-handoff.md`](specialist-handoff.md)), which the continuation and every relay turn
+[`plugin-operator-calls.md`](plugin-operator-calls.md)), which the continuation and every relay turn
 rebuilt from that binding carry on. It also carries the binding's
 **delivery** as its task delivery, so the turn posts exactly where the work it continues
 posted, or nowhere when that work had none; a relay turn of an agent that asked on the way
@@ -245,5 +245,4 @@ binding with the `requester` route and stores only the reference with its work.
 - [`architecture/plugin-operator-calls.md`](../architecture/plugin-operator-calls.md)
 - [`architecture/agent-lane.md`](../architecture/agent-lane.md)
 - [`architecture/delegation-announcements.md`](../architecture/delegation-announcements.md)
-- [`architecture/specialist-handoff.md`](../architecture/specialist-handoff.md)
 <!-- END SOURCEMAP -->

@@ -19,6 +19,8 @@
     - casa/rootfs/opt/casa/tools.py::_delegation_mode_for
     - casa/rootfs/opt/casa/tools.py::_effective_caller_role
     - casa/rootfs/opt/casa/tools.py::_off_the_ceiling
+    - casa/rootfs/opt/casa/tools.py::_CeilingClock
+    - casa/rootfs/opt/casa/tools.py::_wait_under_ceiling
     - casa/rootfs/opt/casa/tools.py::_configurator_step_line
     - casa/rootfs/opt/casa/tools.py::_configurator_deliverer
     - casa/rootfs/opt/casa/tools.py::_record_plugin_installer
@@ -32,9 +34,11 @@
     - tests/test_install_phase_health_dm.py
     - tests/test_turn_progress.py
     - tests/test_casa_restart_supervised.py::TestCasaRestartSupervised
+    - tests/test_handoff.py
   related: [architecture/delegation.md, architecture/delegate-closing-message.md, architecture/configurator-approvals.md, architecture/agent-lane.md, architecture/plugin-health.md, architecture/hook-resolution.md, architecture/tools-interface.md, architecture/configuration.md]
-  defines_invariants: [INV-CFG-014, INV-CFG-015, INV-CFG-016, INV-CFG-017, INV-CFG-018]
+  defines_invariants: [INV-CFG-014, INV-CFG-015, INV-CFG-016, INV-CFG-017, INV-CFG-018, INV-ENG-026]
   invariant_tests:
+    INV-ENG-026: [tests/test_handoff.py::test_clock_leaves_paused_time_out, tests/test_handoff.py::test_the_ceiling_wait_does_not_expire_a_run_while_a_call_pauses_its_clock]
     INV-CFG-014: [tests/test_configurator_run.py::test_a_second_delegation_is_refused_at_the_bound, tests/test_configurator_run.py::test_a_delegation_to_the_configurator_is_a_use_of_its_lane, tests/test_agent_lane.py::test_the_configurator_lane_wait_and_the_lease_wait_share_one_deadline, tests/test_configurator_run.py::test_a_second_run_from_another_origin_waits_for_the_lease, tests/test_configurator_run.py::test_a_run_still_unwinding_past_the_teardown_bound_keeps_the_lease, tests/test_configurator_run.py::test_past_the_bound_a_second_run_is_refused_with_the_busy_text, tests/test_configurator_run.py::test_a_new_run_waits_for_running_plugin_erasures, tests/test_configurator_run.py::test_a_new_run_waits_for_surviving_bundle_transactions, tests/test_configurator_run.py::test_an_exception_before_the_run_releases_the_lease, tests/test_configurator_run.py::test_a_cancel_outside_shutdown_releases_the_file, tests/test_configurator_run.py::test_a_specialist_run_takes_no_lease]
     INV-CFG-015: [tests/test_configurator_run.py::test_an_interrupted_runs_step_line_is_deleted_at_boot, tests/test_configurator_run.py::test_a_shutdown_cancel_keeps_the_lease_file_and_boot_announces_it_once, tests/test_configurator_run.py::test_a_shutdown_cancel_the_runner_swallows_still_keeps_the_lease_file, tests/test_configurator_run.py::test_the_boot_notice_is_skipped_when_the_job_registry_announces_the_run, tests/test_configurator_run.py::test_an_unreadable_lease_file_counts_as_held]
     INV-CFG-016: [tests/test_configurator_run.py::test_the_restart_tap_returns_before_the_restart_is_asked_for, tests/test_configurator_run.py::test_restart_needed_in_a_run_offers_a_button_spent_on_its_first_tap, tests/test_configurator_run.py::test_an_expired_restart_button_says_so, tests/test_casa_restart_supervised.py::TestCasaRestartSupervised::test_a_delegated_run_defers_to_the_restart_button]

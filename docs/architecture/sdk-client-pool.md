@@ -34,7 +34,8 @@ instead, using it for that turn only. Both paths exist and both are exercised.
 
 The turn's output scope rides that reuse. `_process` hands the pool the origin snapshot with
 the scope on it as `turn_scope`, and the managed client rewrites its origin holder in place
-at each turn start, so a handler that reads the holder after an await that outlives its
+at each turn start — in a role's main at the stream's echo of the turn's message, the holder
+carrying a record of Casa's own between turns ([`role-trees.md`](role-trees.md)) — so a handler that reads the holder after an await that outlives its
 turn reads the next turn's scope. The emitting tools therefore resolve the scope they commit
 under from the snapshot they copied at entry, never from the holder, and a delegation launch
 binds the child's context to a frozen copy around `create_task` (INV-OUT-004 in
@@ -58,7 +59,7 @@ the one before wrote, and so does a conversation turn that lands on the per-turn
 
 ## Contracts & invariants
 
-**INV-TURN-001**: The resume-versus-fresh decision is re-derived from a fresh session read while holding the pool entry's lock, and a cached client is reused only when its session id matches that decision exactly.
+**INV-TURN-001**: The resume-versus-fresh decision is re-derived from a fresh session read while holding the pool entry's lock, and a cached client is reused only when its session id matches that decision exactly, or, for a role's main whose conversation the decision found expired while its warm client of that conversation has work in flight, to compact that conversation in place.
 
 Without the lock, a freshness expiry and an interleaved turn on the same channel can fork a
 conversation or hand a turn a stale client. A mismatched entry is closed and rebuilt rather
@@ -74,13 +75,16 @@ steer as its own reason, so observability tells the truth about why a session wa
 
 "That decision" is more than a timestamp: resume requires a decodable stored entry, an exact
 role-identity match, an exact personality-binding digest, a *usable* last-active time, and
-channel-specific freshness — failing any one of them means fresh, not resume. Usable is
+channel-specific freshness — failing any one of them means fresh, not resume, except that a
+role's main with a turn running or a helper alive keeps an expired conversation and has it
+compacted ahead of the message (`SdkClientPool._compacts`; [`role-trees.md`](role-trees.md)):
+starting afresh would end its helpers. Usable is
 stricter than parseable: a stored time without a timezone parses cleanly but cannot be
 compared against the aware clock, so it is rejected as an invalid entry like any unparseable
 value. Nothing rewrites the offending entry, so a gate that treated such a value as an error
 rather than a rejection would fail the same way on every subsequent turn for that channel.
 
-**INV-TURN-002**: An error result invalidates the pool entry before the client can return to warm, unless `interrupt_turn` asked the CLI to stop that turn; an entry is never left warm after any other error result.
+**INV-TURN-002**: An error result of a turn Casa runs on a pooled client invalidates the pool entry before the client can return to warm, unless `interrupt_turn` asked the CLI to stop that turn; an entry is never left warm after any other error result of such a turn.
 
 The sequencing is looser than "before anything else": the error result is still forwarded to
 the turn's message handler like any other message, and invalidation happens after the receive
@@ -102,14 +106,20 @@ invalidation or the pool's close has taken out of the map and is waiting on; an 
 the `-` placeholder matches nothing, and a turn that built its own client outside the pool is
 out of its reach, as is one whose client a reset or an eviction took out of the map. Who
 calls it, and what a stopped turn delivers, is
-[`telegram-reply-drafts.md`](telegram-reply-drafts.md).
+[`telegram-reply-drafts.md`](telegram-reply-drafts.md). In a role's main a stop reaches only
+the turn Casa is running there, and a turn the SDK starts by itself that ends in an error
+result leaves the client as it is ([`role-trees.md`](role-trees.md)).
 
 **INV-TURN-003**: A cancelled turn interrupts, then drains its buffered messages until the terminal result or stream end before the entry may return to warm; any failure in that window — including a second cancellation — invalidates the entry instead.
 
 This is what makes voice barge-in safe: the next turn on that channel must not inherit a
 half-consumed stream. Note the "or stream end": a drain whose stream ends *without* a
 terminal result still returns the entry to warm — the guarantee is a fully-consumed stream,
-not a witnessed terminal result.
+not a witnessed terminal result. In a role's main a turn cancelled before its message was
+written has nothing to interrupt and the client returns to warm; one whose message was written
+is interrupted and read out to its result through the main's one reader, within bounds of its
+own (`_ECHO_WAIT_S`, `_INTERRUPT_WAIT_S`, `_DRAIN_WAIT_S`), any failure invalidating it
+([`role-trees.md`](role-trees.md)).
 
 **INV-TURN-006**: A key reset joins any in-flight pool invalidation for that key — the reset-hook close returns only after the displaced generation has fully closed, not merely after its lock handed off.
 
@@ -241,7 +251,9 @@ interrupt-and-drain cleanup of the pool entry — drained back to warm, or inval
 The pool is bounded three ways — a per-agent cap, a fleet-wide cap shared across agents, and
 an idle/age sweeper — and all three are environment-tunable: `SDK_POOL_MAX_PER_AGENT`
 (default 4), `SDK_POOL_FLEET_CAP` (8), `SDK_POOL_IDLE_SECONDS` (1800) and
-`SDK_POOL_MAX_AGE_SECONDS` (43200). Retry is tunable the same way —
+`SDK_POOL_MAX_AGE_SECONDS` (43200). A role's main with a turn running or a helper alive is
+outside all three and is not counted against either cap (INV-TREE-005 in
+[`role-trees.md`](role-trees.md)). Retry is tunable the same way —
 `SDK_RETRY_MAX_ATTEMPTS` (3), `SDK_RETRY_INITIAL_MS` (500), `SDK_RETRY_CAP_MS` (8000) —
 and a server-supplied retry hint is honoured only up to ten times the backoff cap, never
 unboundedly — as is the resume-fault streak bound, `SDK_RESUME_FAULT_LIMIT` (2). A new

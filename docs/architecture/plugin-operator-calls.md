@@ -18,8 +18,9 @@ call, `POST /internal/broker/pad`, fills and reads the conversation's pad, and i
 [`scratchpad.md`](scratchpad.md). The continuation turn those routes queue,
 and the driver sweep, are [`plugin-continuations.md`](plugin-continuations.md); the result
 contract and the hooks this extends are
-[`plugin-result-contract.md`](plugin-result-contract.md); the requester chain and the
-operator's words a call inherits are [`specialist-handoff.md`](specialist-handoff.md).
+[`plugin-result-contract.md`](plugin-result-contract.md). Whom a run serves — the chain of
+requesters every delegated run carries, the operator's words that travel down it and the
+operator-task proof — is here too (`handoff.py`), because a call inherits all three.
 
 ## Mental model
 
@@ -42,7 +43,10 @@ member, or JSON `null`, the call is the client's only record: none answers
 `no_call_in_flight`, two answer `ambiguous_call`. A deposit that names no call is judged
 the same way among only the client's calls that provide the deposited slot
 ([`plugin-result-contract.md`](plugin-result-contract.md)). The record is forgotten at
-the call's PostToolUse or PostToolUseFailure, or an hour after it opened. A call is
+the call's PostToolUse or PostToolUseFailure, or an hour after it opened; in a role's main a
+record has no expiry and is also closed when the helper that made the call ends, at each
+turn's result for a call the main made itself, and when the session's client closes
+([`role-trees.md`](role-trees.md)). A call is
 recorded only for the operator as configured now (`operator_calls.is_configured_operator`,
 the Telegram channel's one operator rule): a turn with no grant identity — voice, a
 webhook, a schedule — or a sender the accept-all mode lets in has the call denied before
@@ -57,7 +61,7 @@ run is the agent's own) and the chain.
 One binding is minted per plugin and turn; a continuation turn answers the binding it was
 queued for. Bindings are durable (`/data/plugin-bindings.json`, `0600`) because a run can
 outlive a restart, keep only plain origin markers — never the operator's words, the
-operator-task proof when the turn carried it ([`specialist-handoff.md`](specialist-handoff.md)), always the
+operator-task proof when the turn carried it (below), always the
 turn's Telegram route (`_tg_bot`) and the call's **delivery** (`GrantIdentity.delivery`, `null`
 when the work posts nothing; a stored binding without either is refused at load) — and age
 out thirty days after their last use. The delivery is where every post of the work goes: its
@@ -162,6 +166,39 @@ answers what became of a delivered slot's deposit by its reference — `delivere
 for the plugin artifact and operator it was posted for (`result_broker.DELIVERY_OUTCOMES`), so the
 plugin records Casa's outcome rather than its model's report.
 
+**A delegated run knows whom it serves.** Every run `_run_delegated_agent` starts stamps
+`_handoff_chain` on its origin: the requesters root first, ending with the run's own role
+(`handoff.child_chain`). A resident's direct turn is a chain of one, and so is a
+specialist's turn in its own chat; a pinned stored-call turn is the agent whose chat the card
+is in and the agent that runs the call (`handoff.handoff_chain`); a delegation adds its
+target. The run's `<delegation_context>` names the chain's element before it as the caller
+(`handoff.requester_of`) and, when the chain is longer than two, lists the earlier requesters
+as `requested_through`.
+
+**The operator's words travel with the request.** The Telegram channel stamps the text
+the configured operator typed (or a file's caption) on the reserved `_operator_words` key;
+nothing else does — not a button or approval continuation, a stored-call tap, a setup turn, a
+narration, a continuation, a scheduled, webhook, voice or engagement turn, nor a line Casa
+writes into a role's main. A child origin copies its parent's, so the words of the turn that
+started the chain reach every run in it. `handoff.operator_words` reads that key only, on an
+`_operator_turn` Telegram origin, and run admission keeps nothing else for the action check.
+
+**A task the operator started is marked as his along its whole path.** Two reserved origin
+keys (`provenance.OPERATOR_TASK_KEY`, `_operator_task`, and `OWNER_PASS_KEY`, `_owner_pass`)
+are set only by Casa, when it gives a job's end to the specialist that started the job
+([`specialist-job-start.md`](specialist-job-start.md)): the first only when the job's recorded
+starter is `operator`, the second as the count of such turns along the task. A child origin
+copies its parent's; a plugin binding keeps them among its plain markers and the continuation
+and relay turns rebuilt from it carry them on
+([`plugin-continuations.md`](plugin-continuations.md)); a job started from such a turn keeps
+them. Every origin built from a stored one takes them through `provenance.carry_task_proof`,
+which keeps the mark only as the literal `True` and the count only as an int of one or more.
+`background_jobs.job_started_by` reads the mark as `operator` (a schedule's fire still reads
+`scheduled`), and `handoff.helper_under_operator_task` — the mark on the origin and a chain
+longer than the resident and the agent itself, so the requester is a specialist — is what run
+admission and the result broker read for a helper's runs and posts. The chain is the caller's
+own: a recorded call's origin keeps scalars only.
+
 ## Contracts & invariants
 
 **INV-PLUG-051**: Every operator-call route serves only an in-flight `callsCasa` call of the presenting broker client — the one the request names by its `tool_use_id`, or the client's unique one when it names none — recorded at that call's admission with the call's grant identity, and acts only on bindings, confirmations and delivery outcomes minted for that call's plugin and operator.
@@ -205,6 +242,15 @@ What it does not cover: what the picture shows (the app captures it, with passwo
 fields and child frames black; text printed on a page stays readable, an accepted exposure), and a
 control whose text and DOM state nothing, where the picture alone can turn `look_first` into `go`.
 
+**INV-ENG-032**: The operator-task proof keys `_operator_task` and `_owner_pass` are reserved context keys no external context can carry in, and an origin derived from a stored one carries them only as the literal `True` and an int of one or more; Casa sets the mark at a job's end only when that job's recorded starter is `operator`.
+
+Enforced by `provenance.RESERVED_CONTEXT_KEYS` (which `sanitize_external_context` strips), by
+`carry_task_proof`, used by `plugin_continuations.continuation_origin`, by the binding store's
+origin keys, and by `job_owner_turn.owner_origin`, which reads the starter from the job's state.
+
+What it does not cover: whether the operator still wants the work — the mark lasts as long as
+the task's path does, bounded only by the owner-turn count (INV-BGJOB-027).
+
 ## Failure behavior
 
 **The call has nowhere to post.** Admission answers `refused` with `not_delivered`,
@@ -232,6 +278,7 @@ and its own verdict set in `action_judgement.parse_reply`.
 
 **Source**
 - `casa/rootfs/opt/casa/operator_calls.py`
+- `casa/rootfs/opt/casa/handoff.py`
 - `casa/rootfs/opt/casa/action_judgement.py`
 - `casa/rootfs/opt/casa/run_admission.py`
 - `casa/rootfs/opt/casa/plugin_bindings.py`
@@ -243,10 +290,12 @@ and its own verdict set in `action_judgement.parse_reply`.
 - `tests/test_operator_calls.py`
 - `tests/test_run_admission.py`
 - `tests/test_action_judgement.py`
+- `tests/test_handoff.py`
 
 **Related**
 - [`architecture/plugin-result-contract.md`](../architecture/plugin-result-contract.md)
 - [`architecture/plugin-continuations.md`](../architecture/plugin-continuations.md)
-- [`architecture/specialist-handoff.md`](../architecture/specialist-handoff.md)
+- [`architecture/specialist-job-start.md`](../architecture/specialist-job-start.md)
 - [`architecture/telegram.md`](../architecture/telegram.md)
+- [`architecture/role-trees.md`](../architecture/role-trees.md)
 <!-- END SOURCEMAP -->

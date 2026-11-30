@@ -1,26 +1,16 @@
-# Manifest shard: the specialist hand-off, plugin operator-call, continuation and Stop
-# documents (born in their own shard: the S and plugin-M-R shards stand near the index
+# Manifest shard: the plugin operator-call, continuation and Stop documents, and the
+# retired specialist hand-off document (born in their own shard: the S and plugin-M-R shards stand near the index
 # ceiling).
 - doc: architecture/specialist-handoff.md
-  summary: A specialist answering a request hands part of it to another specialist and gets the answer back — the hand_off tool, the requester chain and the operator's words every delegated run carries, the mechanical bounds, the permit, and the requester's ceiling a hand-off pauses.
-  when_changing: the hand_off tool or its bounds, the requester chain, the operator's words or the operator-task proof on a delegated origin, the caller a delegated run names, or the ceiling clock a hand-off pauses
-  covers:
-    - casa/rootfs/opt/casa/handoff.py
-    - casa/rootfs/opt/casa/tools.py::_CeilingClock
-    - casa/rootfs/opt/casa/tools.py::_wait_under_ceiling
-  tests:
-    - tests/test_handoff.py
-  related: [architecture/delegation.md, architecture/memory-lifecycle.md, architecture/plugin-operator-calls.md, architecture/agent-lane.md]
-  defines_invariants: [INV-ENG-026, INV-ENG-032]
-  invariant_tests:
-    INV-ENG-026: [tests/test_handoff.py::test_clock_leaves_paused_time_out, tests/test_handoff.py::test_the_ceiling_wait_does_not_expire_a_run_while_a_call_pauses_its_clock]
-    INV-ENG-032: [tests/test_provenance.py::test_task_proof_keys_are_reserved, tests/test_provenance.py::test_carry_task_proof_keeps_only_well_formed_values, tests/test_plugin_continuations.py::test_a_binding_carries_the_task_proof_into_its_continuation_and_relay_turns, tests/test_job_owner_turn.py::test_owner_origin_carries_the_proof_and_not_the_first_message, tests/test_job_owner_turn.py::test_owner_origin_without_the_proof_for_other_starters, tests/test_job_starter_line.py::test_started_by_follows_the_task_proof_but_scheduled_wins, tests/test_specialist_start_job.py::test_a_job_started_under_an_operators_task_is_the_operators_and_keeps_the_pass_count, tests/test_operator_calls.py::test_a_recorded_call_keeps_the_task_proof_and_its_chain, tests/test_handoff.py::test_helper_under_operator_task_needs_the_proof_and_a_specialist_requester]
+  summary: "Retired: specialists ask each other through their main sessions (role-trees.md); the requester chain, the operator's words and the operator-task proof are in plugin-operator-calls.md, the ceiling a paused call leaves out in configurator.md."
+  when_changing: nothing; this retired document is deleted in a docs-only change
 
 - doc: architecture/plugin-operator-calls.md
-  summary: What a plugin's own code asks Casa during one of its declared callsCasa calls — whom the call serves (its binding), run admission and a request's state, a continuation for a run, a delivered slot's outcome, and the check of one browsing action.
-  when_changing: a plugin's callsCasa declaration, its call record or how a request finds it by its tool_use_id, the requester, run-admission, run-admission-status, continue or delivery-status broker routes, the binding store, the status card posted when runs are admitted, how run admission admits and keeps the operator's words, which helper posts are sent without a notification, or the action-judgement route, its rulebooks or the words kept per spec digest
+  summary: What a plugin's own code asks Casa during one of its declared callsCasa calls — whom the call serves (its binding), run admission and a request's state, a continuation for a run, a delivered slot's outcome, and the check of one browsing action — and whom a delegated run serves, the requester chain, the operator's words and the operator-task proof.
+  when_changing: a plugin's callsCasa declaration, its call record or how a request finds it by its tool_use_id, the requester, run-admission, run-admission-status, continue or delivery-status broker routes, the binding store, the status card posted when runs are admitted, how run admission admits and keeps the operator's words, which helper posts are sent without a notification, or the action-judgement route, its rulebooks or the words kept per spec digest, the requester chain, the operator's words or the operator-task proof on a delegated origin, or the caller a delegated run names
   covers:
     - casa/rootfs/opt/casa/operator_calls.py
+    - casa/rootfs/opt/casa/handoff.py
     - casa/rootfs/opt/casa/action_judgement.py
     - casa/rootfs/opt/casa/run_admission.py
     - casa/rootfs/opt/casa/plugin_bindings.py
@@ -31,9 +21,11 @@
     - tests/test_operator_calls.py
     - tests/test_run_admission.py
     - tests/test_action_judgement.py
-  related: [architecture/plugin-result-contract.md, architecture/plugin-continuations.md, architecture/specialist-handoff.md, architecture/telegram.md]
-  defines_invariants: [INV-PLUG-051, INV-PLUG-055, INV-PLUG-057]
+    - tests/test_handoff.py
+  related: [architecture/plugin-result-contract.md, architecture/plugin-continuations.md, architecture/specialist-job-start.md, architecture/telegram.md, architecture/role-trees.md]
+  defines_invariants: [INV-PLUG-051, INV-PLUG-055, INV-PLUG-057, INV-ENG-032]
   invariant_tests:
+    INV-ENG-032: [tests/test_provenance.py::test_task_proof_keys_are_reserved, tests/test_provenance.py::test_carry_task_proof_keeps_only_well_formed_values, tests/test_plugin_continuations.py::test_a_binding_carries_the_task_proof_into_its_continuation_and_relay_turns, tests/test_job_owner_turn.py::test_owner_origin_carries_the_proof_and_not_the_first_message, tests/test_job_owner_turn.py::test_owner_origin_without_the_proof_for_other_starters, tests/test_job_starter_line.py::test_started_by_follows_the_task_proof_but_scheduled_wins, tests/test_specialist_start_job.py::test_a_job_started_under_an_operators_task_is_the_operators_and_keeps_the_pass_count, tests/test_operator_calls.py::test_a_recorded_call_keeps_the_task_proof_and_its_chain, tests/test_handoff.py::test_helper_under_operator_task_needs_the_proof_and_a_specialist_requester]
     INV-PLUG-051: [tests/test_operator_calls.py::test_admission_records_the_call_with_the_turns_facts, tests/test_operator_calls.py::test_a_turn_with_no_operator_to_ask_is_denied_and_records_nothing, tests/test_operator_calls.py::test_a_sender_who_is_not_the_configured_operator_is_denied, tests/test_operator_calls.py::test_a_still_escrowed_deposit_reads_pending_only_for_its_owner, tests/test_operator_calls.py::test_two_calls_in_flight_are_ambiguous, tests/test_operator_calls.py::test_two_calls_in_flight_are_each_found_by_their_id, tests/test_operator_calls.py::test_an_id_that_is_not_an_open_call_of_that_client_is_refused, tests/test_operator_calls.py::test_requester_route_reads_the_call_never_the_body, tests/test_operator_calls.py::test_one_binding_per_plugin_and_turn_and_it_survives_a_restart, tests/test_operator_calls.py::test_continue_queues_once_per_run_for_the_bindings_own_plugin, tests/test_operator_calls.py::test_delivery_status_only_for_the_plugin_and_operator_it_was_posted_for, tests/test_run_admission.py::test_status_is_readable_only_by_its_plugin_and_operator, tests/test_telegram_inline_callback.py::TestResidentCommitContract::test_plugin_question_scope_also_resolves, tests/test_action_judgement.py::test_route_serves_only_the_in_flight_call]
     INV-PLUG-055: [tests/test_action_judgement.py::test_digest_is_of_the_bytes_received, tests/test_action_judgement.py::test_no_verdict_is_never_go]
     INV-PLUG-057: [tests/test_action_judgement.py::test_addenda_are_the_measured_bytes, tests/test_action_judgement.py::test_system_prompt_appends_only_what_the_call_carries, tests/test_action_judgement.py::test_picture_and_body_go_as_one_user_message, tests/test_action_judgement.py::test_a_bad_picture_is_no_picture, tests/test_action_judgement.py::test_a_picture_on_another_kind_is_ignored, tests/test_action_judgement.py::test_log_line_carries_no_picture, tests/test_action_judgement.py::test_the_digest_does_not_move_with_the_picture, tests/test_action_judgement.py::test_a_large_picture_reaches_the_judge_route, tests/test_action_judgement.py::test_the_check_runs_with_the_measured_route_switches]
@@ -46,7 +38,7 @@
     - casa/rootfs/opt/casa/plugin_store.py::manifest_driver_sweep
   tests:
     - tests/test_plugin_continuations.py
-  related: [architecture/plugin-operator-calls.md, architecture/agent-lane.md, architecture/delegation-announcements.md, architecture/specialist-handoff.md]
+  related: [architecture/plugin-operator-calls.md, architecture/agent-lane.md, architecture/delegation-announcements.md]
   defines_invariants: [INV-PLUG-053, INV-PLUG-054, INV-PLUG-058]
   invariant_tests:
     INV-PLUG-058: [tests/test_plugin_continuations.py::test_a_continuation_resumes_its_bindings_conversation, tests/test_plugin_continuations.py::test_the_first_turn_gives_the_binding_its_session, tests/test_plugin_continuations.py::test_relay_turns_stay_fresh, tests/test_plugin_continuations.py::test_a_turn_nested_in_a_resumed_one_stays_fresh, tests/test_plugin_continuations.py::test_a_missing_transcript_starts_fresh_and_the_binding_adopts_it, tests/test_plugin_continuations.py::test_two_raised_resumed_turns_mean_the_next_is_fresh, tests/test_plugin_continuations.py::test_a_raised_resumed_turn_is_quiet_and_the_sweep_goes_on, tests/test_plugin_continuations.py::test_a_raised_fresh_turn_is_announced_as_always, tests/test_plugin_continuations.py::test_a_binding_keeps_its_conversation_across_a_restart, tests/test_plugin_continuations.py::test_cost_counts_each_resumed_turn_once, tests/test_plugin_continuations.py::test_the_compaction_window_is_set_only_for_a_long_runs_role, tests/test_delegated_transcript_retention.py::test_retention_of_an_older_row_means_the_next_turn_is_fresh]

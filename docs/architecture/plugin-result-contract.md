@@ -164,7 +164,10 @@ triple too loose (a second session of the same role could redeem the first's). B
 exactly what a grant binds to is the rule, not a third field list. A reference that is
 armed for one call and presented again by another call is re-armed for the newer one; the
 older ticket dies. An in-flight call and an arm are both time-capped, because a call the
-authorization hook denied or the turn cancelled produces no terminal hook event.
+authorization hook denied or the turn cancelled produces no terminal hook event — except an
+in-flight call of a role's main, which is closed instead when the helper that made it ends,
+at a turn's result for the main's own calls, and when the session's client closes
+([`role-trees.md`](role-trees.md)).
 
 What it does not cover: a reference presented in a parameter the plugin did not declare as
 consuming — it is passed through as the inert string it is — and the value's fate inside

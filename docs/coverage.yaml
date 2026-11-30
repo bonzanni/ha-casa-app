@@ -104,7 +104,7 @@
 - item: casa/rootfs/opt/casa/delegated_memory.py
   doc: architecture/memory-capture.md
 - item: casa/rootfs/opt/casa/handoff.py
-  doc: architecture/specialist-handoff.md
+  doc: architecture/plugin-operator-calls.md
 - item: casa/rootfs/opt/casa/operator_calls.py
   doc: architecture/plugin-operator-calls.md
 - item: casa/rootfs/opt/casa/own_voice.py
@@ -294,7 +294,7 @@
 - item: casa/rootfs/opt/casa/role_slot.py
   doc: architecture/personality.md
 - item: casa/rootfs/opt/casa/role_tree.py
-  excluded: "nothing calls this module yet, so it changes no behaviour a document could describe"
+  doc: architecture/role-trees.md
 - item: casa/rootfs/opt/casa/runtime.py
   doc: architecture/overview.md
 - item: casa/rootfs/opt/casa/scratchpad.py

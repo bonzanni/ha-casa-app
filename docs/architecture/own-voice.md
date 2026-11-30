@@ -105,7 +105,8 @@ The fields ride on the records (`VoiceJob`, `EngagementRecord`, the continuation
 task's origin as the reserved `_task_delivery` key (`provenance.task_delivery_marker`),
 which no ingress can set and `carry_route` does not copy. A turn that is not a task — the
 resident's own, an agent's conversation — delivers in its own chat, and only when that
-chat's endpoint is the executing agent's own (`authz_grants.resolve_grant_identity`): a turn
+chat's endpoint is the executing agent's own (`authz_grants.resolve_grant_identity`; a main's
+record of Casa's own: [`role-trees.md`](role-trees.md)): a turn
 running another agent there has no delivery, so its surfaces refuse and post nothing.
 
 **The capability rule.** A call of an agent's plugin that posts (a capability with a
@@ -175,23 +176,25 @@ note (`chat_notes`) at its next turn: who asked what, and how it ended ("Ellen a
 continuations leave the same note. A continuation of a run in the agent's chat opens its
 index and its input the same way, right after its record is registered and before its
 turn runs; its session attaches the input after its first message, and the input closes
-when the work ends, however it ends. A hand-off inside a task stamps the target's own
-delivery, never the handing agent's chat.
+when the work ends, however it ends.
 
 **The conversation.** Each loaded specialist that declares its own chat is an `Agent` on
 the bus under its role, built at boot before the channels start and on every reload
 (`agent_registry.keeps_own_conversation`). It runs on the resident's session machinery —
 the scoped session key of its own chat, the pool, the resume decision, the sweep, `/new`,
 the serial gate — with the specialist's surface: its options come from
-`tools._build_specialist_options` (its inbox, its own `start_job` and hand-off grants, its
+`tools._build_specialist_options` (its inbox, its own `start_job` grant, its
 plugins under its profile), plus the session's extras every specialist session gets
 (`specialist_session.session_env_and_pad`: the long-run compaction window and its pad). What it writes is captured with speaker kind `specialist`. Its
 turns come from the operator's direct messages in its chat, from his summons of its bot in a
-chat it is not a member of — a turn of this same conversation whose final text alone is
-shown there ([`guest-summons.md`](guest-summons.md)); a friend's summons in a group he allowed
+chat it is not a member of — a turn of this same conversation whose answer is shown there,
+or sent to his own chat when it took in a colleague's message or a helper's result
+([`guest-summons.md`](guest-summons.md)); a friend's summons in a group he allowed
 is not one of them but a guest run of its own, with none of this conversation's memory — and
 from results of work it started; work the resident started reaches it only as a `(Casa) ` note line, under one
-frame line that hands those notes to it as its own memory (`agent.CHAT_NOTES_FRAME`).
+frame line that hands those notes to it as its own memory (`agent.CHAT_NOTES_FRAME`). In the
+operator's chat this conversation is the role's main, with helpers and colleagues
+([`role-trees.md`](role-trees.md)).
 
 **Own-chat routing, on every endpoint.** In any chat, task first:
 - a text reply to a live task's post goes into that task — a job's through its driver

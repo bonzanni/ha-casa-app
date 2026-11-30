@@ -36,7 +36,9 @@ in [`delegation-announcements.md`](delegation-announcements.md)). No other calle
 **A specialist with its own chat runs this loop too.** Its conversation is an `Agent` for its
 role, on the same session machinery, but its options come from the specialist builder
 (`Agent._build_specialist_session_options`) with its session extras, never the resident's;
-a turn drains Casa's notes for its chat (`chat_notes`) into its notes block, under
+a turn drains Casa's notes for its chat (`chat_notes`) into its notes block — every turn but
+the line asking a role's main to carry on, which leaves them for the next
+([`role-trees.md`](role-trees.md)) — under
 one frame line that hands them to the agent as its own memory, each line prefixed `(Casa) `;
 the turn that opens its chat is told so on its own line (`agent.CHAT_OPENING_NOTE`;
 [`own-voice.md`](own-voice.md)).

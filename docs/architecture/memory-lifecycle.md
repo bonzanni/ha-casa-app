@@ -28,11 +28,14 @@ only whether the next turn resumes it and when its transcript may be deleted.
 **When a session goes cold is tunable.** The freshness windows that decide when a session
 stops being resumable are environment-tunable (`FRESHNESS_VOICE_MINUTES`, default 30;
 `FRESHNESS_TELEGRAM_HOURS`, default 12), `session_registry.freshness_window`. A turn after
-the window starts a new session.
+the window starts a new session, except in a role's main with a turn running or a helper
+alive, whose conversation is compacted in place instead ([`role-trees.md`](role-trees.md)).
 
 **A reset is announced before it runs.** `/new` (`session_registry.reset_channel`) holds
 the key's write gate, places an in-memory *retirement claim* on
-the key, closes the pool's warm client for it, and drops the pointer by the session id it
+the key, closes the pool's warm client for it — in a role's main the helpers it was running
+end with it, and the person is told in one line which (`reset_channel` returns their
+descriptions) — and drops the pointer by the session id it
 snapshotted: while the claim is live, both resume-decision sites (the pool's and the
 per-turn bypass) steer a racing turn to a fresh session instead of the dying one, and the
 registry refuses to re-register the dying session id. Claims are never persisted — a claim

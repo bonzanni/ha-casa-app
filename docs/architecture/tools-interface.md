@@ -155,9 +155,17 @@ returns the path to pass to a plugin tool, is described in
 `vault_drop_off`, the assistant's one vault write, which stores a sign-in link in the
 drop-off a plugin declares instead of a delegation brief, is described in
 [`vault-drop-off.md`](vault-drop-off.md).
-`hand_off`, which a specialist — answering a request, or asked in its own chat — uses to hand part of its work to another
-specialist and wait for the answer, is described in
-[`specialist-handoff.md`](specialist-handoff.md).
+`specialist_set_delegates`, the configurator's only way to set an installed specialist's list
+of the colleagues it may ask, is restricted to the configurator. The list it is passed — each
+entry an agent's role, what it helps with and when to ask it — replaces the specialist's whole
+list, and an empty one removes it. It refuses a slug that is not an installed specialist
+(`not_a_specialist`), a list the schema refuses (`invalid_list`) and a name that is the
+specialist itself or no loaded agent (`unknown_agent`, naming the roles it may list); otherwise
+Casa writes the list beside the install, `/config/specialists/<slug>/delegates.yaml`
+(`agent_loader.store_specialist_delegates`; `write_failed` when it cannot), and reloads that
+specialist, so the change is live when the call returns and needs no commit. A reload that
+does not succeed is returned with a warning saying the list is saved but not live. What a
+list does is [`role-trees.md`](role-trees.md).
 `guest_access` has two faces. With it a specialist the operator summoned in a group lets
 everyone there ask it (`allow`), stops that (`revoke`) or reports it (`status`) — the group
 taken only from the turn's server-stamped origin, never from the arguments; from the

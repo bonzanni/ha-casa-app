@@ -81,7 +81,7 @@ colleague in one batch, and say plainly what could not be done. Its origin
 (`owner_origin`) is rebuilt as a turn of whoever asked the specialist, in the same chat and
 route, with nothing of the message that started the job; it carries Casa's operator-task proof
 only when the job's recorded starter is `operator`, and the count of such turns along the task
-(`specialist-handoff.md`). What that turn ends with decides the end notice
+([`plugin-operator-calls.md`](plugin-operator-calls.md), INV-ENG-032). What that turn ends with decides the end notice
 (`tools._finalize_engagement_tail`):
 
 - an answer replaces the job's result in the notice to the requester, owed and acknowledged as

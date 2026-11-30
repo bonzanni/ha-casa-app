@@ -98,7 +98,7 @@ its client closed.
 
 **A guest run's options are built apart** (`tools._build_guest_options`). Nothing of the
 specialist's own grant set is read — not its allowed tools, hooks document or server list,
-nor the hand-off, inbox or job grants. The allow-list is the tools of the specialist's
+nor the inbox or job grants. The allow-list is the tools of the specialist's
 resolved plugins whose author marked them `guest` and that are not protected
 (`guest_run.guest_tool_names`), narrowed by its access profile and never widened by it: the
 intersection is computed last. Every other tool the plugins name, the setup tool included, is
@@ -115,7 +115,7 @@ matcher and denies every tool outside the list, plugin tools included; the resul
 admission hook, given the same list as `guest_tools`, denies a plugin tool outside it before
 anything else ([`plugin-result-contract.md`](plugin-result-contract.md)).
 
-**Only the final text reaches the group.** `Agent.handle_message` hands a bound turn's final
+**Only the final text, or a line about it, reaches the group.** `Agent.handle_message` hands a bound turn's final
 text to the channel's `guest_finish` (route-bound through the transport) inside the same
 delivery guard as any reply. A guest-channel turn always ends there, its reply bound or not:
 one whose reply is gone is refused there, never sent to the group's chat id. A classified
@@ -130,7 +130,12 @@ operator's turn asked him a question that outlives it (`TurnScope.detached_ask`,
 there." Everything else the operator's turn sends — `send_message`, `send_media`, a card, a
 question, a protected call's challenge, Casa's own lines — goes to his chat with the agent
 as on any turn. When a keyboard reaches that chat during the turn (`post_dm_keyboard`), the
-group's message shows "I've asked you something in our chat." until the turn ends.
+group's message shows "I've asked you something in our chat." until the turn ends. His
+summons runs in the agent's main, and when the turn that answered it also took in a
+colleague's message or a helper's result ([`role-trees.md`](role-trees.md)), the answer may
+speak of what the group never saw: it goes to his chat with the agent, and the group's message
+says "I've answered in our chat." — or carries the failure line when that answer did not
+reach him.
 
 **A few friends at a time.** Each bot answers at most `GUEST_RUNS_IN_FLIGHT` (3) friends'
 summonses at once, counted as its bound replies of the guest kind (`_guest_runs_live`; the
@@ -201,7 +206,7 @@ An operator's summons the rate limit refuses, or one that arrives with no operat
 is not answered either; a friend's summons past the cap is answered with the busy line and
 runs nothing.
 
-**INV-GUEST-002**: A guest run's options offer only the guest-flagged, non-protected tools of the specialist's own plugins, narrowed by its access profile and never widened by it: no Casa MCP server and so no casa-framework tool — no hand-off, delegation, inbox or job grant — no built-in tool, skill or setting source, at most `GUEST_MAX_TURNS` turns, no session resumed and none persisted; the guest pin, the first PreToolUse matcher, and the result broker's admission hook each deny every plugin tool outside that list, and the pin every other tool.
+**INV-GUEST-002**: A guest run's options offer only the guest-flagged, non-protected tools of the specialist's own plugins, narrowed by its access profile and never widened by it: no Casa MCP server and so no casa-framework tool — no delegation, inbox or job grant — no built-in tool, skill or setting source, at most `GUEST_MAX_TURNS` turns, no session resumed and none persisted; the guest pin, the first PreToolUse matcher, and the result broker's admission hook each deny every plugin tool outside that list, and the pin every other tool.
 
 What it does not cover: what an offered tool itself does with its arguments; that is the
 plugin author's contract, declared with the `guest` member (INV-GUEST-008).
@@ -222,7 +227,7 @@ The waiting line a keyboard puts up is not terminal: the answer still follows it
 
 **INV-GUEST-009**: `_guest_chat`, `_guest_query` and `_guest_reply_note` are reserved context keys only the channel stamps; the first two are copied into the summoned turn's origin and dropped from every run derived from it — a delegated run, a launch brief — and a delegation's completion narration carries neither.
 
-**INV-GUEST-010**: The operator's summoned turn is a turn of the agent's own conversation in the operator's own chat, routed through the summoned bot, and only its final text reaches the group: a `send_message`, a card, a question, a file or a health notice goes to the operator's chat with the agent, and the group is never a turn's chat id, route or delivery.
+**INV-GUEST-010**: The operator's summoned turn is a turn of the agent's own conversation in the operator's own chat, routed through the summoned bot, and nothing of it but its final text reaches the group — and not that either when the turn also took in a colleague's message or a helper's result, whose answer goes to his chat while the group is told so: a `send_message`, a card, a question, a file or a health notice goes to the operator's chat with the agent, and the group is never a turn's chat id, route or delivery.
 
 ## Failure behavior
 

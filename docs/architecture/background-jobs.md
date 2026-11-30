@@ -49,7 +49,7 @@ artifact's skills and MCP servers, plus only `report_job_progress` and `emit_com
 from Casa. Its native grants are `Skill` and `ToolSearch`, and the built-in tools it is
 offered are named, as for every agent session: the file tools and those two
 ([`mcp-and-tools.md`](mcp-and-tools.md)). `Agent`, `Task`,
-`AskUserQuestion` and `Bash` are denied, as are the CLI's cross-session tools (INV-MCP-013
+`AskUserQuestion` and `Bash` are denied, as are the CLI's cross-session tools (INV-MCP-016
 in [`mcp-and-tools.md`](mcp-and-tools.md)). `Bash` has to be denied outright: the pinned
 CLI runs a read-only command without asking the fail-closed callback, and when a
 backgrounded command finishes, the live CLI runs a turn Casa never sent. Empty settings
