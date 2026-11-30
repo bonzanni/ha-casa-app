@@ -118,6 +118,14 @@ call `plugin_add` for a specialist's declared plugin — see `recipes/plugin/add
    delegate tool is allowed). Do NOT run wire.md's own commit or answer
    — steps 8–9 below do the single commit and answer for the
    whole install.
+   Then settle who else the new specialist asks and is asked by. Wire now only what the
+   operator's words already ask for (say, "let Alex ask it"): a resident's side in its
+   `delegates.yaml`, as above, in this commit; a specialist's side with
+   `specialist_set_delegates`, after the commit (step 8). Everything else you propose in
+   step 9, in one question, and a yes comes back as a new request for `recipes/delegate/wire.md`.
+   Look before you propose: read each installed agent's mission (its `character.yaml`) and
+   whether it has a chat of its own, and propose only the links the new specialist's mission
+   gives a reason for. Never ask him agent by agent.
 7. **Wire bundled plugins' env vars — part of THIS install, not a follow-up.** For each bundled
    plugin the inspection listed with a non-empty `env_names` (mirrored as `required_env_vars` in
    the commit result, keyed by the SCOPED registry name `<slug>.<plugin>` — use that exact key as
@@ -151,14 +159,28 @@ call `plugin_add` for a specialist's declared plugin — see `recipes/plugin/add
    `full`, which loads the specialist and re-reads each resident's delegate list. A resident
    whose delegate list was not re-read refuses every delegation to the new specialist with
    `delegation_not_declared` (#1009).
-9. End with your answer, e.g. "I installed <slug> <version> from <repo> and added it to
-    <resident>'s helpers."
+   Only after this commit, set the specialist lists step 6 settled with
+   `specialist_set_delegates`, as `recipes/delegate/wire.md` describes: before it, the new
+   specialist is not live and the tool refuses it.
+9. End with your answer, e.g. "I installed Alex <version> from <repo>. Ellen and Fido can
+   ask Alex. The Judge and Gary cannot ask Alex. Should the Judge be able to ask Alex too?"
+   After what you installed, say who can ask the new specialist and who cannot, one line each,
+   by the names the agents go by. Name every other installed agent on one of the two lines.
+   Work it out from the lists as they now stand: a link works both ways, so an agent on
+   either side of one can ask the other when both have a chat of their own; a resident whose
+   `delegates.yaml` lists the specialist can ask it even when the specialist has no chat. A specialist
+   without a chat of its own (or whose chat is not set up yet) asks nobody: say so in the same
+   plain words. When a link you made joins a resident to an agent that reads untrusted text
+   (a browsing specialist reads web pages), add one sentence: the resident will then act on
+   that agent's requests with its own tools, and judges each request itself.
+   End with at most ONE question, proposing the wiring step 6 left to him, all of it at once.
    **Offer it to the voice concierge** only when all three hold: the commit result says
    `voice_handoff: true`, `agents/concierge/` exists, and `agents/concierge/delegates.yaml` does
    not already list the specialist. Then end the answer with one short question, naming the
    concierge as `agents/concierge/character.yaml` does: "Should Gary be able to ask it too?" Change
    nothing for it in this run. A yes comes back as a new request: wire it then with
-   `recipes/delegate/wire.md`, as any standalone wire request.
+   `recipes/delegate/wire.md`, as any standalone wire request. When you also propose other
+   links, the concierge goes into that same one question.
 
 ## Common mistakes
 

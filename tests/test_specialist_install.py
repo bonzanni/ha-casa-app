@@ -2709,3 +2709,73 @@ def test_the_install_and_upgrade_recipes_ask_about_the_voice_concierge() -> None
     assert "agents/concierge/delegates.yaml" in install
     assert "recipes/delegate/wire.md" in install
     assert "voice_handoff" in upgrade and "install.md` step 9" in upgrade
+
+
+def _recipe(rel: str) -> str:
+    """A configurator recipe, with its line breaks folded, so a pin quotes a
+    sentence however the file wraps it."""
+    root = (Path(specialist_install.__file__).parent / "defaults" / "configurator"
+            / "doctrine" / "recipes")
+    return " ".join((root / rel).read_text(encoding="utf-8").split())
+
+
+def test_the_install_wires_a_new_specialist_both_ways() -> None:
+    """A link works in both directions, and a specialist's own list is set
+    with its tool after the install's commit, when the specialist is live;
+    the rest is proposed to the operator in one question, not agent by agent."""
+    install = _recipe("specialist/install.md")
+    assert ("a specialist's side with `specialist_set_delegates`, after the commit "
+            "(step 8).") in install
+    assert ("Everything else you propose in step 9, in one question, and a yes comes back "
+            "as a new request for `recipes/delegate/wire.md`.") in install
+    assert "Never ask him agent by agent." in install
+    assert ("Only after this commit, set the specialist lists step 6 settled with "
+            "`specialist_set_delegates`") in install
+    wire = _recipe("delegate/wire.md")
+    assert ("A link works in both directions: when A's list names B, A may write to B and "
+            "B may write to A, as long as both have a chat of their own.") in wire
+    assert ("A role with no chat of its own can be asked only by a resident that lists it "
+            "and holds the delegate tool (below), and asks nobody itself.") in wire
+    assert ("set it with `specialist_set_delegates` (below).") in wire
+
+
+def test_the_wire_recipe_names_every_refusal_of_the_list_tool() -> None:
+    """The configurator is told what to do on each refusal the tool returns."""
+    text = (Path(specialist_install.__file__).parent / "tools.py").read_text(encoding="utf-8")
+    start = text.index("async def specialist_set_delegates(")
+    source = text[start:text.index("\n@tool(", start)]
+    wire = _recipe("delegate/wire.md")
+    for kind in ("not_a_specialist", "unknown_agent", "invalid_list"):
+        assert f'"kind": "{kind}"' in source, kind
+        assert f"- `{kind}`:" in wire, kind
+
+
+def test_the_install_answer_says_who_can_ask_the_new_specialist() -> None:
+    """The closing answer names who can ask the new specialist and who cannot,
+    one line each, in plain words."""
+    install = _recipe("specialist/install.md")
+    assert ("e.g. \"I installed Alex <version> from <repo>. Ellen and Fido can ask Alex. "
+            "The Judge and Gary cannot ask Alex.") in install
+    assert ("After what you installed, say who can ask the new specialist and who cannot, "
+            "one line each, by the names the agents go by.") in install
+    assert "End with at most ONE question" in install
+
+
+def test_wiring_a_resident_to_an_agent_that_reads_untrusted_text_is_said_once() -> None:
+    sentence = ("the resident will then act on that agent's requests with its own tools, "
+                "and judges each request itself.")
+    assert sentence in _recipe("specialist/install.md")
+    assert ("tell the operator once, in one sentence of your answer, that the resident "
+            "will then act on that agent's requests with its own tools, and judges each "
+            "request itself.") in _recipe("delegate/wire.md")
+
+
+def test_the_uninstall_removes_the_specialist_from_every_list() -> None:
+    uninstall = _recipe("specialist/uninstall.md")
+    assert ("and across `/config/specialists/*/delegates.yaml` for other specialists' "
+            "lists") in uninstall
+    assert ("Remove it from every other specialist's list step 1 found too, with "
+            "`specialist_set_delegates`") in uninstall
+    unwire = _recipe("delegate/unwire.md")
+    assert ("call `specialist_set_delegates(slug=<slug>, delegates=[...])` with every entry "
+            "but the one you remove") in unwire
