@@ -66,7 +66,7 @@
 - item: casa/rootfs/opt/casa/channels/telegram.py
   doc: architecture/telegram.md
 - item: casa/rootfs/opt/casa/channels/ask_labels.py
-  doc: architecture/telegram.md
+  doc: architecture/telegram-keyboards.md
 - item: casa/rootfs/opt/casa/channels/telegram_supervisor.py
   doc: architecture/telegram.md
 - item: casa/rootfs/opt/casa/channels/guest_reply.py
@@ -388,7 +388,7 @@
 - item: casa/rootfs/opt/casa/vault_store.py
   doc: architecture/builtin-secrets-store.md
 - item: casa/rootfs/opt/casa/verdict_broker.py
-  doc: architecture/telegram.md
+  doc: architecture/telegram-keyboards.md
 - item: casa/rootfs/opt/casa/voice_job_result.py
   doc: architecture/voice-delivery.md
 - item: casa/rootfs/opt/casa/webhook_auth.py
