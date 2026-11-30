@@ -10,7 +10,8 @@
 // Copy at a time, its Show and Copy are off only while its request is out, and, as in a browser,
 // a disabled button takes no tap. A value never reaches the console. Given the add form, the
 // edit form, the list and a page a Show answered as well, it also plays the forms' slots,
-// suggestions, Replace and Remove/Undo, the list's Copy and the shown page's Hide. Plain Node,
+// suggestions, Replace and Remove/Undo, the list's Copy, the shown page's Hide and where a value
+// card puts its value and its buttons. Plain Node,
 // no dependencies; tests/test_vault_page_behaviour.py runs it.
 //
 // A bundle with "suite": "shape" plays instead what the script reads from the page: a form of
@@ -671,6 +672,14 @@ const slotsSend = (slots) => async (w) => {
   }
   return sent(w, why);
 };
+// A value card, as what it shows in order: its heading line, the dots or the shown value, and
+// the feedback line; anything hidden is left out. Its buttons all sit on the heading line.
+const cardOf = (w) => w.root.querySelectorAll('form.v-reveal')[0].closest('[data-value-block]');
+const layout = (block) => block.children.filter((c) => c instanceof Element && !c.hidden)
+  .map((c) => (c.classList.contains('v-value-head') ? 'head' : c.classList.contains('v-dots') ? 'dots'
+    : c.classList.contains('v-revealed') ? 'value' : c.classList.contains('v-feedback') ? 'feedback' : c.tag))
+  .join(',');
+const buttonsOnHead = (block) => block.querySelectorAll('button, a').every((b) => b.closest('.v-value-head'));
 const PAGE_SCENARIOS = {
   'add form, a closed slot sends nothing, opening it turns its boxes on and focuses its value': [{page: 'add'}, async (w) => {
     const why = [];
@@ -842,6 +851,29 @@ const PAGE_SCENARIOS = {
     if (w.calls.length) why.push(`the clipboard was called: ${JSON.stringify(w.calls)}`);
     if (!w.shown() || w.shown().textContent !== 'Empty') why.push('it does not say Empty');
     if (w.$('.v-feedback').textContent) why.push(`it says "${w.$('.v-feedback').textContent}"`);
+    return why;
+  }],
+  'page, a value card keeps its buttons on its heading line, hidden and shown': [{page: 'page'}, async (w) => {
+    const why = [];
+    const block = cardOf(w);
+    const want = (when, places) => {
+      if (layout(block) !== places) why.push(`${when}, the card holds ${layout(block)}`);
+      if (!buttonsOnHead(block)) why.push(`${when}, a button is off the heading line`);
+    };
+    want('hidden', 'head,dots,feedback');
+    await w.tap('[data-action="show"]'); await w.answer();
+    want('shown', 'head,value,feedback');
+    await w.tap('[data-action="show"]');
+    want('hidden again', 'head,dots,feedback');
+    return why;
+  }],
+  'shown page, Hide puts the dots under the heading line, where the value was': [{page: 'shown'}, async (w) => {
+    const why = [];
+    const block = cardOf(w);
+    if (layout(block) !== 'head,value,feedback') why.push(`shown, the card holds ${layout(block)}`);
+    await w.tap('[data-action="show"]');
+    if (layout(block) !== 'head,dots,feedback') why.push(`hidden, the card holds ${layout(block)}`);
+    if (!buttonsOnHead(block)) why.push('a button is off the heading line');
     return why;
   }],
   'shown page, its Hide link becomes a button that hides the value': [{page: 'shown'}, async (w) => {

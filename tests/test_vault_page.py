@@ -551,6 +551,33 @@ def test_the_add_form_starts_with_name_and_value_and_ends_with_save(store):
     assert '<main class="v-main v-form-page">' in body
 
 
+def _bar(body):
+    """What the top bar holds after the page's title: its buttons and links."""
+    return re.search(r'<div class="v-bar">.*?</h1>(.*?)</div></header>', body, re.DOTALL).group(1)
+
+
+def test_a_form_page_has_cancel_beside_save_in_its_top_bar(store):
+    """Cancel is reachable without scrolling to the form's end: the bar carries it before Save,
+    leading where the form's own Cancel leads, which stays."""
+    one = _three(store)
+    page = Page(store)
+    save = '<button class="v-button v-button--primary" type="submit" form="secret-form">Save</button>'
+    for path, cancel, slip in (
+            ("/add", f"{PREFIX}/vault/", {"name": ""}),
+            (f"/s/{one.id}/edit", f"{PREFIX}/vault/s/{one.id}", {"replace1": "1", "value1": ""})):
+        refused = post(page, path, {**form_of(page, path), **slip})
+        assert refused.status == 200 and "Secret not saved" in text(refused), path
+        for body in (text(get(page, path)), text(refused)):
+            assert _bar(body) == (f'<a class="v-button v-button--quiet" href="{cancel}">Cancel</a>'
+                                  + save), path
+            assert (f'<a class="v-button v-button--quiet" href="{cancel}">Cancel</a><button '
+                    'class="v-button v-button--primary" type="submit">Save</button></div></form>'
+                    ) in body, path
+    # a page without Save in its bar has no Cancel there either
+    for path in ("/", f"/s/{one.id}", f"/s/{one.id}/delete"):
+        assert "Cancel" not in _bar(text(get(page, path))), path
+
+
 def test_only_a_fresh_add_form_has_its_default_labels(store):
     page = Page(store)
     assert 'name="label0" value="credential"' in text(get(page, "/add"))
@@ -564,7 +591,7 @@ def test_only_a_fresh_add_form_has_its_default_labels(store):
         assert kept in body
         assert "credential" not in body
         assert '<details class="v-label-options" open>' in body
-        assert SENTINEL not in body
+        assert re.search(r'name="value0"[^>]*>\n' + sent["value0"] + "</textarea>", body)
     # The edit form's new slots start with the suggestions the secret does not use yet.
     one = make(store, "app", [secret("password", "secret-b")])
     body = text(get(page, f"/s/{one.id}/edit"))
@@ -635,8 +662,9 @@ def test_a_name_already_in_use_is_refused_on_the_form(store):
     assert '<p class="v-field-error" id="name-error">' in body
     assert 'aria-describedby="name-help name-error" aria-invalid="true"' in body
     assert snapshot(store) == before
-    assert SENTINEL not in body
-    assert 'value="GitHub"' in body and 'value="token"' in body  # names and labels kept
+    # names, labels and the value typed are kept
+    assert 'value="GitHub"' in body and 'value="token"' in body
+    assert re.search(r'name="value0"[^>]*>\n' + SENTINEL + "</textarea>", body)
 
 
 @pytest.mark.parametrize("form, sentence", [
@@ -649,7 +677,7 @@ def test_an_empty_name_or_no_field_is_refused(store, form, sentence):
     response = post(page, "/add", {**form_of(page, "/add"), **form})
     assert response.status == 200
     assert sentence in text(response)
-    assert SENTINEL not in text(response)
+    assert re.search(r'name="value0"[^>]*>\n' + form["value0"] + "</textarea>", text(response))
     assert store.list() == []
 
 
@@ -660,7 +688,8 @@ def test_two_fields_with_one_label_are_refused(store):
                                    "add1": "1", "label1": "token", "value1": "other2"})
     assert response.status == 200
     assert "Each value needs a different label." in text(response)
-    assert SENTINEL not in text(response)
+    assert re.search(r'name="value0"[^>]*>\n' + SENTINEL + "</textarea>", text(response))
+    assert re.search(r'name="value1"[^>]*>\nother2</textarea>', text(response))
     assert store.list() == []
 
 
@@ -1162,17 +1191,16 @@ def test_an_edit_that_repeats_a_label_is_refused_on_the_form(store):
         "value3": SENTINEL})
     assert response.status == 200
     assert "Each value needs a different label." in text(response)
-    assert SENTINEL not in text(response)
+    assert "secret-b" not in text(response) and "secret-c" not in text(response)
     assert snapshot(store) == before
-    # The form that came back can be sent again as it is, with the label corrected and the
-    # value typed again: it carries a fresh code and the stamp.
+    # The form that came back can be sent again as it is, with the label corrected: it carries
+    # a fresh code, the stamp and the value as typed.
     again = _Form(text(response), f"/s/{one.id}/edit")
-    response = post(page, f"/s/{one.id}/edit", {},
-                    body=again.sent(label3="d", value3="typed-again"))
+    response = post(page, f"/s/{one.id}/edit", {}, body=again.sent(label3="d"))
     assert response.status == 303
     after = store.get(one.id)
     assert [(f.label, f.value) for f in after.fields] == [
-        ("a", "plain-a"), ("b", "secret-b"), ("c", "secret-c"), ("d", "typed-again")]
+        ("a", "plain-a"), ("b", "secret-b"), ("c", "secret-c"), ("d", SENTINEL)]
 
 
 def test_removing_every_field_is_refused(store):
@@ -1268,6 +1296,49 @@ def test_deleting_says_who_uses_the_secret_and_nothing_for_one_made_on_the_page(
     body = text(get(Page(store), f"/s/{drop.id}/delete"))
     assert "<strong>A plugin uses this secret.</strong>" in body
     assert "Added by finance" in text(get(Page(store), f"/s/{drop.id}"))
+
+
+_CARD = re.compile(r'<section class="v-panel v-value-card" data-value-block aria-label="[^"]*">'
+                   r'<div class="v-value-head">(.*?)</div>(.*?)</section>', re.DOTALL)
+
+
+def _cards_of(body):
+    """Each value card of a page as (its heading line, what comes under it)."""
+    assert body.count('class="v-panel v-value-card"') == len(_CARD.findall(body))
+    return _CARD.findall(body)
+
+
+def test_a_value_card_keeps_its_buttons_on_its_heading_line(store):
+    """Show, Hide and Copy sit on the card's heading line whatever the value's state; the value
+    (dots, the shown text, a plain value, Empty) is under it, never beside the buttons."""
+    one = make(store, "app", [plain("user", "admin7"), secret("password", SENTINEL),
+                              secret("empty", ""), plain("blank", "")])
+    alone = make(store, "solo", [secret("credential", "solo-value")])
+    page = Page(store)
+    hidden = '<span class="v-dots" aria-label="Hidden value">'
+    shown = {}
+    for index in (1, 2):
+        show = form_of(page, f"/s/{one.id}", f"/s/{one.id}/show", nth=index - 1)
+        shown[index] = text(post(page, f"/s/{one.id}/show", {**show, "field": str(index)}))
+    states = [
+        (text(get(page, f"/s/{one.id}")), 0, ["Copy"], '<pre class="v-value" data-plain>'),
+        (text(get(page, f"/s/{one.id}")), 1, ["Show", "Copy"], hidden),
+        (text(get(page, f"/s/{one.id}")), 2, ["Show", "Copy"], hidden),
+        (text(get(page, f"/s/{one.id}")), 3, [], '<span class="v-help">Empty</span>'),
+        (shown[1], 1, ["Hide", "Copy"], f'<pre class="v-value v-revealed">\n{SENTINEL}</pre>'),
+        (shown[2], 2, ["Hide", "Copy"], '<pre class="v-value v-revealed" data-empty>Empty</pre>'),
+        (text(get(page, f"/s/{alone.id}")), 0, ["Show", "Copy"], hidden),
+    ]
+    for body, index, buttons, value in states:
+        head, under = _cards_of(body)[index]
+        assert re.findall(r'class="v-button[^"]*"[^>]*>(\w+)</(?:button|a)>', head) == buttons, (
+            index, head)
+        assert "v-button" not in under, (index, under)
+        assert under.startswith(value), (index, under)
+        assert "v-dots" not in head and "v-value" not in head and "Empty" not in head, index
+    # the heading line starts with the value's name, read out only when it stands alone
+    assert _cards_of(states[1][0])[1][0].startswith("<h2>password</h2>")
+    assert _cards_of(states[-1][0])[0][0].startswith('<h2 class="v-sr-only">Value</h2>')
 
 
 def test_show_returns_the_value_only_to_a_post_with_a_code(store):
@@ -1587,42 +1658,82 @@ def test_an_open_slot_needs_a_label_and_a_value(store):
                         {**form_of(page, f"/s/{one.id}/edit"), **extra})
         assert response.status == 200
         assert sentence in text(response)
-        assert SENTINEL not in text(response)
+        assert re.search(r'name="value3"[^>]*>\n' + extra["value3"] + "</textarea>",
+                         text(response))
         assert snapshot(store) == before
 
 
-def test_a_refused_form_comes_back_as_it_was_sent_without_its_values(store):
+def test_a_refused_form_comes_back_as_it_was_sent_with_its_values(store):
+    """A refused edit or add gives back every value the person typed, hidden ones included, in
+    the boxes they typed them into; a stored hidden value is still only its dots."""
     one = make(store, "app", [plain("a", "plain-a"), secret("b", "secret-b"),
                               secret("c", "secret-c")])
     page = Page(store)
     response = post(page, f"/s/{one.id}/edit", {
         **form_of(page, f"/s/{one.id}/edit"), "value0": "typed-plain", "remove2": "1",
-        "replace1": "1", "value1": SENTINEL, "add3": "1", "label3": "b", "value3": SENTINEL})
+        "replace1": "1", "value1": SENTINEL + "-new", "add3": "1", "label3": "b",
+        "value3": SENTINEL + "-added"})
     body = text(response)
     assert response.status == 200
     assert "Each value needs a different label." in body
-    assert SENTINEL not in body and "secret-b" not in body and "secret-c" not in body
-    assert "The values you typed were cleared. Enter them again." in body
+    assert "secret-b" not in body and "secret-c" not in body
+    assert "cleared" not in body and "Enter them again" not in body
+    assert body.count(f'<span class="v-dots" aria-label="Hidden value">{vault_page._DOTS}'
+                      "</span>") == 2
     assert re.search(r'name="value0"[^>]*>\ntyped-plain</textarea>', body)
     assert re.search(r'name="replace1" value="1" checked', body)
+    assert re.search(r'name="value1"[^>]*>\n' + SENTINEL + "-new</textarea>", body)
     assert re.search(r'name="remove2" value="1" checked', body)
+    assert re.search(r'name="value2"[^>]*>\n</textarea>', body)
     assert not re.search(r'name="remove1" value="1" checked', body)
     assert re.search(r'name="add3" value="1" checked', body)
     assert not re.search(r'name="add4" value="1" checked', body)
     assert 'name="label3" value="b"' in body
+    assert re.search(r'name="value3"[^>]*>\n' + SENTINEL + "-added</textarea>", body)
+    # The answer is kept out of every cache and leads nowhere else.
+    headers = dict(response.headers)
+    assert headers["Cache-Control"] == "no-store" and "Location" not in headers
+    # Sent again as it came back, with the label put right, it saves what was typed.
+    again = _Form(body, f"/s/{one.id}/edit")
+    assert post(page, f"/s/{one.id}/edit", {}, body=again.sent(label3="d")).status == 303
+    assert [(f.label, f.value) for f in store.get(one.id).fields] == [
+        ("a", "typed-plain"), ("b", SENTINEL + "-new"), ("d", SENTINEL + "-added")]
     # An add refused with its second slot open comes back with that slot open and labelled,
-    # and every value box empty.
+    # and every value as typed.
     response = post(page, "/add", {**form_of(page, "/add"), "name": "", "label0": "api",
                                    "value0": SENTINEL, "add1": "1", "label1": "username",
                                    "value1": "typed-second"})
     body = text(response)
     assert response.status == 200 and "Enter a name." in body
-    assert SENTINEL not in body and "typed-second" not in body
+    assert "cleared" not in body
+    assert dict(response.headers)["Cache-Control"] == "no-store"
     assert re.search(r'name="add1" value="1" checked', body)
     assert not re.search(r'name="add2" value="1" checked', body)
     assert 'name="label1" value="username"' in body and 'name="label0" value="api"' in body
     sent = _Form(body, "/add").controls
-    assert [value for name, kind, value, _ in sent if kind == "textarea"] == ["", "", ""]
+    assert [value for name, kind, value, _ in sent if kind == "textarea"] == [
+        SENTINEL, "typed-second", ""]
+
+
+def test_a_value_typed_into_a_refused_form_is_in_no_get(store):
+    """Only the answer to the POST that carried a value gives it back: the page keeps nothing of
+    a refused form, so no later page, the list included, holds it."""
+    one = _three(store)
+    page = Page(store)
+    typed = {"/add": {"name": "", "label0": "api", "value0": SENTINEL + "-a",
+                      "add1": "1", "label1": "pw", "value1": SENTINEL + "-b"},
+             f"/s/{one.id}/edit": {"replace1": "1", "value1": SENTINEL + "-c",
+                                   "add3": "1", "label3": "c", "value3": SENTINEL + "-d"}}
+    for path, form in typed.items():
+        response = post(page, path, {**form_of(page, path), **form})
+        assert response.status == 200 and "Secret not saved" in text(response), path
+        assert all(value in text(response) for name, value in form.items()
+                   if name.startswith("value")), path
+    for path in ("/", "/add", f"/s/{one.id}", f"/s/{one.id}/edit", f"/s/{one.id}/delete"):
+        for method in ("GET", "HEAD"):
+            response = get(page, path, method)
+            assert SENTINEL not in text(response), (path, method)
+            assert all(SENTINEL not in value for _, value in response.headers), (path, method)
 
 
 def test_the_list_copies_a_one_value_secret_with_a_show_form_of_its_own(store):
@@ -1721,7 +1832,7 @@ def test_a_value_shown_in_a_pre_keeps_its_first_newline(store, value):
     assert f'<pre class="v-value v-revealed">\n{value}</pre>' in shown
 
 
-@pytest.mark.parametrize("char", ["\f", "\x00", "\x1b", "￾"], ids=["ff", "nul", "esc", "fffe"])
+@pytest.mark.parametrize("char", ["\f", "\x1b", "￾"], ids=["ff", "esc", "fffe"])
 def test_text_the_store_cannot_hold_is_refused_on_the_form(store, char):
     page = Page(store)
     one = _three(store)
@@ -1748,6 +1859,30 @@ def test_text_the_store_cannot_hold_is_refused_on_the_form(store, char):
     # The same forms without the character save.
     assert post(page, "/add", {**form_of(page, "/add"), "name": "scanpage", "label0": "a",
                                "value0": "v"}).status == 303
+
+
+def test_a_null_character_refuses_the_form_before_its_code_is_spent(store):
+    """A page cannot give a null character back: a browser reads it in a returned box as
+    U+FFFD, which a second Save would store. So a form holding one is not read at all, its code
+    stays good, and the person is told to remove the character."""
+    page = Page(store)
+    one = _three(store)
+    before = snapshot(store)
+    for path, form, clean in (
+            ("/add", {"name": "scan", "label0": "a", "value0": "ab\x00cd"}, {"value0": "abcd"}),
+            ("/add", {"name": "sc\x00an", "label0": "a", "value0": "v"}, {"name": "scan2"}),
+            (f"/s/{one.id}/edit", {"replace1": "1", "value1": "ab\x00cd"}, {"value1": "abcd"}),
+            (f"/s/{one.id}/edit", {"value0": "plain\x00"}, {"value0": "plain-b"})):
+        sent = {**form_of(page, path), **form}
+        response = post(page, path, sent)
+        assert response.status == 400, (path, form)
+        assert vault_page._NULL_CHARACTER in text(response), (path, form)
+        assert "\x00" not in text(response) and "\ufffd" not in text(response)
+        assert snapshot(store) == before
+        # the code was not spent: the same form without the character goes through
+        assert post(page, path, {**sent, **clean}).status == 303, (path, form)
+        before = snapshot(store)
+    assert [f.value for f in store.get(one.id).fields] == ["plain-b", "abcd", "secret-c"]
 
 
 def test_an_existing_secret_with_many_fields_saves_its_own_edit_form(store):

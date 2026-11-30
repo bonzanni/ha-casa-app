@@ -15,6 +15,7 @@
   covers:
     - casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel
     - casa/rootfs/opt/casa/channels/telegram.py::_SurrogateSafeRequest
+    - casa/rootfs/opt/casa/channels/telegram.py::_log_bot_api_call
     - casa/rootfs/opt/casa/channels/telegram.py::_parse_callback_data
     - casa/rootfs/opt/casa/casa_core.py::_make_telegram_update_handler
     - casa/rootfs/opt/casa/verdict_broker.py::VerdictBroker
@@ -38,6 +39,7 @@
     - tests/test_telegram_delivery_outcome.py
     - tests/test_telegram_reconnect.py
     - tests/test_telegram_surrogate_boundary.py
+    - tests/test_telegram_bot_api_debug_line.py
   related: [architecture/overview.md, architecture/telegram-rendering.md, architecture/engagements.md, architecture/engagement-completion-gate.md, architecture/http-surface.md]
   defines_invariants: [INV-TG-001, INV-TG-002, INV-TG-003, INV-TG-006, INV-TG-007, INV-TG-009, INV-DESK-004]
   invariant_tests:

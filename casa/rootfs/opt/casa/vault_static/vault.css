@@ -123,6 +123,21 @@ main.v-form-page { padding-bottom: calc(240px + env(safe-area-inset-bottom)); }
 @media (min-width: 720px) { .v-bar { padding-inline: 24px; } main.v-main { padding-inline: 24px; padding-top: 24px; } }
 @media (prefers-reduced-motion: reduce) { .v-button:active { transform: none; } }
 .v-slot-enable:checked:focus-visible ~ .v-slot-body .v-heading label { outline: 2px solid var(--vault-accent); outline-offset: 3px; }
-.v-value-card > .v-value-row { flex-wrap: wrap; }
-.v-value-card > .v-value-row > .v-value { flex: 1 0 100%; }
-.v-value-card > .v-value-row > .v-actions { margin-left: auto; }
+/* A value card: its name and its buttons on one line, the value (dots, shown text or Empty) on the
+   line below at full width, so the buttons stay put whether the value is shown or not. */
+.v-value-head { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-height: 44px; min-width: 0; }
+.v-value-head h2 { flex: 1; min-width: 0; }
+.v-value-head .v-actions { flex-wrap: nowrap; }
+/* A heading line's buttons change their word (Show and Hide, Copy and Copied): each is as wide as
+   the longer of its two words in whatever font the phone uses, so the line never re-wraps when the
+   word changes. Both words sit in the button's one column, invisible and of no height. */
+.v-value-head .v-button { display: inline-grid; grid-template-columns: max-content; justify-items: center; align-content: center; row-gap: 0; }
+.v-value-head .v-button::before, .v-value-head .v-button::after { height: 0; overflow: hidden; visibility: hidden; }
+.v-value-head [data-action="show"]::before, .v-value-head .v-reveal > a::before { content: "Show"; }
+.v-value-head [data-action="show"]::after, .v-value-head .v-reveal > a::after { content: "Hide"; }
+.v-value-head .v-button--copy::before { content: "Copy"; }
+.v-value-head .v-button--copy::after { content: "Copied"; }
+/* The dots take the height of a shown value of one line, so showing it moves nothing below. */
+.v-value-card > .v-dots { display: block; padding: 12px; line-height: 24px; }
+/* an item page keeps room for the scrollbar, so showing a long value does not move the buttons */
+html:has(.v-value-card) { scrollbar-gutter: stable; }

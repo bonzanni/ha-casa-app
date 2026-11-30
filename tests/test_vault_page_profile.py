@@ -78,7 +78,6 @@ BOXES = (
     Box("pass", "CONCEALED", "Pass phrase"),
     Box("seed", "OTP", "Seed"),
 )
-CLEARED = "The values you typed were cleared. Enter them again."
 NEEDS_ONE = "A thing needs a user or a pass."
 NAME_REFUSED = "That name is not for things."
 
@@ -426,8 +425,8 @@ def test_a_required_box_left_empty_is_refused_with_its_sentence(store):
     assert response.status == 200
     # The form that comes back carries the sentence in the box's own attribute as well, for
     # the script; what a person is told is the box above the form.
-    assert error_lines(body) == ["Thing not kept", ADDRESS_MISSING, CLEARED]
-    assert SENTINEL not in body
+    assert error_lines(body) == ["Thing not kept", ADDRESS_MISSING]
+    assert re.search(r'name="value2"[^>]*>\n' + SENTINEL + "</textarea>", body)
     assert store.list() == [] and saved == []
     # With nothing typed at all, that box is still what is asked for.
     response = post(page, "/add", {**form_of(page, "/add"), "name": "box"})
@@ -477,7 +476,9 @@ def test_an_add_with_every_box_empty_is_refused(store):
     assert store.list() == [] and saved == []
 
 
-def test_a_refused_form_gives_plain_boxes_back_and_clears_hidden_ones(store):
+def test_a_refused_form_gives_every_box_back_as_typed(store):
+    """Plain and hidden boxes alike come back with what the person typed into them; a stored
+    hidden value is still only its dots."""
     page = Page(store, FIXED)
     response = post(page, "/add", {**form_of(page, "/add"), "name": "",
                                    "value0": "https://typed.example\r\nhttps://more.example",
@@ -488,13 +489,10 @@ def test_a_refused_form_gives_plain_boxes_back_and_clears_hidden_ones(store):
     assert re.search(r'name="value0"[^>]*>\nhttps://typed.example\r?\nhttps://more.example'
                      r"</textarea>", body)
     assert re.search(r'name="value1"[^>]*>\ntyped-user</textarea>', body)
-    assert SENTINEL not in body
-    assert "The values you typed were cleared. Enter them again." in body
-    # Nothing was cleared when only plain boxes were filled.
-    response = post(page, "/add", {**form_of(page, "/add"), "name": "",
-                                   "value0": "https://typed.example", "value1": "typed-user"})
-    assert "cleared" not in text(response)
-    # Nor when only stored plain values were typed over, whatever their stored type.
+    assert re.search(r'name="value2"[^>]*>\n' + SENTINEL + "</textarea>", body)
+    assert re.search(r'name="value3"[^>]*>\n' + SENTINEL + "seed</textarea>", body)
+    assert "cleared" not in body
+    # The stored plain values typed over come back as typed, whatever their stored type.
     one = whole(store)
     response = post(page, f"/s/{one.id}/edit", {
         **form_of(page, f"/s/{one.id}/edit"), "value0": "https://typed.example",
@@ -510,10 +508,20 @@ def test_a_refused_form_gives_plain_boxes_back_and_clears_hidden_ones(store):
         "value3": "typed-user", "value4": SENTINEL + "\x0c"})
     body = text(response)
     assert response.status == 200
-    assert error_lines(body) == ["Thing not kept", vault_page._VALUE_UNSTORABLE, CLEARED]
+    assert error_lines(body) == ["Thing not kept", vault_page._VALUE_UNSTORABLE]
     assert re.search(r'name="value2"[^>]*>\nhttps://typed.example</textarea>', body)
     assert re.search(r'name="value3"[^>]*>\ntyped-user</textarea>', body)
-    assert SENTINEL not in body
+    assert re.search(r'name="value4"[^>]*>\n' + SENTINEL + "\x0c</textarea>", body)
+    # A replacement typed for a stored hidden value comes back with Replace ticked, and the
+    # stored value it would replace is nowhere in the answer.
+    full = whole(store, "full")
+    response = post(page, f"/s/{full.id}/edit", {
+        **form_of(page, f"/s/{full.id}/edit"), "replace2": "1", "value2": SENTINEL + "\x0c"})
+    body = text(response)
+    assert error_lines(body) == ["Thing not kept", vault_page._VALUE_UNSTORABLE]
+    assert re.search(r'name="replace2" value="1" checked', body)
+    assert re.search(r'name="value2"[^>]*>\n' + SENTINEL + "\x0c</textarea>", body)
+    assert "pw-old-1" not in body
 
 
 def test_a_name_over_the_limit_is_refused(store):
@@ -539,8 +547,8 @@ def test_check_refuses_add_and_edit_with_its_sentence(store):
                                    "value0": "https://a.example", "value3": SENTINEL})
     body = text(response)
     assert response.status == 200
-    assert error_lines(body) == ["Thing not kept", NEEDS_ONE, CLEARED]
-    assert SENTINEL not in body
+    assert error_lines(body) == ["Thing not kept", NEEDS_ONE]
+    assert re.search(r'name="value3"[^>]*>\n' + SENTINEL + "</textarea>", body)
     assert store.list() == [] and saved == []
     # Removing the pass from an item whose user is empty is refused the same way.
     one = thing(store, "t", address="https://a.example", user="", password="pw-old-1")
@@ -627,7 +635,7 @@ def test_the_one_value_beside_a_kept_one_is_copied_from_the_list(store):
     # reader alone; the edit form heads the same value as it heads any
     shown = text(get(page, f"/s/{one.id}"))
     assert ('<section class="v-panel v-value-card" data-value-block aria-label="The only pass">'
-            '<h2 class="v-sr-only">The only pass</h2>') in shown
+            '<div class="v-value-head"><h2 class="v-sr-only">The only pass</h2>') in shown
     assert ">Value<" not in shown and 'aria-label="Value"' not in shown
     assert ('<section class="v-panel v-stack v-existing" aria-label="The pass">'
             '<div class="v-heading"><h2>The pass</h2>') in text(get(page, f"/s/{one.id}/edit"))
@@ -710,8 +718,8 @@ def test_a_kept_label_cannot_be_typed_as_the_label_of_a_new_value(store):
         response = post(page, "/add", {**form_of(page, "/add"), "name": "box", **form})
         assert response.status == 200, form
         assert error_lines(text(response)) == [
-            "Thing not kept", "Each value needs a different label.", CLEARED], form
-        assert SENTINEL not in text(response)
+            "Thing not kept", "Each value needs a different label."], form
+        assert text(response).count(f">\n{SENTINEL}</textarea>") == 1, form
         assert store.list() == [] and saved == []
     # nor can one be added to an item that has none
     one = store.create(title="t", category="THING", tags=[], writer="op", fields=[
@@ -722,7 +730,7 @@ def test_a_kept_label_cannot_be_typed_as_the_label_of_a_new_value(store):
         "value1": SENTINEL})
     assert response.status == 200
     assert error_lines(text(response)) == [
-        "Thing not kept", "Each value needs a different label.", CLEARED]
+        "Thing not kept", "Each value needs a different label."]
     assert snapshot(store) == before and saved == []
     # any other label is taken as before
     assert post(page, "/add", {**form_of(page, "/add"), "name": "box", "label0": "versions",
@@ -785,8 +793,10 @@ def test_a_stored_field_that_is_no_box_has_no_control_and_is_carried(store, monk
     assert snapshot(store) == before and saved == []
     # its card on the item's page stays, shown or hidden as the profile says
     shown = text(get(page, f"/s/{one.id}"))
-    assert ('aria-label="The rogue"><h2>The rogue</h2><div class="v-value-row">'
-            '<pre class="v-value" data-plain>\nrogue-plain-1</pre>') in shown
+    assert ('aria-label="The rogue"><div class="v-value-head"><h2>The rogue</h2>'
+            '<button class="v-button v-button--copy" type="button" data-action="copy-plain" '
+            'hidden>Copy</button></div><pre class="v-value" data-plain>\nrogue-plain-1</pre>'
+            ) in shown
     assert "<h2>The veiled</h2>" in shown and SENTINEL not in shown
     show = form_of(page, f"/s/{one.id}", f"/s/{one.id}/show")
     assert show["field"] == "3"
@@ -894,7 +904,8 @@ def test_a_value_s_heading_is_the_profile_s(store):
     page = Page(store, FIXED)
     body = text(get(page, f"/s/{one.id}"))
     for label in ("address", "user", "pass"):
-        assert f'aria-label="The {label}"><h2>The {label}</h2>' in body
+        assert (f'aria-label="The {label}"><div class="v-value-head"><h2>The {label}</h2>'
+                in body)
         assert f"<h2>{label}</h2>" not in body
     assert "The only" not in body  # said of an item's one value, and this item has three
     body = text(get(page, f"/s/{one.id}/edit"))
@@ -1238,5 +1249,4 @@ def test_casa_s_refusals_are_said_in_the_box_a_person_sees(store):
     assert error_lines(text(response)) == [
         "Secret not saved",
         "A value holds a character that cannot be saved, such as a form feed. "
-        "Remove it and try again.",
-        "The values you typed were cleared. Enter them again."]
+        "Remove it and try again."]

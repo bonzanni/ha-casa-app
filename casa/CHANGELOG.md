@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.388.2] - 2026-11-30
+
+### Changed
+
+- On the secrets page, Add secret and Edit secret now have **Cancel** next to **Save** in the bar at the top, so you no longer need to scroll to the end of the form to leave it. The Cancel at the end stays.
+- On a secret's page, **Show**, **Hide** and **Copy** now sit on the line with the value's name, and the value (or its dots) on the line below. The buttons no longer move when you show a value.
+- If the page refuses a save, it now keeps everything you typed or pasted, hidden values too, so you can fix the problem and save again. It no longer asks you to enter new and replacement values again.
+- With `log_level: debug`, Casa now writes one line for each message, card or edit it posts in Telegram and each tap it answers, naming the chat, the message and the buttons but never the text.
+
 ## [0.388.1] - 2026-11-28
 
 ### Changed

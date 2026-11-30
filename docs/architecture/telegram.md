@@ -257,6 +257,21 @@ What it does not cover: a bot injected from outside the channel; values nested i
 JSON-encoded parameters, which the library escapes and the platform judges; where the
 surrogate came from; and the polling pool, which carries no Casa-authored text.
 
+**At DEBUG, the same request class writes one line per message it posts or edits and per
+tap it answers.** The line (`_log_bot_api_call`, logger `channels.telegram`) names the Bot
+API method, the status, the bot's public id, the chat, the message id (an inline message,
+such as a guest summons' reply, by its `inline_message_id`) and, when the call carries an
+inline keyboard, each button's callback data, in order (`callback_data=[]` for an edit that
+clears the keyboard). A tap's answer names the query id, and the toast only when it is one of
+Casa's outcome words (`_LOGGED_TOASTS`: `✔`, `expired`, `already answered` and the like);
+other answers name a persona or an agent and are logged without it. It never names the
+text, a caption or a button's label: the client library's own debug records, which carry
+them, are capped at INFO by `install_logging`. The line is how a test harness finds a card
+it is to tap without the text being in the log. Pinned by
+`tests/test_telegram_bot_api_debug_line.py` against the real client library, with a marker
+in the text, a caption, the labels, Telegram's reply and a non-outcome toast that must not
+reach the log.
+
 **A plain DM message retires the questions this conversation asked, and only those.** The
 order in the DM path is fixed and each step is there for a measured reason: `/new` is
 intercepted first and takes its own reset, which retires both halves of the operator's
@@ -315,6 +330,7 @@ none of which will tell you the others were missed.
 **Source**
 - `casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel`
 - `casa/rootfs/opt/casa/channels/telegram.py::_SurrogateSafeRequest`
+- `casa/rootfs/opt/casa/channels/telegram.py::_log_bot_api_call`
 - `casa/rootfs/opt/casa/channels/telegram.py::_parse_callback_data`
 - `casa/rootfs/opt/casa/casa_core.py::_make_telegram_update_handler`
 - `casa/rootfs/opt/casa/verdict_broker.py::VerdictBroker`
@@ -339,6 +355,7 @@ none of which will tell you the others were missed.
 - `tests/test_telegram_delivery_outcome.py`
 - `tests/test_telegram_reconnect.py`
 - `tests/test_telegram_surrogate_boundary.py`
+- `tests/test_telegram_bot_api_debug_line.py`
 
 **Related**
 - [`architecture/overview.md`](../architecture/overview.md)

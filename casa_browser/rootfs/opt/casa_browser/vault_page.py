@@ -9,8 +9,9 @@ save writes) comes in a `Profile`, made once by that app and handed to
 Everything here is a pure function of a request and the store: `Page.handle`
 takes a `Request` and returns a `Response`, and whoever listens on a socket
 passes them through. A value the profile hides is never in what a GET
-returns, only the plain ones are; it leaves only in the answer to a POST of
-a Show or Copy form.
+returns, only the plain ones are; a stored one leaves only in the answer to
+a POST of a Show or Copy form. A refused add or edit gives back what that
+POST itself carried, hidden values typed into it included, and nothing more.
 
 Every change is a form POST, and every POST is checked before anything is
 read or written: it must come from this page's own origin, be a form of a
@@ -102,8 +103,11 @@ _LABEL_TWICE = "Each value needs a different label."
 _VALUE_MISSING = "Enter a value."
 _NEW_WITHOUT_VALUE = "Enter a value, or remove this value card."
 _REPLACED_WITH_NOTHING = "Enter a value or turn off Replace."
-_CLEARED = "The values you typed were cleared. Enter them again."
 _NAME_UNSTORABLE = "The name holds a character that cannot be saved, such as a form feed."
+# A form holding a null character is not read: a page cannot give one back in a box (a browser
+# reads it there as U+FFFD), so a refused form would come back changed without saying so.
+_NULL_CHARACTER = ("This form holds a null character, which cannot be saved. Go back, remove it "
+                   "and try again.")
 _VALUE_UNSTORABLE = ("A value holds a character that cannot be saved, such as a form feed. "
                      "Remove it and try again.")
 
@@ -550,7 +554,7 @@ class Page:
 
     def _add_form(self, prefix: str, draft: Mapping[str, str] | None = None,
                   problem: _Problem | None = None) -> Response:
-        """The add form; `draft` is the refused form it shows again, without its hidden values."""
+        """The add form; `draft` is the refused form it shows again, with what was typed."""
         code = self.codes.issue("/add")
         name = (draft or {}).get("name", "")
         described = "name-help"
@@ -560,7 +564,7 @@ class Page:
             described += " name-error"
             invalid = ' aria-invalid="true"'
             error = f'<p class="v-field-error" id="name-error">{_text(problem.sentence)}</p>'
-        body = (self._form_problem(problem, draft, None)
+        body = (self._form_problem(problem)
                 + f'<form class="v-form" id="secret-form" method="post" novalidate '
                   f'action="{self._url(prefix, "add")}">'
                 + _hidden("code", code)
@@ -573,16 +577,20 @@ class Page:
                 + _form_end(self._url(prefix))
                 + "</form>")
         return _response(200, self._document(prefix, self._words["add"], self._url(prefix),
-                                             body, _SAVE_ACTION, form_page=True))
+                                             body, _bar_actions(self._url(prefix)),
+                                             form_page=True))
 
     def _edit_form(self, prefix: str, item: Item, draft: Mapping[str, str] | None = None,
                    problem: _Problem | None = None) -> Response:
-        """The edit form; `draft` is the refused form it shows again, without its hidden values."""
+        """The edit form; `draft` is the refused form it shows again, with what was typed.
+
+        A stored hidden value is never on it, refused or not: only its dots.
+        """
         code = self.codes.issue(f"/s/{item.id}/edit")
         existing = "".join(self._existing_card(item, index, field, draft)
                            for index, field in self._cards(item))
         body = (f'<p class="v-subtitle v-name">{_text(item.title)}</p>'
-                + self._form_problem(problem, draft, item)
+                + self._form_problem(problem)
                 + '<form class="v-form" id="secret-form" method="post" novalidate '
                   f'action="{self._url(prefix, "s", item.id, "edit")}">'
                 + _hidden("code", code)
@@ -592,8 +600,9 @@ class Page:
                 + _form_end(self._url(prefix, "s", item.id))
                 + "</form>")
         return _response(200, self._document(prefix, self._words["edit"],
-                                             self._url(prefix, "s", item.id),
-                                             body, _SAVE_ACTION, form_page=True))
+                                             self._url(prefix, "s", item.id), body,
+                                             _bar_actions(self._url(prefix, "s", item.id)),
+                                             form_page=True))
 
     def _delete_form(self, prefix: str, item: Item) -> Response:
         code = self.codes.issue(f"/s/{item.id}/delete")
@@ -651,7 +660,8 @@ class Page:
 
         In this order: the origin (the `Origin` header, or without one an
         explicit `Sec-Fetch-Site: same-origin`), the body's type and size,
-        the form (read strictly, each name at most once), and last the code,
+        the form (read strictly, with no null character, each name at most
+        once), and last the code,
         so a request refused earlier leaves its code unspent. Whether every
         name is one the form rendered depends on the item, and is checked
         by each route once the code is spent.
@@ -675,6 +685,8 @@ class Page:
                              max_num_fields=MAX_PAIRS, encoding="utf-8", errors="strict")
         except (UnicodeDecodeError, ValueError):
             return self._refusal(prefix, 400, "This form could not be read."), {}
+        if any("\x00" in text for name, values in pairs.items() for text in (name, *values)):
+            return self._refusal(prefix, 400, _NULL_CHARACTER), {}
         if any(len(values) > 1 for values in pairs.values()):
             return self._not_rendered(prefix), {}  # which one was meant is unknown
         form = {name: values[0] for name, values in pairs.items()}
@@ -878,20 +890,6 @@ class Page:
                 return _REPLACED_WITH_NOTHING if field.id else _NEW_WITHOUT_VALUE
         return None
 
-    def _cleared(self, form: Mapping[str, str], item: Item | None) -> bool:
-        """Whether a refused form carried a value the page does not send back: a new or
-        replacement one that is hidden."""
-        stored = item.fields if item else ()
-        if any(form.get(f"value{index}") for index, field in enumerate(stored)
-               if self._profile.is_hidden(field)):
-            return True
-        slots = self._profile.slots
-        if slots.boxes:
-            return any(form.get(f"value{index}") for index, box in self._offered(item)
-                       if self._hides(box))
-        return any(form.get(f"value{index}")
-                   for index in range(len(stored), len(stored) + len(slots.defaults)))
-
     # -- what each form contains ---------------------------------------------------------
     #
     # The renderers name their controls through these helpers, and a POST is
@@ -927,10 +925,6 @@ class Page:
         return list(enumerate((box for box in self._fillable if box.label not in have),
                               len(item.fields)))
 
-    def _hides(self, box: Box) -> bool:
-        """Whether a value typed into `box` is one the profile hides."""
-        return self._profile.is_hidden(Field(id="", label=box.label, type=box.type, value=""))
-
     def _form_names(self, form: str, item: Item | None = None) -> frozenset[str]:
         """Every control name the `form` ("add", "edit", "delete" or "show") renders for `item`."""
         if form == "show":
@@ -958,14 +952,18 @@ class Page:
 
     def _value_card(self, prefix: str, item: Item, index: int, field: Field, code: str | None,
                     shown: bool, title: str, *, title_hidden: bool) -> str:
-        """One value of an item's page: its heading, its value or dots, and Show and Copy.
+        """One value of an item's page: a heading line with its buttons, the value under it.
 
-        A hidden value, empty or not, has the same dots and a form posting to
-        Show, with a code of its own; only the answer says it is empty. Its
-        Copy button posts the same form, which the page's script turns into a
-        copy and which, without the script, shows the value. Once shown, Hide
-        is a link back to the item. A plain value is on the page already, so
-        its Copy button needs no form, and only the script shows it.
+        The buttons (Show or Hide, and Copy) are on the heading line, right of
+        the value's name, and the value, its dots or "Empty" take the line
+        below at full width, so the buttons stay where they are whether the
+        value is shown or not. A hidden value, empty or not, has the same dots
+        and a form posting to Show, with a code of its own; only the answer
+        says it is empty. Its Copy button posts the same form, which the
+        page's script turns into a copy and which, without the script, shows
+        the value. Once shown, Hide is a link back to the item. A plain value
+        is on the page already, so its Copy button needs no form, and only
+        the script shows it.
         """
         hidden = self._profile.is_hidden(field)
         heading = (f'<h2 class="v-sr-only">{_text(title)}</h2>' if title_hidden
@@ -974,10 +972,10 @@ class Page:
         if not hidden and not field.value:
             value, controls = '<span class="v-help">Empty</span>', ""
         elif not hidden:
-            value = f'<pre class="v-value" data-plain>{_pre(field.value)}</pre>'
-            controls = ('<div class="v-actions"><button class="v-button v-button--copy" '
-                        'type="button" data-action="copy-plain" hidden>Copy</button></div>'
-                        f'<noscript><p class="v-help">{_HOLD}</p></noscript>')
+            value = (f'<pre class="v-value" data-plain>{_pre(field.value)}</pre>'
+                     f'<noscript><p class="v-help">{_HOLD}</p></noscript>')
+            controls = ('<button class="v-button v-button--copy" type="button" '
+                        'data-action="copy-plain" hidden>Copy</button>')
         elif shown and not field.value:
             value = '<pre class="v-value v-revealed" data-empty>Empty</pre>'
             controls = self._reveal_form(prefix, item, index, code, shown=True)
@@ -989,8 +987,8 @@ class Page:
             value = f'<span class="v-dots" aria-label="Hidden value">{_DOTS}</span>'
             controls = self._reveal_form(prefix, item, index, code)
         return (f'<section class="v-panel v-value-card" data-value-block '
-                f'aria-label="{_text(title)}">{heading}'
-                f'<div class="v-value-row">{value}{controls}</div>{feedback}</section>')
+                f'aria-label="{_text(title)}"><div class="v-value-head">{heading}{controls}</div>'
+                f"{value}{feedback}</section>")
 
     def _reveal_form(self, prefix: str, item: Item, index: int, code: str | None, *,
                      shown: bool = False, copy_only: bool = False) -> str:
@@ -1016,7 +1014,9 @@ class Page:
         different. A hidden field's value is never on the form, only the dots
         the item's page shows: it is replaced only while Replace is ticked.
         Remove drops either, where the field has one. A refused form comes
-        back with its boxes ticked as they were and the plain text as typed.
+        back with its boxes ticked as they were and every box holding what was
+        typed into it, a replacement for a hidden value too; the stored hidden
+        value is still only its dots.
         """
         controls = self._stored_controls(index, field)
         draft = draft or {}
@@ -1038,7 +1038,8 @@ class Page:
                     '<span class="v-replace-off">Replace'
                     '</span><span class="v-replace-on">Replacing</span></label></div>'
                     '<div class="v-replacement">'
-                    + _field("New value", controls["value"], "", textarea=True) + "</div>")
+                    + _field("New value", controls["value"], draft.get(controls["value"], ""),
+                             textarea=True) + "</div>")
         else:
             value = draft.get(controls["value"], field.value)
             body = _field("Value", controls["value"], value, textarea=True,
@@ -1063,15 +1064,14 @@ class Page:
     def _boxes(self, item: Item | None, draft: Mapping[str, str] | None) -> str:
         """The fixed boxes the form offers, each under its caption.
 
-        A refused form comes back with what was typed into a plain box; a
-        box whose value the profile hides is always empty. Each box tells the
-        page's script that it is fixed and, when it is required, the sentence
-        that refuses it empty.
+        A refused form comes back with what was typed into each box, hidden
+        or not. Each box tells the page's script that it is fixed and, when it
+        is required, the sentence that refuses it empty.
         """
         parts = []
         for index, box in self._offered(item):
             name = f"value{index}"
-            typed = "" if self._hides(box) else (draft or {}).get(name, "")
+            typed = (draft or {}).get(name, "")
             shape = " data-fixed-value" + (f' data-required="{_text(box.required)}"'
                                            if box.required else "")
             parts.append(_field(_text(box.caption), name, typed, textarea=True,
@@ -1088,16 +1088,16 @@ class Page:
         Each slot but the add form's first is opened by its own "Add another
         value" box (`add{j}`) and closed again by "Remove value", a second
         label of the same box; the add form's first is always open and carries
-        its label inside "Reference label". A slot's value box is always empty,
-        also on a refused form; its label and whether it is open come back as
-        sent.
+        its label inside "Reference label". On a refused form a slot's label,
+        its value and whether it is open come back as sent.
         """
         parts = []
         for offset, default in enumerate(defaults):
             index = start + offset
             controls = _new_controls(index)
             label = (draft or {}).get(controls["label"], default)
-            value = _field("Value", controls["value"], "", textarea=True)
+            value = _field("Value", controls["value"], (draft or {}).get(controls["value"], ""),
+                           textarea=True)
             labeler = (_field("Label", controls["label"], label)
                        + '<div class="v-picks" role="group" aria-label="Label suggestions" hidden>'
                        + "".join(f'<button class="v-button" type="button" data-label="{word}" '
@@ -1124,17 +1124,15 @@ class Page:
                 f'</label></div><div class="v-stack">{labeler}{value}</div></div></section>')
         return "".join(parts)
 
-    def _form_problem(self, problem: _Problem | None, draft: Mapping[str, str] | None,
-                      item: Item | None) -> str:
+    def _form_problem(self, problem: _Problem | None) -> str:
         """The box above a form saying why it was refused; empty and hidden on a fresh form."""
         if problem is None:
             return ('<div class="v-notice v-notice--error" id="form-error" role="alert" '
                     'tabindex="-1" hidden></div>')
         sentence = "Fix the name below." if problem.on_name else problem.sentence
-        cleared = f"<p>{_CLEARED}</p>" if draft and self._cleared(draft, item) else ""
         return ('<div class="v-notice v-notice--error" id="form-error" role="alert" tabindex="-1">'
                 f'<p><strong>{self._words["not_saved"]}</strong></p>'
-                f"<p>{_text(sentence)}</p>{cleared}</div>")
+                f"<p>{_text(sentence)}</p></div>")
 
     def _url(self, prefix: str, *parts: str) -> str:
         """A link to one of the page's own paths: `prefix/<root>/` and `parts`.
@@ -1158,7 +1156,8 @@ class Page:
     def _document(self, prefix: str, title: str, back: str, body: str, action: str = "", *,
                   form_page: bool = False) -> str:
         """A whole page: a top bar with a back link, the title (text) and `action` (HTML,
-        one button or link at most), then the content.
+        the bar's buttons or links: one at most, or a form page's Cancel and Save), then the
+        content.
 
         A form page ends with room to scroll its last box well clear of a
         phone's keyboard.
@@ -1291,6 +1290,11 @@ _NO_HELP = 'autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck
 # The top bar's Save on a form page: a submit button of the form below it.
 _SAVE_ACTION = ('<button class="v-button v-button--primary" type="submit" '
                 'form="secret-form">Save</button>')
+
+
+def _bar_actions(cancel: str) -> str:
+    """A form page's top bar: Cancel, leading where the form's own Cancel leads, then Save."""
+    return _link("Cancel", cancel, "v-button--quiet") + _SAVE_ACTION
 
 
 def _feedback(text: str = "") -> str:

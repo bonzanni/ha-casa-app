@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.22] - 2026-11-30
+
+### Changed
+
+- On the Saved logins page, Add login and Edit login now have **Cancel** next to **Save** in the bar at the top, so you no longer need to scroll to the end of the form to leave it.
+- On a login's page, **Show**, **Hide** and **Copy** now sit on the line with the value's name, and the value (or its dots) on the line below. The buttons no longer move when you show the password or the authenticator seed.
+- If the page refuses a save (an address without a host, say), it now keeps everything you typed or pasted, the password and the authenticator seed included, so you can fix the problem and save again.
+
 ## [0.1.21] - 2026-11-28
 
 ### Added

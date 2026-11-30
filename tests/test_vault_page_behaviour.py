@@ -15,7 +15,8 @@ hold even when the page runs its timer late, and a form's Show and Copy are both
 its request is out. Controls show the harness does see a value where one belongs, and only there. It also plays what the script adds to the forms (a closed slot sends
 nothing and keeps its draft, a suggestion fills the label, Replace and Remove turn boxes on and
 off, an open slot sends exactly its own label and value, a slip is said before anything is sent,
-none of it sends the form), the list's Copy, and the Hide of a page a Show answered.
+none of it sends the form), the list's Copy, the Hide of a page a Show answered, and where a
+value card puts its value and its buttons, hidden and shown.
 
 The pages are the ones `Page.handle` renders, handed to the harness as trees. The test needs
 `node` on PATH (no packages); without it, it is skipped.
@@ -94,6 +95,8 @@ SCENARIOS = [
     "list, copy pending on the answer, page hide event, answer",
     "list, copy on writeText, the clipboard waits past 30 s, then refuses",
     "list, Copy of an empty value copies nothing and says Empty",
+    "page, a value card keeps its buttons on its heading line, hidden and shown",
+    "shown page, Hide puts the dots under the heading line, where the value was",
     "shown page, its Hide link becomes a button that hides the value",
     "shown page, its value goes at 30 s and not before",
     "shown page loaded out of sight: the value is gone at once",

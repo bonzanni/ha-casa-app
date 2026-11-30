@@ -153,7 +153,7 @@ just its name inside `/data/memory/exports/`.
 | `phone_owner_name` | How the phone assistant names you to callers. Leave empty to say "the person you called". Default: empty. |
 | `live_voices` | Voices per language for calls, like `nl=voice_abc,en=marin`: a value starting with `voice_` is a custom voice id, anything else a stock voice name. Default: empty (a stock voice). |
 | `live_api_host` | The OpenAI API host for calls. Leave empty for `api.openai.com`; use `eu.api.openai.com` for a project with EU data residency. Default: empty. |
-| `log_level` | Log verbosity: `debug`, `info`, `warning`, or `error`. Default: `info`. Flip to `debug` for verbose troubleshooting without rebuilding the image. The Telegram client's own debug records, which carry message contents, are left out. |
+| `log_level` | Log verbosity: `debug`, `info`, `warning`, or `error`. Default: `info`. Flip to `debug` for verbose troubleshooting without rebuilding the image. The Telegram client's own debug records, which carry message contents, are left out; instead Casa writes one debug line for each message it sends or edits and each button tap it answers, naming the chat, the message and the buttons' internal data, never the text or anything a person wrote. |
 | `specialist_max_concurrency` | Max specialist delegations in flight fleet-wide at once (see [Delegation limits](#delegation-limits)). Range 1-20. Default: `2`. |
 | `specialist_cost_alert_threshold` | Cumulative per-specialist USD spend past which Casa logs a warning on further delegations (see [Delegation limits](#delegation-limits)). Default: `5.0`. |
 
@@ -2004,9 +2004,9 @@ secret** asks once more and then deletes the secret for good; for a secret hande
 plugin, or one Casa made that you have not changed here since, it warns that what uses it
 may stop working.
 
-If the page refuses a save, it says why and keeps the name, the labels, what you ticked
-and the plain values you changed, but clears new and replacement values: enter those
-again. A plain value you ticked for removal is normally not sent, and a refused save then
+If the page refuses a save, it says why and keeps everything you entered: the name, the
+labels, what you ticked and every value you typed or pasted, hidden ones included, so you
+can put the slip right and save again. A plain value you ticked for removal is normally not sent, and a refused save then
 brings it back as it was stored, not as you changed it. A slip the page can spot before sending (a missing name, label or value) is
 said before anything is sent, and then everything you typed stays. If Casa changed the secret
 while you had it open for editing, nothing is overwritten; reload it and redo the

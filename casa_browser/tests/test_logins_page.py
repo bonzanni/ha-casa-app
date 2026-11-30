@@ -14,6 +14,7 @@ refuse writes nothing and tells nobody.
 from __future__ import annotations
 
 import dataclasses
+import html
 import re
 from html.parser import HTMLParser
 from types import SimpleNamespace
@@ -40,7 +41,6 @@ A, B = "https://a.example", "https://b.example"
 BOXES = {"addresses": "value0", "username": "value1", "password": "value2", "seed": "value3"}
 
 NOT_SAVED = "Login not saved"
-CLEARED = "The values you typed were cleared. Enter them again."
 ADDRESS_MISSING = "Enter at least one sign-in address."
 ADDRESS_WITHOUT_HOST = "Each sign-in address needs a host, like https://example.com."
 TOO_MANY_HOSTS = "Use sign-in addresses on at most 10 different hosts."
@@ -184,6 +184,13 @@ def values(login):
 
 def urls(login):
     return [website.url for website in login.websites]
+
+
+def box(response, name):
+    """What the text box NAME of the form in RESPONSE holds, or None when it has no such box."""
+    found = re.search(r'<textarea[^>]*\sname="' + name + r'"[^>]*>\n(.*?)</textarea>',
+                      text(response), re.DOTALL)
+    return html.unescape(found.group(1)) if found else None
 
 
 def refused(response, *lines):
@@ -350,18 +357,19 @@ async def test_seeds(vault, page, told):
                 f"otpauth://totp/X?secret={SEED}&period=" + "9" * 400):
         response = add(page, name="Other", addresses=B, username="me", password=PASSWORD,
                        seed=bad)
-        assert refused(response, NO_CODE, CLEARED), bad
-        assert bad not in text(response) and PASSWORD not in text(response)
+        assert refused(response, NO_CODE), bad
+        # what was typed comes back in its own box, to be put right
+        assert box(response, "value2") == PASSWORD and box(response, "value3") == bad, bad
     assert snapshot(vault) == before and told.changed == [made.id]
     # the same on the edit form, for a seed added and for one replaced
     bare = await vault.create_login("Bare", "me", PASSWORD, [A])
     before = snapshot(vault)
     edit = f"/s/{bare.id}/edit"
     assert refused(post(page, edit, {**form_of(page, edit), "value4": "not-a-seed"}),
-                   NO_CODE, CLEARED)
+                   NO_CODE)
     edit = f"/s/{made.id}/edit"
     assert refused(post(page, edit, {**form_of(page, edit), "replace3": "1",
-                                     "value3": "not-a-seed"}), NO_CODE, CLEARED)
+                                     "value3": "not-a-seed"}), NO_CODE)
     assert snapshot(vault) == before and told.changed == [made.id]
     # a seed that gives a code is added to a login that had none
     edit = f"/s/{bare.id}/edit"
@@ -376,23 +384,23 @@ async def test_limits(vault, page, told):
         [f"https://h{index}.example" for index in range(10)] + ["https://h3.example/other"])
     whole = {"addresses": A, "username": "me", "password": PASSWORD}
     for typed, lines in (
-            ({**whole, "addresses": ""}, [ADDRESS_MISSING, CLEARED]),
-            ({**whole, "addresses": " \r\n\t\r\n"}, [ADDRESS_MISSING, CLEARED]),
-            ({**whole, "addresses": "https://[broken"}, [ADDRESS_WITHOUT_HOST, CLEARED]),
-            ({**whole, "addresses": f"{A}\r\nhttps://[broken"}, [ADDRESS_WITHOUT_HOST, CLEARED]),
-            ({**whole, "addresses": eleven}, [TOO_MANY_HOSTS, CLEARED]),
-            ({**whole, "password": "p" * 1025}, [PASSWORD_TOO_LONG, CLEARED]),
+            ({**whole, "addresses": ""}, [ADDRESS_MISSING]),
+            ({**whole, "addresses": " \r\n\t\r\n"}, [ADDRESS_MISSING]),
+            ({**whole, "addresses": "https://[broken"}, [ADDRESS_WITHOUT_HOST]),
+            ({**whole, "addresses": f"{A}\r\nhttps://[broken"}, [ADDRESS_WITHOUT_HOST]),
+            ({**whole, "addresses": eleven}, [TOO_MANY_HOSTS]),
+            ({**whole, "password": "p" * 1025}, [PASSWORD_TOO_LONG]),
             # counted in bytes, as the broker counts what it fills: 513 letters, 1,026 bytes
-            ({**whole, "password": "é" * 513}, [PASSWORD_TOO_LONG, CLEARED]),
-            ({**whole, "username": "u" * 1025}, [USERNAME_TOO_LONG, CLEARED]),
-            ({**whole, "username": "é" * 513}, [USERNAME_TOO_LONG, CLEARED])):
+            ({**whole, "password": "é" * 513}, [PASSWORD_TOO_LONG]),
+            ({**whole, "username": "u" * 1025}, [USERNAME_TOO_LONG]),
+            ({**whole, "username": "é" * 513}, [USERNAME_TOO_LONG])):
         response = add(page, **typed)
         assert refused(response, *lines), (lines, error_lines(text(response)))
-        assert PASSWORD not in text(response) and "pppp" not in text(response)
+        assert box(response, "value2") == typed["password"], lines
         assert vault.store.list() == [] and told.changed == []
     # a name is refused beside its box
     response = add(page, name="n" * 301, **whole)
-    assert refused(response, "Fix the name below.", CLEARED)
+    assert refused(response, "Fix the name below.")
     assert ('<p class="v-field-error" id="name-error">Use a name of at most 300 characters.</p>'
             in text(response))
     assert vault.store.list() == [] and told.changed == []
@@ -412,7 +420,7 @@ async def test_limits(vault, page, told):
     edit = f"/s/{login.id}/edit"
     for form, lines in (
             ({"value0": "u" * 1025}, [USERNAME_TOO_LONG]),
-            ({"replace1": "1", "value1": "p" * 1025}, [PASSWORD_TOO_LONG, CLEARED]),
+            ({"replace1": "1", "value1": "p" * 1025}, [PASSWORD_TOO_LONG]),
             ({"value2": "https://[broken"}, [ADDRESS_WITHOUT_HOST]),
             ({"value2": eleven}, [TOO_MANY_HOSTS]),
             ({"value2": " \r\n "}, [ADDRESS_MISSING]),
@@ -429,7 +437,7 @@ async def test_limits(vault, page, told):
 async def test_a_login_needs_a_username_or_a_password(vault, page, told):
     for typed in ({"addresses": A}, {"addresses": A, "seed": SEED}):
         response = add(page, **typed)
-        assert refused(response, NEEDS_ONE, *([CLEARED] if "seed" in typed else [])), typed
+        assert refused(response, NEEDS_ONE), typed
     assert vault.store.list() == [] and told.changed == []
     # a live-view save can leave the username empty; such a login keeps its password
     login = await vault.create_login("Bank", "", PASSWORD, [A])
@@ -503,14 +511,14 @@ async def test_a_password_and_a_seed_never_leave_in_a_get(vault, page):
         answer = post(page, f"/s/{made.id}/show", {**show, "field": field},
                       accept="application/json")
         assert answer.status == 200 and f'"value": "{value}"' in text(answer)
-    # a refused form gives back what is in the clear and nothing else
+    # a refused form gives back what was typed into it, and no later page holds it
     response = add(page, name="", addresses=B, username="typed-user", password=OTHER_PASSWORD,
                    seed=seed)
-    body = text(response)
-    assert response.status == 200 and "Enter a name." in body
-    assert re.search(r'name="value0"[^>]*>\n' + re.escape(B) + "</textarea>", body)
-    assert re.search(r'name="value1"[^>]*>\ntyped-user</textarea>', body)
-    assert OTHER_PASSWORD not in body and SEED not in body and CLEARED in body
+    assert refused(response, "Fix the name below.")
+    assert [box(response, f"value{n}") for n in range(4)] == [B, "typed-user", OTHER_PASSWORD,
+                                                             seed]
+    for path in ("/", f"/s/{made.id}", f"/s/{made.id}/edit", "/add"):
+        assert OTHER_PASSWORD not in text(get(page, path)), path
     # a value stored under a label the page does not know is hidden too
     odd = vault.store.create(title="Odd", category="LOGIN", tags=[], writer="live_view", fields=[
         Field(id="", label="username", type="STRING", value="me"),
@@ -519,6 +527,78 @@ async def test_a_password_and_a_seed_never_leave_in_a_get(vault, page):
         Field(id="", label="version", type="STRING", value="1")])
     for path in ("/", f"/s/{odd.id}", f"/s/{odd.id}/edit"):
         assert OTHER_PASSWORD not in text(get(page, path)), path
+
+
+async def test_a_refused_save_keeps_what_was_typed_and_nothing_stored(vault, page, told):
+    """A password or a seed pasted into a form the page refuses is still in its box, ready to
+    send again; the stored password and seed are not in the answer, only their dots."""
+    response = add(page, name="Bank", addresses="https://[broken", username="me",
+                   password=OTHER_PASSWORD, seed=SEED)
+    assert refused(response, ADDRESS_WITHOUT_HOST)
+    assert [box(response, f"value{n}") for n in range(4)] == [
+        "https://[broken", "me", OTHER_PASSWORD, SEED]
+    assert dict(response.headers)["Cache-Control"] == "no-store"
+    assert vault.store.list() == [] and told.changed == []
+    # an edit: a replacement password typed, with an address the broker cannot read
+    stored_seed = "otpauth://totp/X?secret=" + SEED
+    login = await vault.create_login("Shop", "me", PASSWORD, [A])
+    edit = f"/s/{login.id}/edit"
+    assert post(page, edit, {**form_of(page, edit), "value4": stored_seed}).status == 303
+    before = snapshot(vault)
+    replacement = "typed-replacement-6"
+    response = post(page, edit, {**form_of(page, edit), "value2": "https://[broken",
+                                 "replace1": "1", "value1": replacement})
+    body = text(response)
+    assert refused(response, ADDRESS_WITHOUT_HOST)
+    assert re.search(r'name="replace1" value="1" checked', body)
+    assert box(response, "value1") == replacement
+    assert box(response, "value4") == ""  # the stored seed's own box, with Replace off
+    assert PASSWORD not in body and SEED not in body
+    assert body.count('<span class="v-dots" aria-label="Hidden value">') == 2
+    assert snapshot(vault) == before
+    # the form that came back, sent with the address put right, saves the replacement
+    form = {name: value for name, value in re.findall(
+        r'<input type="hidden" name="([a-z]+)" value="([^"]*)">', body)}
+    response = post(page, edit, {**form, "value0": "me", "value2": A, "replace1": "1",
+                                 "value1": box(response, "value1")})
+    assert response.status == 303
+    assert values(await vault.get(login.id)) == {"username": "me", "password": replacement}
+    for path in ("/", f"/s/{login.id}", edit):
+        assert replacement not in text(get(page, path)), path
+
+
+async def test_a_null_character_in_a_password_refuses_the_form_and_keeps_its_code(vault, page,
+                                                                                 told):
+    """A null character cannot come back in a box unchanged (a browser shows it as U+FFFD), so
+    the form is refused unread, nothing is stored, and the same form without it saves."""
+    form = {**form_of(page, "/add"), "name": "Bank", "value0": A, "value1": "me",
+            "value2": "pass\x00word"}
+    response = post(page, "/add", form)
+    assert response.status == 400 and vault_page._NULL_CHARACTER in text(response)
+    assert "pass" not in text(response)
+    assert vault.store.list() == [] and told.changed == []
+    assert post(page, "/add", {**form, "value2": "password"}).status == 303
+    assert values(await vault.get(vault.store.list()[0].id))["password"] == "password"
+
+
+async def test_cancel_is_in_the_top_bar_and_a_card_s_buttons_on_its_heading_line(vault, page):
+    login = await vault.create_login("Bank", "me", PASSWORD, [A])
+    for path, cancel in (("/add", f"{PREFIX}/logins/"),
+                         (f"/s/{login.id}/edit", f"{PREFIX}/logins/s/{login.id}")):
+        assert (f'<a class="v-button v-button--quiet" href="{cancel}">Cancel</a><button '
+                'class="v-button v-button--primary" type="submit" form="secret-form">Save'
+                "</button></div></header>") in text(get(page, path)), path
+    shown = form_of(page, f"/s/{login.id}", f"/s/{login.id}/show")
+    for body in (text(get(page, f"/s/{login.id}")),
+                 text(post(page, f"/s/{login.id}/show", shown))):
+        cards = re.findall(r'<section class="v-panel v-value-card"[^>]*><div class="v-value-head">'
+                           r"(.*?)</div>(.*?)</section>", body, re.DOTALL)
+        assert len(cards) == body.count('class="v-panel v-value-card"') == 3
+        for head, under in cards:
+            assert head.startswith("<h2>") and "v-button" not in under, head
+        password = [head for head, _ in cards if head.startswith("<h2>Password</h2>")][0]
+        assert "Copy</button>" in password and ("Show</button>" in password
+                                                or "Hide</a>" in password)
 
 
 # -- telling the broker -------------------------------------------------------------------
