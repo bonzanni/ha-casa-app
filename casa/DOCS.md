@@ -556,8 +556,9 @@ you.
 
 **Helpers.** Work that takes more than a few steps the agent can hand to a
 helper: a background copy of itself that gets that one task and nothing of
-your conversation, and works with the agent's tools, except Casa's own that
-talk to you or change Casa, while the agent stays free for you. A helper never
+your conversation, and works with the agent's plugins and built-in tools (of
+Casa's own tools it keeps only reading memory), while the agent stays free for
+you. A helper never
 talks to you. What its tools show you (a link, a file,
 a card, an approval to tap) arrives in the agent's chat, and the agent is told.
 When the helper is done the agent hears the result and tells you what you need
@@ -624,8 +625,8 @@ questions and files still come to your chat with the specialist. When it needs
 to ask you something, the group's message says "I've asked you something in
 our chat." and it asks you there. When the turn that answered you also took in
 a colleague's message or a helper's result (see *Agents asking each other*),
-the answer goes to your chat with the specialist and the group's message says
-"I've answered in our chat."
+the answer goes to your chat with the specialist; once it has arrived there,
+the group's message says "I've answered in our chat."
 
 **Letting everyone in a group ask.** In that group, tell the specialist so:
 "@… you can answer everyone here" (or "stop answering everyone here"). The

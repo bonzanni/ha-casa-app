@@ -133,8 +133,8 @@ being recovered or not up (`Agent._chat_unreachable`); a connected main is taken
 an idle one is started by a line of
 Casa's ("<sender> is about to write to you. Nothing to do yet.") and the sender waits until
 its session is connected, for at most `role_tree.WAKE_WAIT_S` (60 s; the hook's own timeout is
-that and `hooks.TREE_HOOK_SPARE_S`, 30 s, more). A message that goes through is counted in the log
-(`peer_messages day=… total=… from=… to=…`, `role_tree.count_peer_message`), in memory, per
+that and `hooks.TREE_HOOK_SPARE_S`, 30 s, more). A message Casa lets through is counted in the
+log, whether or not the CLI then delivers it (`peer_messages day=… total=… from=… to=…`, `role_tree.count_peer_message`), in memory, per
 day. Casa limits neither how many helpers a main starts nor how many messages mains exchange,
 and adds no repeat check of its own: the pinned CLI itself drops an identical repeat of a
 message between sessions and tells the sender, which `MAIN_RULES` tells the agent how to read.
@@ -220,7 +220,7 @@ choice of what to evict (`_counted`, `_enforce_caps`). Once nothing is in flight
 as any client is, its idle time counted from its last fact. What it does not cover: a main
 that receives a colleague's message or starts a helper while the sweep is already closing it.
 
-**INV-TREE-006**: A line asking a main to carry on never starts a conversation: where the turn would not resume one — its window passed, its prompt changed, a reset retiring it, its memory view to be rebuilt, or its resume failing before any frame — it ends with no client, session or memory view made for it.
+**INV-TREE-006**: A line asking a main to carry on never starts a conversation: where the turn would not resume one — its window passed, its prompt changed, a reset retiring it, its memory view to be rebuilt, or its resume failing before any frame — it ends with no conversation started: no session written and no memory view made for it.
 
 Enforced under the session gate by `Agent._carry_on_due` (the same resume decision the pool
 takes, and the retirement claim) and, past it, by the turn's `resume_only` build

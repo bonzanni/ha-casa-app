@@ -176,7 +176,7 @@ target. The run's `<delegation_context>` names the chain's element before it as 
 as `requested_through`.
 
 **The operator's words travel with the request.** The Telegram channel stamps the text
-the configured operator typed (or a file's caption) on the reserved `_operator_words` key;
+of the message the configured operator sent (or a file's caption) on the reserved `_operator_words` key;
 nothing else does — not a button or approval continuation, a stored-call tap, a setup turn, a
 narration, a continuation, a scheduled, webhook, voice or engagement turn, nor a line Casa
 writes into a role's main. A child origin copies its parent's, so the words of the turn that

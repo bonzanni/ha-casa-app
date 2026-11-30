@@ -88,7 +88,7 @@ STOP_NOTE = ("The person pressed Stop. That also ended: {ended}. "
 #: The line Casa writes into a main after Casa started, or after the main's
 #: process was closed or lost while it had work in flight. Only a conversation
 #: that is resumed reads it; an agent with nothing pending does nothing.
-CARRY_ON_LINE = ("Casa restarted, or your configuration was reloaded. If you had helpers "
+CARRY_ON_LINE = ("This conversation was interrupted and has been resumed. If you had helpers "
                  "running or owe someone an answer, see what did not finish and carry on "
                  "with what is still wanted. Do not repeat a request you made with "
                  "delegate_to_agent: Casa reports those itself. If there is nothing, do "
@@ -119,14 +119,21 @@ to that colleague; if the person is waiting on it, tell them.
 - A message from a colleague, a helper's result or a line from Casa does not reach the \
 person by itself. If they should know, post it to them on purpose; otherwise say nothing."""
 
-#: The last of a main's rules, for an agent that holds ``delegate_to_agent``:
-#: with a ``<delegates>`` list above the rules, and without one.
+#: The last of a main's rules, for an agent that holds ``delegate_to_agent``,
+#: by whether a ``<delegates>`` list and a ``<jobs>`` list stand above the rules.
 DELEGATE_RULE = {
-    True: ("- Use delegate_to_agent only for a role in the <delegates> list above, or when "
-           "an instruction from Casa in this turn names it. A colleague in the list below is "
-           "asked by message."),
-    False: ("- Use delegate_to_agent only when an instruction from Casa in this turn names "
-            "it. A colleague in the list below is asked by message."),
+    (True, False): ("- Use delegate_to_agent only for a role in the <delegates> list above, "
+                    "or when an instruction from Casa in this turn names it. A colleague in "
+                    "the list below is asked by message."),
+    (False, False): ("- Use delegate_to_agent only when an instruction from Casa in this turn "
+                     "names it. A colleague in the list below is asked by message."),
+    (True, True): ("- Use delegate_to_agent only for a role in the <delegates> list above, "
+                   "for a job the <jobs> list tells you to ask for that way, or when an "
+                   "instruction from Casa in this turn names it. A colleague in the list "
+                   "below is asked by message."),
+    (False, True): ("- Use delegate_to_agent only for a job the <jobs> list above tells you "
+                    "to ask for that way, or when an instruction from Casa in this turn names "
+                    "it. A colleague in the list below is asked by message."),
 }
 
 #: What a main's helper is told, after the role's own prompt: ``{name}`` is the
@@ -263,15 +270,16 @@ def colleagues_block(identity: MainIdentity,
 
 def main_prompt(identity: MainIdentity, name: str,
                 role_map: "Mapping[str, AgentConfig]", *,
-                delegates: bool | None) -> str:
+                delegates: bool | None, jobs: bool = False) -> str:
     """What *identity*'s main is told after its own prompt: :data:`MAIN_RULES`
     for the agent named *name*, then its :func:`colleagues_block`. *delegates*
     says whether a ``<delegates>`` list stands above the rules, ``None`` for
     an agent that does not hold ``delegate_to_agent``: only one that holds it
-    is told when to use it (:data:`DELEGATE_RULE`)."""
+    is told when to use it (:data:`DELEGATE_RULE`), in the form for whether a
+    ``<jobs>`` list stands above the rules too (*jobs*)."""
     rules = MAIN_RULES.format(name=name, role=identity.role)
     if delegates is not None:
-        rules = f"{rules}\n{DELEGATE_RULE[delegates]}"
+        rules = f"{rules}\n{DELEGATE_RULE[delegates, jobs]}"
     block = colleagues_block(identity, role_map)
     return f"{rules}\n\n{block}" if block else rules
 
@@ -553,8 +561,9 @@ _peer_total = 0
 
 def count_peer_message(sender: str, recipient: str, *,
                        today: Callable[[], date] = date.today) -> int:
-    """Count one message the main of *sender* sends to the main of
-    *recipient*, and return how many messages between mains the day has seen.
+    """Count one message from the main of *sender* to the main of *recipient*
+    that Casa lets through, whether or not the CLI then delivers it, and
+    return how many messages between mains the day has seen.
     Each is logged with the day's total. The count is kept in memory and starts
     again when the day changes; it limits nothing."""
     global _peer_day, _peer_total

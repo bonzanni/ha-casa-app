@@ -159,9 +159,8 @@ call `plugin_add` for a specialist's declared plugin — see `recipes/plugin/add
    `full`, which loads the specialist and re-reads each resident's delegate list. A resident
    whose delegate list was not re-read refuses every delegation to the new specialist with
    `delegation_not_declared` (#1009).
-   Only after this commit, set the specialist lists step 6 settled with
-   `specialist_set_delegates`, as `recipes/delegate/wire.md` describes: before it, the new
-   specialist is not live and the tool refuses it.
+   After this commit, set the specialist lists step 6 settled with
+   `specialist_set_delegates`, as `recipes/delegate/wire.md` describes.
 9. End with your answer, e.g. "I installed Alex <version> from <repo>. Ellen and Fido can
    ask Alex. The Judge, Tina and Gary cannot ask Alex. Should the Judge be able to ask Alex
    too?" The names there are only an example: use the agents actually installed.

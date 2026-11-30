@@ -108,8 +108,8 @@ ceiling.
 The pinned CLI offers these tools by default and none of them prompts, so the fail-closed
 tool gate never sees a call; `SendMessage` reaches every CLI session the same OS user runs
 on the machine, which here is every agent. `CROSS_SESSION_TOOLS` in `claude_runtime.py` is
-merged into the disallowed list of every options build, and each passes
-`crossSessionInbound: "refuse"` through `--settings`. A source sweep pins the exact set of
+merged into the disallowed list of every options build but a main's, and each of those
+passes `crossSessionInbound: "refuse"` through `--settings`. A source sweep pins the exact set of
 options constructions and refuses one whose deny list or settings bypasses the shared
 helpers; the main-session variants (`main_session_disallowed`, `main_session_settings`) are
 accepted only at `Agent._build_options` and `tools._build_specialist_options`, on the branch

@@ -7,7 +7,8 @@ A link works in both directions: when A's list names B, A may write to B and B m
 A, as long as both have a chat of their own. So one entry joins two agents; put it on the
 list of the one that does the asking, and add an entry on the other side only when each asks
 the other for something different. A role with no chat of its own can be asked only by a
-resident that lists it and holds the delegate tool (below), and asks nobody itself.
+resident that lists it and holds the delegate tool (below); a specialist with no chat of its
+own asks nobody.
 
 A resident's list is its `delegates.yaml`, which you edit. A specialist's list is kept beside
 its install, where you cannot write: set it with `specialist_set_delegates` (below).
@@ -31,7 +32,8 @@ is already done. Only when no entry for `<target-role>` is present, add to the
       purpose: <one-sentence description>
       when: <trigger phrase or criteria>
 
-purpose and when are surfaced in the resident's system prompt - make them specific.
+purpose and when are surfaced in the resident's system prompt (for an agent it writes to by
+message, a colleague, only purpose is shown) - make them specific.
 
 ## Also: add the delegate tool to resident's allowed tools
 
@@ -46,9 +48,9 @@ with your change; an entry already there is left or refined in place, never doub
 tool reloads the specialist itself, so the change is live when it returns and needs no
 commit. On a refusal:
 
-- `not_a_specialist`: the slug is not an installed, live specialist. A resident's list is its
-  `delegates.yaml`; a specialist installed in this run is live only after the install's commit;
-  a disabled specialist's list cannot be changed until it is enabled again.
+- `not_a_specialist`: the slug is not an installed, enabled specialist. A resident's list is
+  its `delegates.yaml`; a disabled specialist's list cannot be changed until it is enabled
+  again.
 - `unknown_agent`: a name is not an agent, or is the specialist itself. The message lists who
   it may name; correct the entry, or leave out one for an agent that is gone.
 - `invalid_list`: an entry lacks `agent`, `purpose` or `when`; fix it and call again.

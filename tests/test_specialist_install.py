@@ -2721,21 +2721,24 @@ def _recipe(rel: str) -> str:
 
 def test_the_install_wires_a_new_specialist_both_ways() -> None:
     """A link works in both directions, and a specialist's own list is set
-    with its tool after the install's commit, when the specialist is live;
-    the rest is proposed to the operator in one question, not agent by agent."""
+    with its tool after the install's commit; the rest is proposed to the operator in one question, not agent by agent."""
     install = _recipe("specialist/install.md")
     assert ("a specialist's side with `specialist_set_delegates`, after the commit "
             "(step 8).") in install
     assert ("Everything else you propose in step 9, in one question, and a yes comes back "
             "as a new request for `recipes/delegate/wire.md`.") in install
     assert "Never ask him agent by agent." in install
-    assert ("Only after this commit, set the specialist lists step 6 settled with "
-            "`specialist_set_delegates`") in install
+    assert ("After this commit, set the specialist lists step 6 settled with "
+            "`specialist_set_delegates`, as `recipes/delegate/wire.md` describes.") in install
+    assert "not live and the tool refuses it" not in install
     wire = _recipe("delegate/wire.md")
     assert ("A link works in both directions: when A's list names B, A may write to B and "
             "B may write to A, as long as both have a chat of their own.") in wire
     assert ("A role with no chat of its own can be asked only by a resident that lists it "
-            "and holds the delegate tool (below), and asks nobody itself.") in wire
+            "and holds the delegate tool (below); a specialist with no chat of its own asks "
+            "nobody.") in wire
+    assert ("purpose and when are surfaced in the resident's system prompt (for an agent it "
+            "writes to by message, a colleague, only purpose is shown)") in wire
     assert ("set it with `specialist_set_delegates` (below).") in wire
 
 
@@ -2748,6 +2751,11 @@ def test_the_wire_recipe_names_every_refusal_of_the_list_tool() -> None:
     for kind in ("not_a_specialist", "unknown_agent", "invalid_list"):
         assert f'"kind": "{kind}"' in source, kind
         assert f"- `{kind}`:" in wire, kind
+    assert ("- `not_a_specialist`: the slug is not an installed, enabled specialist. A "
+            "resident's list is its `delegates.yaml`; a disabled specialist's list cannot be "
+            "changed until it is enabled again.") in wire
+    assert ('"Fido still has Alex on its list. It can be removed once Fido is enabled again: '
+            'ask me then."') in _recipe("specialist/uninstall.md")
 
 
 def test_the_install_answer_says_who_can_ask_the_new_specialist() -> None:

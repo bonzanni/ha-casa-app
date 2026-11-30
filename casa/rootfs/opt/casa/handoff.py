@@ -57,9 +57,9 @@ def operator_words(origin: dict | None) -> str | None:
     """The operator's own current words for this turn, or ``None``.
 
     Read only from the reserved ``_operator_words`` key, which exactly one
-    place stamps: the Telegram channel for a message (or a file's caption) the
-    configured operator typed. Absent on every other turn: a button or approval
-    continuation, a stored-call tap, a setup turn, a narration, a continuation,
+    place stamps: the Telegram channel, with the text of the message the
+    configured operator sent (or a file's caption). Absent on every other
+    turn: a button or approval continuation, a stored-call tap, a setup turn, a narration, a continuation,
     a scheduled, webhook, voice or engagement turn. The key is reserved
     (``provenance.sanitize_external_context``), and it travels down a
     delegation chain because a delegated run's origin copies its parent's. ``_operator_turn``

@@ -50,6 +50,8 @@ from test_main_turns import (  # noqa: F401 — the household fixtures
 from test_telegram_new_reset import _new_from_him
 
 W1, W2 = "a3f09c2d18e47b560", "a7b1e44c0d92f6a35"
+# A literal on purpose: the line runs only on a conversation that is resumed.
+CARRY_ON_OPENING = "This conversation was interrupted and has been resumed. "
 FIDO_TOKEN = f"{FIDO_BOT}:fido-token-ffffffffffffffff"
 
 
@@ -250,7 +252,7 @@ async def test_an_agent_is_asked_when_its_endpoint_first_becomes_ready(
     # each line was the one asking to carry on, marked as a line of Casa's
     for side in (ellen, alex, fido):
         [line] = lines(side)
-        assert line.content == CARRY_ON_LINE
+        assert line.content == CARRY_ON_LINE and line.content.startswith(CARRY_ON_OPENING)
         assert line.context["synthetic"] == role_tree.NOTE_MARK
     # nobody had a conversation to resume: no session was started for it
     assert [s.sdk.clients for s in (ellen, alex, fido)] == [[], [], []]

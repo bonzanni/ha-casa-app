@@ -624,15 +624,16 @@ def _render_prompt_surface(caller_role, delegates, registry, *, live_names=None,
     delegates_block = _render_delegates_block(
         shown, registry, live_names=live_names,
     )
-    main_block = ""
-    if main is not None:
-        main_block = role_tree.main_prompt(
-            main, name or caller_role, role_map,
-            delegates=bool(delegates_block) if holds else None)
     jobs_block = _render_jobs_block(
         caller_role, delegates, registry, live_names=live_names,
         allowed_tools=allowed_tools,
     )
+    main_block = ""
+    if main is not None:
+        main_block = role_tree.main_prompt(
+            main, name or caller_role, role_map,
+            delegates=bool(delegates_block) if holds else None,
+            jobs=bool(jobs_block))
     tool_servers = tuple(tool_servers)
     parts = [delegates_block, jobs_block]
     if tool_servers:

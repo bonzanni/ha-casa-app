@@ -34,8 +34,8 @@
    `specialist_set_delegates` as `recipes/delegate/unwire.md` describes: that list minus the
    removed specialist, or an empty list if it was the last entry. A disabled specialist's
    list cannot be changed now (the tool answers `not_a_specialist`): leave it, and name it in
-   your answer in plain words, e.g. "Fido still has Alex on its list; that is cleaned up when
-   Fido is enabled again or its list is next set."
+   your answer in plain words, e.g. "Fido still has Alex on its list. It can be removed once
+   Fido is enabled again: ask me then."
 4. If the result of step 2 carries `plugin_data_note` (it does whenever step 2 cascaded
    owned plugins out) — on ANY outcome, including an `ok:false` result that
    carries no `state` at all — report it to the operator verbatim with the list in

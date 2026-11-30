@@ -17067,8 +17067,15 @@ async def specialist_set_delegates(args: dict) -> dict:
     cfg = _agent_role_map.get(slug) if isinstance(slug, str) else None
     root = Path(runtime.config_dir) / "specialists"
     if getattr(cfg, "kind", None) != "specialist" or not (root / slug).is_dir():
+        registry = getattr(runtime, "specialist_registry", None)
+        if (isinstance(slug, str) and registry is not None and registry.is_disabled(slug)
+                and (root / slug).is_dir()):
+            message = (f"{slug!r} is installed but disabled: it has to be enabled before "
+                       "its list can be changed.")
+        else:
+            message = f"{slug!r} is not an installed specialist."
         return _result({"status": "error", "kind": "not_a_specialist",
-                        "message": f"{slug!r} is not an installed specialist."})
+                        "message": message})
     entries = args.get("delegates")
     path = agent_loader.specialist_delegates_path(slug, specialists_root=root)
     try:

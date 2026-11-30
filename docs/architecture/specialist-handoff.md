@@ -10,8 +10,8 @@ last_reviewed: 2026-11-30
 
 Specialists offer no tool that hands work to another specialist. Agents with a chat of their
 own ask each other through their main sessions
-([`architecture/role-trees.md`](role-trees.md)); the chain of requesters, the operator's words
-and the operator-task proof every delegated run carries are
+([`architecture/role-trees.md`](role-trees.md)); the chain of requesters every delegated run carries, and the
+operator's words and operator-task proof some carry, are
 [`architecture/plugin-operator-calls.md`](plugin-operator-calls.md) (INV-ENG-032); the time a
 paused call leaves off a delegated run's ceiling is
 [`architecture/configurator.md`](configurator.md) (INV-ENG-026).

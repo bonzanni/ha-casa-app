@@ -187,6 +187,46 @@ async def test_a_main_whose_delegates_are_all_colleagues_is_not_told_of_a_list(w
     assert _rules(prompt, "Ellen")[-2:] == [POST_ON_PURPOSE, DELEGATE_WITHOUT_LIST]
 
 
+# With a <jobs> block above the rules, both forms also name a job that list says
+# to ask for with a delegation.
+DELEGATE_WITH_LIST_AND_JOBS = (
+    "- Use delegate_to_agent only for a role in the <delegates> list above, for a job the "
+    "<jobs> list tells you to ask for that way, or when an instruction from Casa in this turn "
+    "names it. A colleague in the list below is asked by message.")
+DELEGATE_WITH_JOBS = (
+    "- Use delegate_to_agent only for a job the <jobs> list above tells you to ask for that "
+    "way, or when an instruction from Casa in this turn names it. A colleague in the list "
+    "below is asked by message.")
+
+
+def _finance_job(monkeypatch) -> None:
+    """A job of Alex's own, which Ellen's <jobs> list tells her to ask him for
+    with a sync delegation."""
+    import background_jobs
+
+    decl = background_jobs.JobDecl("ledger:classify", "ledger", "classify", "ledger:classify",
+                                   "Classify entries", "Classify the ledger's entries")
+    host = background_jobs.JobHost("specialist", "finance", decl, None)
+    monkeypatch.setattr(background_jobs, "startable_jobs", lambda caller, roles: [host])
+    monkeypatch.setattr(background_jobs, "own_job_hosts",
+                        lambda role: [host] if role == "finance" else [])
+
+
+async def test_a_main_with_jobs_is_told_to_ask_for_them_as_its_jobs_list_says(
+        wired, monkeypatch):
+    _finance_job(monkeypatch)
+    prompt = (await _main(wired, "assistant")).system_prompt
+    assert "ask Alex with a sync delegation" in _block(prompt, "jobs")
+    assert _rules(prompt, "Ellen")[-2:] == [POST_ON_PURPOSE, DELEGATE_WITH_JOBS]
+    assert prompt.index("</jobs>") < prompt.index(DELEGATE_WITH_JOBS)
+
+    _with_butler(monkeypatch)
+    _lists(wired, monkeypatch, assistant=[MONEY, DEVICES])
+    prompt = (await _main(wired, "assistant")).system_prompt
+    assert _block(prompt, "delegates") is not None and _block(prompt, "jobs") is not None
+    assert _rules(prompt, "Ellen")[-2:] == [POST_ON_PURPOSE, DELEGATE_WITH_LIST_AND_JOBS]
+
+
 async def test_a_main_without_the_tool_is_not_told_of_it(wired, monkeypatch):
     _with_butler(monkeypatch)
     _lists(wired, monkeypatch, finance=[DEVICES])

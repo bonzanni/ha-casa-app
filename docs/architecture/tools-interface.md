@@ -158,7 +158,7 @@ drop-off a plugin declares instead of a delegation brief, is described in
 `specialist_set_delegates`, the configurator's only way to set an installed specialist's list
 of the colleagues it may ask, is restricted to the configurator. The list it is passed — each
 entry an agent's role, what it helps with and when to ask it — replaces the specialist's whole
-list, and an empty one removes it. It refuses a slug that is not an installed specialist
+list, and an empty one removes it. It refuses a slug that is not an installed, enabled specialist
 (`not_a_specialist`), a list the schema refuses (`invalid_list`) and a name that is the
 specialist itself or no loaded agent (`unknown_agent`, naming the roles it may list); otherwise
 Casa writes the list beside the install, `/config/specialists/<slug>/delegates.yaml`

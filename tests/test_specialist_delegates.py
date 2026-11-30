@@ -280,6 +280,25 @@ async def test_the_tool_refuses_what_is_not_an_installed_specialist(installed, s
     assert _tree(installed) == before
 
 
+async def test_the_tool_says_a_disabled_specialist_must_be_enabled_first(
+        installed, monkeypatch) -> None:
+    import agent as agent_mod
+    import tools
+    monkeypatch.setattr(agent_mod, "active_runtime", SimpleNamespace(
+        config_dir=str(installed / "config"),
+        specialist_registry=SimpleNamespace(is_disabled=lambda role: role == SLUG)))
+    monkeypatch.setattr(tools, "_agent_role_map", {
+        r: c for r, c in tools._agent_role_map.items() if r != SLUG})
+    before = _tree(installed)
+
+    out = await _call("configurator", {"slug": SLUG, "delegates": [BUTLER]})
+
+    assert (out["status"], out["kind"]) == ("error", "not_a_specialist")
+    assert out["message"] == (f"{SLUG!r} is installed but disabled: it has to be enabled "
+                              "before its list can be changed.")
+    assert _tree(installed) == before
+
+
 @pytest.mark.parametrize("entries", [
     [{"agent": "assistant", "purpose": "p"}],
     ["assistant"],
