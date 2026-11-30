@@ -725,8 +725,9 @@ to your chat, the assistant does not repeat it.
 When the assistant passed the request on and the specialist started the job,
 the specialist hears the job's result first (v0.366.0). It checks what is still
 open, can finish the work itself — starting the next job if needed — and only
-then is the assistant told,
-with the specialist's answer in place of the bare result. If that follow-up
+then is the assistant told, with the specialist's answer in place of the bare
+result. After five such follow-ups in a row on one task, the next result goes
+to the assistant as it is. If that follow-up
 cannot run, you still get the job's result, with a line saying the follow-up did
 not run. A job started in the specialist's own chat ends as before. While a
 specialist works on a task you started this way, the browsing specialist's progress

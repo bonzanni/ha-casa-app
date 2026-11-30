@@ -104,7 +104,10 @@ tells the caller. The module-level `interrupt_turns(cid)` asks every pooled turn
 that correlation id, in any agent's pool — on a client in the pool's map, or on one an
 invalidation or the pool's close has taken out of the map and is waiting on; an empty id or
 the `-` placeholder matches nothing, and a turn that built its own client outside the pool is
-out of its reach, as is one whose client a reset or an eviction took out of the map. Who
+out of its reach, as is one whose client a reset or an eviction took out of the map. A stop
+that finds no pooled turn under its id is kept for the turn that has it, within two bounds
+(`STOPS_ASKED_CAP`, `STOPS_ASKED_MAX_AGE_S`), and `stop_asked(cid)` answers for it once: a
+turn asks when it reaches its session, and drops what is left when it ends. Who
 calls it, and what a stopped turn delivers, is
 [`telegram-reply-drafts.md`](telegram-reply-drafts.md). In a role's main a stop reaches only
 the turn Casa is running there, and a turn the SDK starts by itself that ends in an error
@@ -251,7 +254,9 @@ interrupt-and-drain cleanup of the pool entry — drained back to warm, or inval
 The pool is bounded three ways — a per-agent cap, a fleet-wide cap shared across agents, and
 an idle/age sweeper — and all three are environment-tunable: `SDK_POOL_MAX_PER_AGENT`
 (default 4), `SDK_POOL_FLEET_CAP` (8), `SDK_POOL_IDLE_SECONDS` (1800) and
-`SDK_POOL_MAX_AGE_SECONDS` (43200). A role's main with a turn running or a helper alive is
+`SDK_POOL_MAX_AGE_SECONDS` (43200). The sweeper closes its picks one after another and
+judges each again right before its close. A role's main with a turn running or a helper
+alive is
 outside all three and is not counted against either cap (INV-TREE-005 in
 [`role-trees.md`](role-trees.md)). Retry is tunable the same way —
 `SDK_RETRY_MAX_ATTEMPTS` (3), `SDK_RETRY_INITIAL_MS` (500), `SDK_RETRY_CAP_MS` (8000) —

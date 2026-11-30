@@ -329,8 +329,11 @@ async def test_a_press_is_logged_with_its_cid_and_the_turns_reached(
 # Driven over a real agent and its endpoint: the household of the main-session
 # tests, whose session streams are fed by hand. The press reaches the real pool.
 
+import sdk_client_pool  # noqa: E402
+import session_gate  # noqa: E402
+from role_tree import note_message  # noqa: E402
 from test_main_turns import (  # noqa: E402,F401 — the household fixtures
-    his, his_turn, home, household, notes_of, until,
+    his, his_turn, home, household, notes_of, said, until,
 )
 from sdk_stream import (  # noqa: E402
     PEER, echo, init, interrupted_result, notified, result, settle, started, text,
@@ -340,9 +343,12 @@ from sdk_stream import (  # noqa: E402
 _W1, _W2 = "a3f09c2d18e47b560", "a7b1e44c0d92f6a35"
 
 
-async def _press_stop(side) -> None:
+async def _press_stop(side, draft_id: str | None = None) -> None:
+    """Stop pressed on the draft *side*'s endpoint is writing, or on the one
+    named."""
     from own_voice_world import OPERATOR
-    [draft_id] = side.ep._streams
+    if draft_id is None:
+        [draft_id] = side.ep._streams
     await side.ep._on_stop_update(types.SimpleNamespace(api_kwargs={
         "stopped_message_generation": {"chat": {"id": OPERATOR, "type": "private"},
                                        "draft_id": draft_id}}))
@@ -393,3 +399,100 @@ async def test_a_stop_of_a_message_still_waiting_sends_no_note(home):
     await settle()
     assert notes_of(alex) == []
     assert len(alex.sdk.last.written) == 1          # nothing more was written
+
+
+async def test_stop_reaches_a_message_that_still_waits_for_its_session(home):
+    """A line of Casa's is being answered when his message arrives: it waits
+    for the session and is in no pool yet. Stop on its draft ends it there."""
+    import asyncio
+
+    alex = home.alex
+    await home.bus.send(note_message(alex.identity, "Ellen left a file for you."))
+    u = await alex.sdk.wrote()
+    alex.sdk.feed(init(), echo(u), text("Noted."))
+    await alex.sdk.read()
+
+    msg = his("what is the total?", alex)
+    await home.bus.send(msg)
+    await until(lambda: len(alex.ep._streams) == 1)                 # his draft is there
+    await until(lambda: session_gate._SESSION_GATES[alex.key][1] == 2)
+    [(_chat, stream)] = alex.ep._streams.values()
+    # The press names the draft; the draft's stream carries the id of his
+    # message's turn, and no pool runs a turn under it yet.
+    assert stream.cid == msg.context["cid"] != alex.entry().turn_cid
+
+    await _press_stop(alex)
+    assert alex.ep._streams == {}
+    alex.sdk.feed(result())
+    await alex.finished()                           # the line's turn
+    ended = asyncio.ensure_future(alex.finished())
+    await until(lambda: ended.done() or len(alex.sdk.last.written) == 2)
+    assert len(alex.sdk.last.written) == 1          # nothing of his was written
+    assert await ended is msg                       # his turn ended where it waited
+
+    assert said(alex.bot) == []                     # no reply, and no line about a failure
+    assert alex.bot.sent == [] and alex.bot.edits == []
+    assert notes_of(alex) == ["Ellen left a file for you."]         # no line about the stop
+    assert len(alex.sdk.clients) == 1
+
+    # his next message is answered as any is
+    await his_turn(home, alex, "and now?", says="It is 42.")
+    assert said(alex.bot) == ["It is 42."]
+    assert alex.sdk.prompt().endswith("and now?")
+    assert len(alex.sdk.last.written) == 2
+
+
+async def test_a_press_for_a_draft_whose_turn_has_ended_stops_no_later_turn(home):
+    """A stop is kept by the id of the turn it was asked for, and a press
+    reaches the pool only for a draft the channel is writing. A turn's end
+    takes its draft off the channel, so a late press asks for nothing; and
+    each message he sends gets an id of its own where it comes in, so his
+    next turn is not the one a stop was ever asked for."""
+    alex = home.alex
+    msg = his("hello", alex)
+    await home.bus.send(msg)
+    u = await alex.sdk.wrote()
+    [draft_id] = alex.ep._streams
+    alex.sdk.feed(init(), echo(u), text("hi"), result())
+    await alex.finished()
+
+    await _press_stop(alex, draft_id)
+
+    assert msg.context["cid"] not in sdk_client_pool._stops_asked
+    later = his("and now?", alex)
+    assert later.context["cid"] != msg.context["cid"]
+    await home.bus.send(later)
+    u = await alex.sdk.wrote()
+    alex.sdk.feed(init(), echo(u), text("It is 42."), result())
+    await alex.finished()
+    assert said(alex.bot) == ["hi", "It is 42."]
+
+
+async def test_a_stop_kept_for_a_turn_does_not_outlive_it(home):
+    """The report of a delegation runs under the id of the turn that started
+    it. A stop that found that turn in no pool and that the turn did not take
+    (its session was connecting, past the wait for it) goes when the turn
+    ends: the later turn under the same id runs."""
+    import asyncio
+
+    alex = home.alex
+    alex.sdk.connect_gate = asyncio.Event()
+    msg = his("hello", alex)
+    cid = msg.context["cid"]
+    await home.bus.send(msg)
+    await until(lambda: len(alex.sdk.clients) == 1 and len(alex.ep._streams) == 1)
+    await _press_stop(alex)
+    assert cid in sdk_client_pool._stops_asked      # no pool ran the turn yet
+    alex.sdk.connect_gate.set()
+    u = await alex.sdk.wrote()
+    alex.sdk.feed(init(), echo(u), text("hi"), result())
+    await alex.finished()
+    assert cid not in sdk_client_pool._stops_asked
+
+    later = his("what came of it?", alex)
+    later.context["cid"] = cid
+    await home.bus.send(later)
+    u = await alex.sdk.wrote()
+    alex.sdk.feed(init(), echo(u), text("Here it is."), result())
+    await alex.finished()
+    assert said(alex.bot) == ["hi", "Here it is."]

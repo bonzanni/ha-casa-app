@@ -250,7 +250,7 @@ async def test_twelve_quiet_hours_with_work_in_flight_compacts_in_place(rig, cap
     assert rig.entry["last_active"] == rig.wall.isoformat()
 
 
-async def test_the_compaction_waits_for_a_quiet_main(rig):
+async def test_the_compaction_waits_for_a_quiet_main(rig, caplog):
     await first_turn(rig, started(W1))
     main = rig.client
     rig.quiet_hours(13)
@@ -258,9 +258,15 @@ async def test_the_compaction_waits_for_a_quiet_main(rig):
     main.feed(init(), user(origin=PEER))
     await main.read()
 
-    task = rig.turn("hello")
-    await settle()
+    with caplog.at_level("INFO", logger="sdk_client_pool"):
+        task = rig.turn("hello")
+        await settle()
     assert contents(main) == ["Remember the word HERON."]     # neither line yet
+    # what the pool logs then is what it decided, not something that happened
+    [decided] = [r.getMessage() for r in caplog.records
+                 if r.name == "sdk_client_pool" and "quiet past its window" in r.getMessage()]
+    assert decided.endswith("with work in flight; its conversation is kept and "
+                            "compacted ahead of the message")
     main.feed(text("for the colleague"), result(origin=PEER))
     compact_u, his_u = await rig.wrote(), await rig.wrote()
     assert contents(main)[1:] == ["/compact", "hello"]

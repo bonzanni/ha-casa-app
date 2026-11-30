@@ -717,6 +717,70 @@ async def test_a_cancelled_turn_of_a_main_is_drained_by_the_one_reader(main):
     assert rig.costs == pytest.approx([0.0003])
 
 
+def _logging_as_a_turn_does(rig: Rig):
+    """What a turn hands the client as ``on_message``: its result is logged
+    as the turn's end, with the cost the client forwards."""
+    async def on_message(frame) -> None:
+        await rig.on_message(frame)
+        if isinstance(frame, ResultMessage):
+            sdk_logging.log_turn_done(frame, started_ms=0.0)
+    return on_message
+
+
+def _costs_logged(caplog) -> list[str]:
+    """The cost on each line that logs a turn's end, in order."""
+    return [r.getMessage().split("cost_usd=")[1].split()[0] for r in caplog.records
+            if r.name == "sdk" and r.getMessage().startswith("turn_done ")]
+
+
+async def test_the_result_read_out_for_a_cancelled_turn_is_logged_with_its_cost(main, caplog):
+    rig = await main()
+    with caplog.at_level(logging.INFO, logger="sdk"):
+        await his_turn(rig, total=0.0001)       # logged by nobody here: 0.0001 of the total
+        task = rig.turn(on_message=_logging_as_a_turn_does(rig))
+        u = await rig.wrote()
+        rig.sdk.feed(init(), echo(u), text("so"))
+        await rig.sdk.read()
+        rig.sdk.on_interrupt = lambda: rig.sdk.feed(text("so far"),
+                                                    interrupted_result(total=0.0003))
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await done(task)
+        # the cancelled turn never saw its result: the read-out logged it, once,
+        # with that turn's own cost
+        assert _costs_logged(caplog) == ["0.0002"]
+
+        task = rig.turn(on_message=_logging_as_a_turn_does(rig))
+        u = await rig.wrote()
+        rig.sdk.feed(init(), echo(u), text("fresh"), result(total=0.0007))
+        await done(task)
+    # the next turn's line carries its own cost and nothing of the cancelled one
+    assert _costs_logged(caplog) == ["0.0002", "0.0004"]
+
+
+async def test_a_turn_cancelled_after_its_result_was_taken_is_logged_once(main, caplog):
+    rig = await main()
+    logged, go_on = asyncio.Event(), asyncio.Event()
+    logging_on_message = _logging_as_a_turn_does(rig)
+
+    async def held_at_the_result(frame) -> None:
+        await logging_on_message(frame)
+        if isinstance(frame, ResultMessage):
+            logged.set()
+            await go_on.wait()
+
+    with caplog.at_level(logging.INFO, logger="sdk"):
+        task = rig.turn(on_message=held_at_the_result)
+        u = await rig.wrote()
+        rig.sdk.feed(init(), echo(u), text(), result(total=0.0002))
+        await asyncio.wait_for(logged.wait(), WAIT)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await done(task)
+    assert _costs_logged(caplog) == ["0.0002"]
+    assert rig.sdk.interrupts == 0 and rig.client.state == "warm"
+
+
 async def test_a_turn_cancelled_before_its_message_is_written_has_nothing_to_undo(main):
     rig = await main()
     rig.sdk.feed(init(), user(origin=PEER))
@@ -1057,6 +1121,24 @@ async def test_a_turn_of_his_own_that_dies_before_its_echo_is_not_a_loss(main):
     with pytest.raises(ProcessError):
         await done(task)
     assert rig.lost == []
+
+
+async def test_a_completions_turn_that_dies_before_his_echo_is_a_loss(main):
+    # Written; then a helper's completion arrives between turns, before the
+    # init of the turn that takes it up. That turn is the completion's, not his
+    # own in the making: it died with the process, and the loss is reported.
+    # His message fails as it does when his own turn dies.
+    rig = await main()
+    await his_turn(rig, started(W1))
+    task = rig.turn()
+    await rig.wrote()
+    rig.sdk.feed(updated(W1, "completed"), notified(W1), init())
+    await rig.sdk.read()
+    assert rig.state.turn == "sdk" and rig.state.private and rig.state.workers == {}
+    rig.sdk.end(ProcessError("Command failed", exit_code=1))
+    with pytest.raises(ProcessError):
+        await done(task)
+    assert rig.lost == [1]
 
 
 async def test_a_colleagues_turn_that_dies_after_his_write_is_a_loss(main):

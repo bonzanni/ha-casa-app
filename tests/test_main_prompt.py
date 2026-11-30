@@ -29,17 +29,20 @@ import pytest
 import agent as agent_mod
 import reload as reload_mod
 import role_tree
+import session_gate
 import test_main_session_options as options_world
 import tools as tools_mod
 from config import DelegateEntry
 from plugin_fixtures import mk_registry
 from plugin_registry import reload_snapshot
 from sdk_client_pool import ManagedSdkClient, interrupt_turns
-from sdk_stream import StreamClient, echo, init, result, settle, text
+from sdk_stream import (
+    StreamClient, echo, init, result, settle, started, text, tool_result, tool_use,
+)
 from session_registry import build_scoped_session_key
 from test_main_session_options import FINANCE_BOT, _built, _typed
 from test_main_turns import (  # noqa: F401 — the household fixtures
-    WAIT, _config, his, his_turn, home, household,
+    W1, WAIT, _config, his, his_turn, home, household, notes_of, until,
 )
 
 # Literals on purpose: a test that read them from the constants it pins would
@@ -438,6 +441,80 @@ async def test_stop_still_reaches_a_reply_that_was_under_way_when_the_wiring_cha
     assert await interrupt_turns(cid) == 0
     assert ellen.key not in ellen.agent._pool._entries
     assert main.state == "closed" and ellen.sdk.last.disconnects == 1
+
+
+async def test_the_close_after_a_change_leaves_a_main_built_since(home):
+    """The close is for the client that was there when the wiring changed. A
+    message of his that waited behind the reply under way runs before it: it
+    starts the session on the changed prompt and may start a helper there."""
+    ellen = home.ellen
+    _unwire(home)
+    await his_turn(home, ellen, "hello")
+    before = ellen.entry()
+
+    # A reply is under way and his next message waits for the session when
+    # Alex starts to list Ellen.
+    await home.bus.send(his("and the invoices?", ellen))
+    u = await ellen.sdk.wrote()
+    ellen.sdk.feed(init(), echo(u), text("Looking"))
+    await ellen.sdk.read()
+    await home.bus.send(his("and the rent?", ellen))
+    await until(lambda: session_gate._SESSION_GATES[ellen.key][1] == 2)
+    home.alex.agent.config = dataclasses.replace(home.alex.agent.config, delegates=[PAPERWORK])
+    reload_mod._refresh_role_map(_runtime(home), context="test")
+    closing = list(reload_mod._PROMPT_REFRESH_TASKS)
+    assert closing
+    await settle()
+
+    # The reply ends. His next message finds the prompt changed: a new
+    # session, in which the agent starts a helper.
+    ellen.sdk.feed(result())
+    await ellen.finished()
+    u = await ellen.sdk.wrote()
+    since = ellen.entry()
+    assert since is not before and before.state == "closed"
+    assert len(ellen.sdk.clients) == 2
+    ellen.sdk.feed(init(), echo(u), tool_use("Agent"), started(W1), tool_result(),
+                   text("On it."), result())
+    await ellen.finished()
+    for task in closing:
+        await asyncio.wait_for(task, WAIT)
+    await settle()
+
+    assert ellen.entry() is since and since.state == "warm"
+    assert ellen.sdk.last.disconnects == 0
+    assert since.helpers_alive() == ["a job"]
+    assert notes_of(ellen) == []                    # nothing was lost: no line to carry on
+
+
+async def test_which_client_a_close_is_for_is_decided_when_it_is_asked(home):
+    ellen = home.ellen
+    await his_turn(home, ellen, "hello")
+    asked_for = ellen.entry()
+    closing = ellen.agent.close_main()              # asked now; it has not run yet
+    await ellen.agent._pool.close_key(ellen.key)
+    await his_turn(home, ellen, "hello again")      # another client, under the same key
+    since = ellen.entry()
+    assert since is not asked_for
+
+    await asyncio.wait_for(closing, WAIT)
+
+    assert ellen.entry() is since and since.state == "warm"
+    assert ellen.sdk.last.disconnects == 0
+
+
+async def test_a_change_with_no_main_there_schedules_no_close(home):
+    _unwire(home)
+    assert home.ellen.key not in home.ellen.agent._pool._entries
+
+    home.alex.agent.config = dataclasses.replace(home.alex.agent.config, delegates=[PAPERWORK])
+    actions = await _refresh(home)
+
+    assert not any(action.startswith("close_mains_") for action in actions)
+    # the main his next message starts is not closed by that change
+    await his_turn(home, home.ellen, "hello")
+    await settle()
+    assert home.ellen.entry().state == "warm"
 
 
 async def _two_mains(home, *, ellen_lists=(), alex_lists=()):

@@ -242,3 +242,43 @@ async def test_a_main_with_nothing_in_flight_is_swept_as_today(household):
     assert len(household.clients[ELLEN].written) == 2     # the same client, warm
     await ellen._sweep_once()
     assert household.open() == set() and household.closed(ELLEN)
+
+
+async def test_the_sweep_looks_again_before_it_closes_each_client(household):
+    """Three sessions are idle past the bound when a sweep begins. Closing
+    the first takes a while; meanwhile his message is answered in the main,
+    which starts a helper, and another session is used. The sweep closes
+    neither: each is judged again, as it is then, right before its close."""
+    pool = household.pool()
+    await household.other_turn(pool, VOICE[0])
+    await household.his_turn(pool, ALEX)
+    await household.other_turn(pool, VOICE[1])
+    household.now += 31 * MINUTE
+
+    closing, go_on = asyncio.Event(), asyncio.Event()
+    first = household.clients[VOICE[0]]
+    disconnect = first.disconnect
+
+    async def slow() -> None:
+        closing.set()
+        await go_on.wait()
+        await disconnect()
+    first.disconnect = slow
+
+    sweep = asyncio.create_task(pool._sweep_once())
+    await asyncio.wait_for(closing.wait(), WAIT)
+    await household.his_turn(pool, ALEX, started(W1))
+    await household.other_turn(pool, VOICE[1])
+    go_on.set()
+    await asyncio.wait_for(sweep, WAIT)
+
+    assert household.open() == {ALEX, VOICE[1]}
+    assert household.closed(VOICE[0])
+    assert not household.closed(ALEX) and not household.closed(VOICE[1])
+    assert pool._entries[ALEX].state == "warm"
+    assert pool._entries[ALEX].helpers_alive() == ["a job"]
+
+    # with nothing more happening, the other session is closed by a later sweep
+    household.now += 31 * MINUTE
+    await pool._sweep_once()
+    assert household.open() == {ALEX} and household.closed(VOICE[1])

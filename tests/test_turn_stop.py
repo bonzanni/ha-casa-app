@@ -744,3 +744,115 @@ async def test_stop_end_to_end_from_the_update_to_the_reply(
             pass
         dispatch.cancel()
         await agent.aclose()
+
+
+class NumberingClient:
+    """Answers each message with its number. The first answer waits until
+    *release* is set, as a long reply does."""
+
+    def __init__(self, options, release: asyncio.Event) -> None:
+        self.options = options
+        self.queries: list[str] = []
+        self.interrupts = 0
+        self.in_flight = asyncio.Event()
+        self._release = release
+
+    async def connect(self):
+        return None
+
+    async def disconnect(self):
+        return None
+
+    async def interrupt(self):
+        self.interrupts += 1
+
+    async def query(self, prompt, session_id="default"):
+        self.queries.append(prompt)
+
+    async def receive_response(self):
+        number = len(self.queries)
+        if number == 1:
+            self.in_flight.set()
+            await self._release.wait()
+        yield _mk_assistant(f"answer {number}")
+        yield _mk_result("sid-numbering")
+
+
+async def test_stop_reaches_a_message_that_waits_behind_an_earlier_one(
+    tmp_path, monkeypatch,
+):
+    """His earlier message is still being answered when he sends another and
+    presses Stop on it: the second waits for the session, in no pool. It ends
+    there, unwritten; the earlier reply is not touched. The session is not a
+    role's main."""
+    import session_gate
+
+    stepped = SteppedTime()
+    ch, bot = _mk_channel_with_fake_bot()
+    ch._new_draft_stream = functools.partial(
+        DraftStream, clock=stepped.clock, sleep=stepped.sleep)
+    agent, _registry = await _agent_on(
+        tmp_path, make_transport(ch).get("telegram"))
+    release = asyncio.Event()
+    clients: list[NumberingClient] = []
+
+    def make(options):
+        clients.append(NumberingClient(options, release))
+        return clients[-1]
+
+    monkeypatch.setattr("sdk_client_pool._default_make_client", make)
+
+    def message(cid: str):
+        msg = _trusted_msg()
+        msg.context["_tg_bot"] = CASA
+        msg.context["cid"] = cid
+        return msg
+
+    async def until(condition) -> None:
+        async def spin():
+            while not condition():
+                await asyncio.sleep(0)
+        await asyncio.wait_for(spin(), timeout=5)
+
+    bus = MessageBus()
+    target = message("-").target
+    bus.register(target, agent.handle_message)
+    turns = bus.queues[target]
+    dispatch = asyncio.create_task(bus.run_agent_loop(target))
+    try:
+        await bus.send(message("c-first"))
+        await until(lambda: clients and clients[0].in_flight.is_set())
+        assert agent._pool._entries[_KEY].is_main is False
+        await bus.send(message("c-second"))
+        await until(lambda: len(ch._streams) == 2
+                    and session_gate._SESSION_GATES[_KEY][1] == 2)
+
+        # Stop on the second message's draft, as Telegram reports it.
+        [(draft_id, chat)] = [(draft, chat) for draft, (chat, stream)
+                              in ch._streams.items() if stream.cid == "c-second"]
+        await ch._on_stop_update(types.SimpleNamespace(api_kwargs={
+            "stopped_message_generation": {
+                "chat": {"id": int(chat), "type": "private"},
+                "draft_id": draft_id}}))
+        assert clients[0].interrupts == 0           # the earlier reply goes on
+
+        release.set()
+        await asyncio.wait_for(turns.join(), timeout=5)
+        assert [len(c.queries) for c in clients] == [1]     # the second was never written
+        assert rich_markdown(bot) == ["answer 1"]   # no reply to it, no line about a failure
+        bot.send_message.assert_not_awaited()
+        assert ch._streams == {}
+
+        # his next message is answered as any is
+        await bus.send(message("c-third"))
+        await asyncio.wait_for(turns.join(), timeout=5)
+        assert rich_markdown(bot) == ["answer 1", "answer 2"]
+        assert sum(len(c.queries) for c in clients) == 2
+    finally:
+        release.set()
+        try:
+            await asyncio.wait_for(turns.join(), timeout=5)
+        except asyncio.TimeoutError:
+            pass
+        dispatch.cancel()
+        await agent.aclose()

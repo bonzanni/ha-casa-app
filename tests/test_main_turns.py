@@ -56,7 +56,8 @@ from memory import capture
 from operator_calls import OperatorCalls
 from output_boundary import TurnScope
 from own_voice_world import (
-    ALEX_BOT, CASA_BOT, OPERATOR, World, created, make_lifecycle, specialist, update,
+    ALEX_BOT, CASA_BOT, OPERATOR, NetworkError, World, created, make_lifecycle, specialist,
+    update,
 )
 from plugin_fixtures import mk_registry
 from plugin_registry import reload_snapshot
@@ -256,7 +257,7 @@ async def _household(tmp_path, monkeypatch, *, chat: str = "open") -> SimpleName
     monkeypatch.setattr(agent_mod, "active_runtime", SimpleNamespace(
         bus=bus, agents={"assistant": ellen.agent, "finance": alex.agent}))
     return SimpleNamespace(ellen=ellen, alex=alex, bus=bus, registry=registry,
-                           lifecycle=lifecycle, host=host, loops=loops,
+                           lifecycle=lifecycle, host=host, world=world, loops=loops,
                            transport=eps.transport, tmp_path=tmp_path)
 
 
@@ -819,6 +820,33 @@ async def test_waking_a_role_whose_chat_is_not_open_says_so(household, process):
 
     await settle()
     assert alex.turns == before                     # nothing was dispatched
+
+
+@pytest.mark.parametrize("chat", ["its bot is being recovered", "dormant"])
+async def test_waking_a_role_whose_opened_chat_is_away_says_try_later(home, chat):
+    """He opened the chat long ago. While its bot is being recovered, or the
+    chat is closed for now, there is nothing for him to open: the sender is
+    told it cannot be reached now."""
+    alex = home.alex
+    assert own_voice.own_chat_state("finance") == "open"
+    if chat == "dormant":
+        home.world.configs["finance"] = specialist("Alex", own=False)
+        await home.lifecycle.on_upgrade("finance")
+        assert own_voice.own_chat_state("finance") == "dormant"
+    else:
+        home.world.tokens[ALEX_BOT] = f"{ALEX_BOT}:alex-token-rotated-cccccccc"
+        home.world.fetch_errors[ALEX_BOT] = NetworkError("timed out")
+        await home.lifecycle.on_updated(
+            created(ALEX_BOT, "AlexTest", "HeyAlexTestBot"), OPERATOR)
+        assert own_voice.own_chat_state("finance") == "no_bot"
+        assert own_voice.is_recovering("finance")
+    before = list(alex.turns)
+
+    assert await asyncio.wait_for(alex.agent.wake_main("Ellen"), 1.0) == (
+        "Alex can't be reached right now.")
+
+    await settle()
+    assert alex.turns == before and alex.sdk.clients == []      # nothing was dispatched
 
 
 @pytest.mark.parametrize("endpoint", ["not bound yet", "bound and not ready"])

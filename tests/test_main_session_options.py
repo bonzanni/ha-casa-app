@@ -546,6 +546,11 @@ async def test_the_tree_hook_refuses_and_allows(home, caplog):
             agent_id=None, role_map=tools_mod._agent_role_map)
         assert "assistant-42" in refusal and "garden" not in refusal
         assert _counted(caplog) == ["from=finance to=assistant"]      # not counted
+        # The same message from a helper: refused with where a helper may
+        # write, its main first.
+        assert _reason(await hook({**TO_AN_UNLISTED_NAME, **_HELPER}, "t", {})) == (
+            "You can write to: main, assistant-42. Use the colleague's name.")
+        assert wake.asked == ["assistant"]
 
         # A helper's call to its plugin runs; its call to a tool of Casa's
         # that talks to the person is the main's.

@@ -1090,10 +1090,13 @@ def _role_map() -> dict[str, Any]:
 
 
 def _schedule_main_close(agent: Any, role: str) -> bool:
-    """Background-close ``agent``'s main, and nothing else of the agent's,
-    so its next turn starts on its current list of colleagues. True when a
-    close was scheduled.
+    """Background-close the client ``agent``'s main has now, and nothing
+    else of the agent's, so its next turn starts on its current list of
+    colleagues. True when a close was scheduled; a main with no client now
+    has nothing to close.
 
+    ``Agent.close_main`` decides which client here, at this call, before the
+    close first runs: a client a later turn builds is not that one.
     BACKGROUND for the reason :func:`_schedule_prompt_refresh` gives: the
     close waits for the main's running turn, which may be the one reloading.
     Tolerates the non-Agent stand-ins of the reload test suite."""
@@ -1101,7 +1104,10 @@ def _schedule_main_close(agent: Any, role: str) -> bool:
     if close is None:
         return False
     try:
-        task = asyncio.create_task(close(), name=f"main-close:{role}")
+        closing = close()
+        if closing is None:
+            return False
+        task = asyncio.create_task(closing, name=f"main-close:{role}")
     except Exception:  # noqa: BLE001 — best-effort refresh, never block reload
         logger.warning("main close raised while scheduling for role=%s", role,
                        exc_info=True)

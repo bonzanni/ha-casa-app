@@ -167,6 +167,8 @@ def test_a_listed_role_that_is_not_loaded_is_not_reachable(roles):
 _HELPER = "a3f09c2d18e47b560"           # the shape of a helper's id: "a" and 16 hex digits
 _REFUSED = ("You can write to: assistant-42, travel-42, and to your own helpers by their id. "
             "Use the colleague's name.")
+# What a helper is told: its main first, then the colleagues.
+_HELPER_REFUSED = "You can write to: main, assistant-42, travel-42. Use the colleague's name."
 
 
 @pytest.mark.parametrize("to, agent_id, expected", [
@@ -185,6 +187,10 @@ _REFUSED = ("You can write to: assistant-42, travel-42, and to your own helpers 
     ("b3f09c2d18e47b560", None, _REFUSED),
     ("main", _HELPER, None),                          # a helper writes to its own main
     ("main", None, _REFUSED),
+    ("garden-42", _HELPER, _HELPER_REFUSED),          # a helper's call, refused as the main's is
+    ("travel-77", _HELPER, _HELPER_REFUSED),
+    ("finance-42", _HELPER, _HELPER_REFUSED),         # its own main, by the main's name
+    (None, _HELPER, _HELPER_REFUSED),
     ("uds:/tmp/cc-socks/1.sock", None, _REFUSED),     # an address, not a name
     ("uds:/tmp/cc-socks/travel-42", None, _REFUSED),
     (None, None, _REFUSED),
@@ -210,6 +216,10 @@ def test_a_main_wired_to_nobody_is_told_so(roles):
         garden, {"to": _HELPER}, agent_id=None, role_map=roles) is None
     assert role_tree.recipient_refusal(
         garden, {"to": "main"}, agent_id=_HELPER, role_map=roles) is None
+    # its helper is told where it can write
+    assert role_tree.recipient_refusal(
+        garden, {"to": "finance-42"}, agent_id=_HELPER, role_map=roles) == (
+        "You can write to: main.")
 
 
 # --- the one rule for a helper's tool call --------------------------------------------------

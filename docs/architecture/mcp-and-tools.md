@@ -115,10 +115,14 @@ helpers; the main-session variants (`main_session_disallowed`, `main_session_set
 accepted only at `Agent._build_options` and `tools._build_specialist_options`, on the branch
 their `main` argument selects. A role's main — an agent's pooled Telegram chat with the
 configured operator — exchanges messages with the mains its lists allow and starts helpers of
-its own role, under the checks in [`role-trees.md`](role-trees.md); no other session — the
-same agent's voice, scheduled, webhook and delegated sessions included — is offered the
-tools a main is (`role_tree.MAIN_BUILTINS`). Agent-to-agent work outside a main goes through
-Casa's delegation.
+its own role, under the checks in [`role-trees.md`](role-trees.md). The builders add a
+main's tools (`role_tree.MAIN_BUILTINS`: `Agent`, `SendMessage`, `TaskStop`) to what a main
+is offered, and to no other session's offer — the same agent's voice, scheduled, webhook and
+delegated sessions included. Outside a main, a built-in is offered when the role's own
+`tools.allowed` names it (`claude_runtime.builtin_tools`): `TaskStop`, which stops a
+background task of the session's own, is offered there only when the role grants it, and
+`SendMessage` is denied whatever the role grants. Agent-to-agent work outside a main goes
+through Casa's delegation.
 
 What it does not cover: `Agent` and `Task` are denied in code on every specialist build that
 is not a main (`tools._with_subagent_spawn_disallowed`) and on a plugin job's; a resident's

@@ -55,6 +55,12 @@ def own_chat_state(role: str) -> OwnChatState:
     return _lifecycle().state(role)
 
 
+def is_recovering(role: str) -> bool:
+    """Whether *role*'s own bot is being recovered now: its chat cannot be
+    posted to until that ends, whatever state it was in before."""
+    return _lifecycle().is_recovering(role)
+
+
 def endpoint_for(role: str) -> "TelegramChannel | None":
     """The endpoint bound to *role*'s own bot, in any phase, else ``None``."""
     lc = _lifecycle()

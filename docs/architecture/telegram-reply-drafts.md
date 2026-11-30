@@ -70,7 +70,11 @@ turn report carries `stopped`, and what was written is delivered as an ordinary 
 no confirmation line. An approval card, a background job or a browsing request the turn
 already started keeps running, each with its own way to end; a synchronous delegation in
 flight ends because the SDK cancels the parent's tool call and the delegation's own cancel
-path cancels the child. In a role's main the stop reaches only the turn Casa is running there,
+path cancels the child. A message that still waits for its session, behind another turn of
+the same conversation, is in no pool: the stop is kept by its correlation id
+(`sdk_client_pool.stop_asked`), and when the turn reaches the session it ends there
+(`Agent._process`), with nothing written, no client and no reply, reporting `stopped`. In a
+role's main the stop reaches only the turn Casa is running there,
 and Casa relies on the pinned CLI ending, at an interrupt, every helper alive in the session:
 the agent is then told, with a line of Casa's, which of them the Stop ended
 ([`role-trees.md`](role-trees.md)).
@@ -100,7 +104,9 @@ the reply arrives whole when the turn finishes. `interrupt_turns` reaches a turn
 or one an invalidation or the pool's own close has taken out of the map and is waiting on. It
 does not reach a turn that runs outside the pool, nor one whose client a reset of its
 conversation (`SdkClientPool.close_key`) or an eviction took out of the map while the turn
-ran.
+ran, nor one whose session is still connecting. A stop kept for a turn that waits stops it
+only within `STOPS_ASKED_MAX_AGE_S` (30 minutes) of the press; at most `STOPS_ASKED_CAP` (64)
+are kept, and none past the end of the turn it was asked for.
 
 **INV-TURN-016**: A turn whose winning attempt was stopped through `interrupt_turns` delivers what it wrote as its reply; when it wrote nothing it ends in silence — never Casa's line for a silence after consumed retries — and records no verdict on the health of the session it resumed.
 

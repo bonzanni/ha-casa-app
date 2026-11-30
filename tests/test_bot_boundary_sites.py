@@ -333,7 +333,8 @@ IDENTITY_SITE_HITS = {
         "OperatorWords.get": 2, "OperatorWords.record": 3, "_login_item_reply": 1, "judge": 1,
         "parse_reply": 1,
     },
-    "agent.py": {"build_restricted_webhook_options": 1, "Agent._main_connected": 1},
+    "agent.py": {"build_restricted_webhook_options": 1, "Agent._main_connected": 1,
+                 "Agent.close_main": 1},
     "agent_home.py": {"provision_agent_home": 1},
     "agent_lane.py": {"Fault": 1},
     "agent_registry.py": {"KnownAgent": 1},
@@ -585,7 +586,7 @@ IDENTITY_SITE_HITS = {
         "SdkClientPool.__init__": 1, "SdkClientPool._counted": 1, "SdkClientPool._drop": 2,
         "SdkClientPool._enforce_caps._lru": 1,
         "SdkClientPool._entry_stub": 2, "SdkClientPool._evict": 2,
-        "SdkClientPool._sweep_once": 1, "SdkClientPool.close_key": 1, "SdkClientPool.turn": 6,
+        "SdkClientPool._sweep_once": 2, "SdkClientPool.close_key": 2, "SdkClientPool.turn": 6,
         "interrupt_turns": 1,
     },
     "secrets_resolver.py": {"<module>": 1},
@@ -760,6 +761,8 @@ IDENTITY_FUNCTIONS = {
     ("agent.py", "Agent._main_connected"): (SAFE, "a look at the agent's own pooled client "
                                                   "under its session key, which names the "
                                                   "role and the chat: one role, one bot"),
+    ("agent.py", "Agent.close_main"): (SAFE, "the agent's own pooled client under its session "
+                                             "key, taken to say which one a close is for"),
     ("tools.py", "_erase_gate._run"): (SAFE, "Casa's own erase question: always on Casa's bot"),
     ("result_broker.py", "PostRecord"): (NOISE, "a record's fields"),
     ("result_broker.py", "PostEvent"): (NOISE, "an event's fields"),

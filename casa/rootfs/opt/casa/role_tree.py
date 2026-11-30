@@ -295,7 +295,9 @@ def recipient_refusal(identity: MainIdentity, tool_input: dict, *,
     only inside the sender's own session; and the name of the main, with the
     same person, of a role :func:`reach` allows. The check is by role, so it
     is the same for a worker's call. Anything else is refused, an address
-    that is not a name included."""
+    that is not a name included. The reason names where the sender may
+    write: for the main its colleagues and its own workers, for a worker
+    ``main`` and then the colleagues."""
     to = tool_input.get("to")
     colleagues = reach(identity.role, role_map)
     if isinstance(to, str):
@@ -306,9 +308,14 @@ def recipient_refusal(identity: MainIdentity, tool_input: dict, *,
         named = parse_main_name(to)
         if named is not None and named[1] == identity.person and named[0] in colleagues:
             return None
-    if not colleagues:
-        return _NOBODY
     names = sorted(main_name(role, identity.person) for role in colleagues)
+    if agent_id:
+        if not names:
+            return "You can write to: main."
+        return ("You can write to: " + ", ".join(["main", *names])
+                + ". Use the colleague's name.")
+    if not names:
+        return _NOBODY
     return ("You can write to: " + ", ".join(names)
             + ", and to your own helpers by their id. Use the colleague's name.")
 

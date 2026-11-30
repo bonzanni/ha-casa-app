@@ -16,7 +16,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from types import MappingProxyType
-from typing import Any, Awaitable, Callable, Literal, Mapping
+from typing import Any, Awaitable, Callable, Coroutine, Literal, Mapping
 
 from claude_agent_sdk import (
     AgentDefinition,
@@ -95,6 +95,7 @@ from sdk_client_pool import (
     PoolClosing,
     PoolUnavailable,
     SdkClientPool,
+    stop_asked,
 )
 from retry import RETRY_KINDS, _env_int, retry_sdk_call
 from tokens import (
@@ -2616,8 +2617,11 @@ class Agent:
         # the pool / bypass client as ``origin=`` (the warm client rewrites its
         # read-task-visible holder from it per turn — spec Q7). Same content on
         # both seams.
+        # The turn's correlation id: the one its record carries, the pool
+        # runs it under, and a stop is asked for it by.
+        turn_cid = cid_var.get()
         origin_snapshot = self._origin_for(
-            msg, scope, cid=cid_var.get(), origin_question=origin_question)
+            msg, scope, cid=turn_cid, origin_question=origin_question)
         origin_token = origin_var.set(origin_snapshot)
         # Task 14 / #199: per-turn explanation scaffolding. ``explain_draft`` is
         # populated by ``_build_options`` (projection + served memory view);
@@ -3173,6 +3177,14 @@ class Agent:
                 # the gate and before anything of the turn is made.
                 if carry_on and not self._carry_on_due(msg.channel, channel_key):
                     return None
+                # A stop asked for this turn while it waited for its session,
+                # in no pool yet: it ends here, a turn stopped before it
+                # wrote anything, with no client and nothing written.
+                if stop_asked(turn_cid):
+                    logger.info("turn stopped where it waited for its session "
+                                "(role=%s)", self.config.role)
+                    report["stopped"] = True
+                    return None
                 # A specialist's conversation: this turn's session extras,
                 # keyed by its session key (its pad lives as long as its
                 # session).
@@ -3390,6 +3402,10 @@ class Agent:
 
             return response_text or None
         finally:
+            # A stop that was asked for this turn and found it in no pool is
+            # not kept past the turn: a later turn under the same id (the
+            # report of a delegation this one started) is not stopped by it.
+            stop_asked(turn_cid)
             if carry_on:
                 # This line has run, ended early or failed: a later loss of
                 # the main's work may ask it again.
@@ -4508,21 +4524,35 @@ class Agent:
             logger.warning("main session: a line for %s was not dispatched: %s",
                            identity.role, taken)
 
-    async def close_main(self) -> None:
-        """Close the client of this agent's main, and nothing else of the
-        agent's: its next turn starts the session on its current options.
+    def close_main(self) -> Coroutine[Any, Any, None] | None:
+        """The close of the client this agent's main has now, and of nothing
+        else of the agent's, for the caller to run: the main's next turn
+        starts the session on its current options. ``None`` when the main has
+        no client now.
 
-        The main's session write gate is taken first. Closing takes the
-        client out of the pool before it waits for a turn that is running,
-        and a Stop finds a turn through the pool: closed under the gate, no
-        turn of Casa's is running in the main, so a reply that was under way
-        can still be stopped to its end. A main closed with work in flight
-        has lost it, as any client does (its ``on_lost``)."""
+        Which client is decided here, at the call. The close then takes the
+        main's session write gate, and closes that client only if the pool
+        still holds it under the main's key: a client a turn has built there
+        meanwhile is left as it is.
+
+        Closing takes the client out of the pool before it waits for a turn
+        that is running, and a Stop finds a turn through the pool: closed
+        under the gate, no turn of Casa's is running in the main, so a reply
+        that was under way can still be stopped to its end. A main closed
+        with work in flight has lost it, as any client does (its
+        ``on_lost``)."""
         identity = self._own_main()
         if identity is None:
-            return
-        async with session_write_gate(identity.channel_key):
-            await self._pool.close_key(identity.channel_key)
+            return None
+        key = identity.channel_key
+        client = self._pool._entries.get(key)
+        if client is None:
+            return None
+
+        async def close() -> None:
+            async with session_write_gate(key):
+                await self._pool.close_key(key, only=client)
+        return close()
 
     def _main_connected(self, identity: MainIdentity) -> bool:
         """Whether the session of *identity*'s main has a live process now:
@@ -4577,9 +4607,11 @@ class Agent:
 
     def _chat_unreachable(self) -> str | None:
         """Why this agent's chat with the operator cannot be posted to now:
-        ``"not_open"`` for an agent with a chat of its own that the person
-        has not opened, ``"unreachable"`` while the bot it posts through (its
-        own, or Casa's for the resident) is not up; ``None`` when it can."""
+        ``"not_open"`` for an agent with a chat of its own that is still to
+        be set up or opened by the person; ``"unreachable"`` while that chat
+        is closed for now or its bot is being recovered, and while the bot
+        the agent posts through (its own, or Casa's for the resident) is not
+        up; ``None`` when it can."""
         import own_voice
         from channels.telegram_transport import telegram_transport
 
@@ -4587,7 +4619,10 @@ class Agent:
             # The lifecycle's own state, not the rule its surfaces post by:
             # that rule also lets them post while the agent's first greeting
             # is on its way, in a chat that is not open yet.
-            if own_voice.own_chat_state(self.config.role) != "open":
+            state = own_voice.own_chat_state(self.config.role)
+            if state == "dormant" or own_voice.is_recovering(self.config.role):
+                return "unreachable"
+            if state != "open":
                 return "not_open"
             endpoint = own_voice.endpoint_for(self.config.role)
         else:

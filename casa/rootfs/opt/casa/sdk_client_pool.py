@@ -123,6 +123,8 @@ class _Submission:
         self.uuid = str(uuid_mod.uuid4())
         self.origin = origin
         self.cid = cid
+        #: when the turn was started, for the line that logs its end
+        self.started_ms = time.monotonic() * 1000
         self.stage = _WAITING
         self.frames: asyncio.Queue = asyncio.Queue()
         #: set whenever the wait for a quiet session has something to look at
@@ -967,7 +969,10 @@ class ManagedSdkClient:
         work off: a helper alive, or a turn the SDK started still running.
         A turn that is taken to answer a message Casa wrote and has not
         echoed it yet is Casa's own in the making, not such a turn: it fails
-        as a turn of Casa's does. A reset and the process's own stop report
+        as a turn of Casa's does. It is taken so only while nothing of a
+        colleague's or a helper's has arrived since the last result: a
+        completion that came in before the turn's ``init`` makes the turn
+        the completion's. A reset and the process's own stop report
         nothing."""
         if self._loss_settled:
             return
@@ -976,6 +981,7 @@ class ManagedSdkClient:
         sub = self._pending
         owed = state.turn == "sdk" and not (
             sub is not None and self._candidate_of_his(sub)
+            and not state.private
         )
         if not state.workers and not owed:
             return
@@ -1218,7 +1224,9 @@ class ManagedSdkClient:
 
     async def _undo(self, sub: _Submission) -> None:
         if self.result_received:
-            return                  # the turn's result was already taken
+            # The turn took its result, and logged its end, before it was
+            # cancelled: nothing to interrupt or read out.
+            return
         if sub.stage == _WRITTEN:
             await asyncio.wait_for(sub.settled.wait(), timeout=_ECHO_WAIT_S)
         if not sub.ended:
@@ -1227,7 +1235,12 @@ class ManagedSdkClient:
         await asyncio.wait_for(self._read_out(sub), timeout=_DRAIN_WAIT_S)
 
     async def _read_out(self, sub: _Submission) -> None:
+        """Read the cancelled turn *sub* to its result. The turn itself
+        never sees that result, so its end is logged here, once, with the
+        cost the reader gave it."""
         from claude_agent_sdk import ResultMessage
+
+        import sdk_logging
         while True:
             sdk_msg = await sub.frames.get()
             if sdk_msg is _STREAM_OVER:
@@ -1236,6 +1249,8 @@ class ManagedSdkClient:
                 s = getattr(sdk_msg, "session_id", None)
                 if s:
                     self.sid = s
+                sdk_logging.log_turn_done(
+                    sdk_msg, started_ms=sub.started_ms, cost_usd=sub.cost)
                 return
 
 
@@ -1417,9 +1432,11 @@ class SdkClientPool:
                 if compact:
                     # A main quiet past its window keeps its conversation
                     # while it has work in flight: starting afresh would end
-                    # its helpers. The conversation is compacted in place.
+                    # its helpers. The turn compacts it in place, ahead of
+                    # its message, once the session is quiet.
                     logger.info("pool: %s quiet past its window with work in "
-                                "flight; compacted in place", channel_key)
+                                "flight; its conversation is kept and compacted "
+                                "ahead of the message", channel_key)
                     resume_sid = entry.sid
                 is_fresh = resume_sid is None
                 # Finding 2 (final-review): record the decision even when the
@@ -1696,13 +1713,16 @@ class SdkClientPool:
             )
         await entry.aclose()
 
-    async def close_key(self, channel_key: str, *,
-                        reset: bool = False) -> list[str]:
+    async def close_key(self, channel_key: str, *, reset: bool = False,
+                        only: "ManagedSdkClient | None" = None) -> list[str]:
         """AR-4 reset-hook target: close (flush) the key's warm client.
 
         ``reset`` says the conversation itself is being reset: a main session
         closed for that reports no loss of the work that ends with it, whether
         this call closes it or joins a close already under way.
+
+        ``only`` names the one client this call may close: when the key holds
+        another client, or none, it is left as it is and nothing is returned.
 
         Returns the description of each helper of a main that was alive when
         this call closed its client, under the entry's lock, so a helper that
@@ -1734,6 +1754,9 @@ class SdkClientPool:
                 continue
             async with self._pool_lock:
                 if self._invalidation_barriers.get(channel_key) is None:
+                    if (only is not None
+                            and self._entries.get(channel_key) is not only):
+                        return []
                     entry = self._entries.pop(channel_key, None)
                     break
             # A barrier without a close worker is only the synchronous window
@@ -2031,21 +2054,33 @@ class SdkClientPool:
             logger.info("fleet cap: LRU-closing %s", k)
             await p._evict(k, e)
 
-    async def _sweep_once(self) -> None:
+    def _sweep_due(self, key: str, entry: ManagedSdkClient) -> bool:
+        """The sweep's rule for the client *entry* under *key*, as it is
+        now: warm, nothing in flight, and idle past its bound or older than
+        the age limit."""
+        if entry.state != "warm" or entry.work_in_flight:
+            return False
         now = self._monotonic()
+        bound = min(
+            self._freshness(self._channel_of(key)).total_seconds(),
+            self.idle_seconds,
+        )
+        return ((now - entry.last_used) > bound
+                or (now - entry.created_at) > self.max_age_seconds)
+
+    async def _sweep_once(self) -> None:
         doomed: list[tuple[str, ManagedSdkClient]] = []
         async with self._pool_lock:
             for key, e in list(self._entries.items()):
-                if e.state != "warm" or e.work_in_flight:
-                    continue
-                bound = min(
-                    self._freshness(self._channel_of(key)).total_seconds(),
-                    self.idle_seconds,
-                )
-                if (now - e.last_used) > bound or \
-                        (now - e.created_at) > self.max_age_seconds:
+                if self._sweep_due(key, e):
                     doomed.append((key, e))
         for key, e in doomed:
+            # Each close is waited for, and a client picked above may have
+            # been used meanwhile: it is judged again right before its own
+            # close, and one the rule no longer names is left for a later
+            # sweep.
+            if self._entries.get(key) is not e or not self._sweep_due(key, e):
+                continue
             logger.info("pool sweep: closing %s (idle/max-age)", key)
             await self._evict(key, e)
         if doomed:
@@ -2075,6 +2110,33 @@ class SdkClientPool:
             )
 
 
+#: The stops asked for a turn that no pool held: the turn's correlation id,
+#: and when the stop was asked. At most :data:`STOPS_ASKED_CAP` are kept, the
+#: one asked first making room, and one older than
+#: :data:`STOPS_ASKED_MAX_AGE_S` stops nothing.
+STOPS_ASKED_CAP = 64
+STOPS_ASKED_MAX_AGE_S = 1800.0
+_stops_asked: dict[str, float] = {}
+_monotonic = time.monotonic
+
+
+def _keep_stop(cid: str) -> None:
+    """Keep the stop asked for the turn *cid*, the newest last, and drop
+    the oldest beyond the cap."""
+    _stops_asked.pop(cid, None)
+    _stops_asked[cid] = _monotonic()
+    while len(_stops_asked) > STOPS_ASKED_CAP:
+        del _stops_asked[next(iter(_stops_asked))]
+
+
+def stop_asked(cid: str) -> bool:
+    """Was a stop asked for the turn *cid* while no pool held it, and not
+    longer ago than :data:`STOPS_ASKED_MAX_AGE_S`? Answered once: the stop is
+    taken out, whatever the answer."""
+    at = _stops_asked.pop(cid, None)
+    return at is not None and _monotonic() - at <= STOPS_ASKED_MAX_AGE_S
+
+
 async def interrupt_turns(cid: str) -> int:
     """Interrupt every pooled turn running under ``cid``, in any agent's pool;
     return how many were asked to stop.
@@ -2089,7 +2151,11 @@ async def interrupt_turns(cid: str) -> int:
     A pool's clients are the ones in its map and the ones it is draining: an
     invalidation, like the pool's own close, takes an entry out of the map at
     once and then waits for the turn it is running, and that turn is stopped
-    like any other."""
+    like any other.
+
+    When no pooled turn runs under ``cid``, the stop is kept for the turn
+    that does: a message still waiting for its session is in no pool yet,
+    and its turn asks :func:`stop_asked` when it reaches the session."""
     if not cid or cid == "-":
         return 0
     # Keyed by entry, so one that is found in both places is asked once.
@@ -2098,6 +2164,8 @@ async def interrupt_turns(cid: str) -> int:
         for entry in (*pool._entries.values(), *pool._draining):
             if entry.state == "in_turn" and entry.turn_cid == cid:
                 running[entry] = None
+    if not running:
+        _keep_stop(cid)
     asked = 0
     for entry in running:
         if await entry.interrupt_turn():

@@ -34,7 +34,7 @@ The identity (`role_tree.MainIdentity`) is fixed for the session's life: its bot
 agent's own, Casa's for an agent with none, whatever bot a turn was born on; its session name
 is `<role>-<person>` (`role_tree.main_name`), which is how another main addresses it.
 
-**Only a main gets the tools of a tree, and they are added in two builders.** The two
+**The tools of a tree are added for a main alone, in two builders.** The two
 builders of an agent's own chat (`Agent._build_options` and, for a specialist,
 `tools._build_specialist_options` through `Agent._build_specialist_session_options`) build a
 main with: `Agent`, `SendMessage` and `TaskStop` offered (`role_tree.MAIN_BUILTINS`) and
@@ -46,7 +46,8 @@ skills; the tree hook and the compaction hook (`hooks.tree_matcher`,
 `hooks.main_compaction_matcher`); and, for its plugins, `CASA_SESSION_KIND=main`
 (`result_broker.broker_env`). A specialist's main is also granted `send_message` in code
 (`tools._send_message_grants`), so it can post in its chat whatever turn is running. Every
-other session keeps the clamps (INV-MCP-016 in [`mcp-and-tools.md`](mcp-and-tools.md)).
+other session keeps the clamps, and is offered `TaskStop` or `Agent` only where its role's
+own configuration grants it (INV-MCP-016 in [`mcp-and-tools.md`](mcp-and-tools.md)).
 
 **Who may write to whom comes from the lists, read both ways.** `role_tree.reach(role)` is
 every role on *role*'s own `delegates` list and every role whose list names *role*, among the
@@ -81,7 +82,9 @@ into `TreeState` (a turn runs from an `init` to its result; a helper, a `local_a
 lives from its start to its terminal update or notification; a background shell command is
 not a helper), costs each result once, tells the agent of each `init`, helper start, helper
 end and result (`Agent._on_fact`, which logs the cost of a turn the SDK started and marks the
-session used), and hands a turn of Casa's the frames that are its own. Casa relies on what
+session used), and hands a turn of Casa's the frames that are its own. A turn of Casa's
+that is cancelled is read out to its result by the client, which logs that turn's end with
+its cost. Casa relies on what
 the pinned CLI does: every turn begins with an `init` frame and ends with a result, one for
 one.
 
@@ -124,7 +127,10 @@ dropped before the chat's notes are read.
 **A colleague is woken before it is written to.** Before a message to another main is let
 through, the tree hook awaits `Agent.wake_main` on the agent Casa runs for that role now: a
 role whose chat the person has not opened, or whose bot is not up, cannot be reached and the
-sender is told why; a connected main is taken as it is; an idle one is started by a line of
+sender is told why: to have the person open a chat that is still to be set up or opened, or
+that the role cannot be reached right now when its chat is closed for now, or its bot is
+being recovered or not up (`Agent._chat_unreachable`); a connected main is taken as it is;
+an idle one is started by a line of
 Casa's ("<sender> is about to write to you. Nothing to do yet.") and the sender waits until
 its session is connected, for at most `role_tree.WAKE_WAIT_S` (60 s; the hook's own timeout is
 that and `hooks.TREE_HOOK_SPARE_S`, 30 s, more). A message that goes through is counted in the log
@@ -146,7 +152,10 @@ surviving it; after a compaction the main is told which helpers are still runnin
 
 **Stop, `/new` and a change of wiring end work, and say what they ended.** Stop on a reply
 stops only the turn Casa is running in the main: unwritten, it is withdrawn; written but not
-echoed, it is interrupted at the echo; running, now. Casa relies on the pinned CLI ending
+echoed, it is interrupted at the echo; running, now. A message that still waits for the
+session, behind another turn of the conversation, ends where it waits
+([`telegram-reply-drafts.md`](telegram-reply-drafts.md)). Casa relies on the pinned CLI
+ending
 every helper alive in the session at an interrupt, their end frames before the interrupted
 turn's result; the helpers alive at the stop that have ended by then are named to the agent
 in the Stop note (`role_tree.STOP_NOTE`). `/new` closes the main with the reset and, when
@@ -154,7 +163,9 @@ helpers were running, the person is told in one line which it stopped
 (`role_tree.stopped_line`). A reload closes the main, and only the main, of every agent whose
 colleagues now read differently
 (`reload._schedule_main_close`, `Agent.close_main`): a turn the SDK starts does not pass the
-resume check that starts a conversation afresh on a changed prompt.
+resume check that starts a conversation afresh on a changed prompt. The close is for the
+client the main has at the reload, and waits for the turn running there; a client that a
+message queued behind that turn has built by then is left open.
 
 **A main that lost work is asked to carry on.** Casa keeps no record of a main's work. When
 a main's client is disconnected with a helper alive or a turn Casa did not start still
@@ -203,7 +214,8 @@ fault without echoing it, and that nothing shows to be another's, is taken as it
 
 **INV-TREE-005**: A role's main client with a turn running or a helper alive is not closed by the pool's idle sweep or its age limit.
 
-Enforced in `SdkClientPool._sweep_once`; the caps leave it out of their count and their
+Enforced in `SdkClientPool._sweep_once`, which judges each client it picked again, as it is
+then, right before closing it; the caps leave it out of their count and their
 choice of what to evict (`_counted`, `_enforce_caps`). Once nothing is in flight it is swept
 as any client is, its idle time counted from its last fact. What it does not cover: a main
 that receives a colleague's message or starts a helper while the sweep is already closing it.
@@ -223,7 +235,8 @@ which builds no capture for it.
 **INV-TREE-008**: A role's main client disconnected while a helper is alive or a turn Casa did not start is still running reports that loss exactly once, however it is closed; a reset reports nothing.
 
 Enforced by `ManagedSdkClient._note_disconnect`, decided once when the disconnect is asked
-for. A turn of Casa's own that has not echoed its message yet is not such a turn, and Casa's
+for. A turn of Casa's own that has not echoed its message yet is not such a turn, unless a
+colleague's message or a helper's completion has arrived since the last result; Casa's
 own stop reports nothing either. What it does not cover: the line that follows a loss can
 reach a replacement agent while the old process is still being terminated.
 
