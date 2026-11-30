@@ -250,7 +250,7 @@ async def test_the_conversation_has_the_specialists_surface_not_the_residents(wo
     task = tools_mod._build_specialist_options(world.alex.config)
 
     assert _surface(conversation) == _surface(task)
-    for grant in (*agent_inbox.INBOX_TOOLS, "mcp__casa-framework__hand_off"):
+    for grant in agent_inbox.INBOX_TOOLS:
         assert grant in conversation.allowed_tools
     assert conversation.resume == "sid-x" and task.resume is None
     assert set(conversation.hooks) >= {"PostToolUse", "PostToolUseFailure"}

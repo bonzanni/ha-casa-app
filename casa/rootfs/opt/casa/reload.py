@@ -648,17 +648,23 @@ async def _load_agent_with_overlay_retry(runtime: Any, agent_dir: str, *,
         tier == "resident" and os.path.basename(agent_dir) in runtime.role_configs
     )
     roles_dir = await _specialist_roles_dir(runtime) if tier == "specialist" else None
+    # A specialist's binding and list are read from the installed tree under
+    # the runtime's own config root, like every other root this module uses.
+    tree = ({"specialists_root": Path(runtime.config_dir) / "specialists"}
+            if tier == "specialist" else {})
     try:
         cfg = await asyncio.to_thread(
             agent_loader.load_agent_from_dir, agent_dir,
-            policies=policies, roles_dir=roles_dir, binding_commit=binding_commit)
+            policies=policies, roles_dir=roles_dir, binding_commit=binding_commit,
+            **tree)
     except Exception:  # noqa: BLE001 — retried once for specialists, then re-raised
         if tier != "specialist":
             raise
         roles_dir = await _specialist_roles_dir(runtime)
         cfg = await asyncio.to_thread(
             agent_loader.load_agent_from_dir, agent_dir,
-            policies=policies, roles_dir=roles_dir, binding_commit=binding_commit)
+            policies=policies, roles_dir=roles_dir, binding_commit=binding_commit,
+            **tree)
     return cfg, roles_dir
 
 
@@ -1072,6 +1078,45 @@ def _schedule_prompt_refresh(agent: Any, role: str) -> bool:
     return True
 
 
+def _role_map() -> dict[str, Any]:
+    """The live role map (role -> configuration) as it is now; empty when it
+    cannot be read. The map is replaced, never changed, by a refresh."""
+    try:
+        import tools
+        return dict(tools._agent_role_map)
+    except Exception:  # noqa: BLE001 — a diff input, never worth failing on
+        logger.warning("role map read failed", exc_info=True)
+        return {}
+
+
+def _schedule_main_close(agent: Any, role: str) -> bool:
+    """Background-close the client ``agent``'s main has now, and nothing
+    else of the agent's, so its next turn starts on its current list of
+    colleagues. True when a close was scheduled; a main with no client now
+    has nothing to close.
+
+    ``Agent.close_main`` decides which client here, at this call, before the
+    close first runs: a client a later turn builds is not that one.
+    BACKGROUND for the reason :func:`_schedule_prompt_refresh` gives: the
+    close waits for the main's running turn, which may be the one reloading.
+    Tolerates the non-Agent stand-ins of the reload test suite."""
+    close = getattr(agent, "close_main", None)
+    if close is None:
+        return False
+    try:
+        closing = close()
+        if closing is None:
+            return False
+        task = asyncio.create_task(closing, name=f"main-close:{role}")
+    except Exception:  # noqa: BLE001 — best-effort refresh, never block reload
+        logger.warning("main close raised while scheduling for role=%s", role,
+                       exc_info=True)
+        return False
+    _PROMPT_REFRESH_TASKS.add(task)
+    task.add_done_callback(_PROMPT_REFRESH_TASKS.discard)
+    return True
+
+
 def _refresh_personality_maps(
     runtime: Any, actions: list[str], *, context: str,
 ) -> None:
@@ -1118,8 +1163,22 @@ def _refresh_role_map(runtime: Any, *, context: str) -> list[str]:
     those change what anyone else advertises. A cold reconnect costs seconds
     and a fresh prompt-cache prefix, so only the agents that declare a role
     whose name or presence CHANGED pay it.
+
+    A list changes the colleagues of the agents at both of its ends
+    (``role_tree.reach`` reads every list both ways), and so does a
+    colleague's new display name. The main of every agent whose list of
+    colleagues reads differently before and after (``role_tree.colleagues``:
+    each colleague, its display name, and what it is for, which says which
+    way the link runs) is closed, and only its main, whether or not the
+    agent's own list names the change: a turn the SDK starts there (a
+    colleague's message, a helper's result) does not pass the check that
+    starts a conversation afresh on a changed prompt, so a main left open
+    would go on with its old list.
     """
+    from role_tree import colleagues
+
     before = _delegate_directory()
+    map_before = _role_map()
     actions: list[str] = []
     # GH #356: reconciliation pass over the four personality maps. Every
     # role_configs mutation site already refreshes synchronously in place;
@@ -1157,6 +1216,20 @@ def _refresh_role_map(runtime: Any, *, context: str) -> list[str]:
         actions.append("refresh_role_map_failed")
         _note_failure(None, "refresh_role_map_failed")
         return actions
+
+    map_after = _role_map()
+    closed = 0
+    for role, agent in list(getattr(runtime, "agents", {}).items()):
+        try:
+            changed_colleagues = colleagues(role, map_before) != colleagues(role, map_after)
+        except Exception:  # noqa: BLE001 — a diff input, never worth failing on
+            logger.warning("colleagues of role=%s could not be compared (%s)",
+                           role, context, exc_info=True)
+            continue
+        if changed_colleagues and _schedule_main_close(agent, role):
+            closed += 1
+    if closed:
+        actions.append(f"close_mains_{closed}_roles")
 
     after = _delegate_directory()
     if before is None or after is None:
@@ -1685,12 +1758,12 @@ async def reload_agent(runtime: Any, *, role: str | None = None) -> list[str]:
     # idempotent no-op for roles that already have one.
     _start_bus_loop(runtime, role)
     actions.append("reregister_bus")
-    if tier == "specialist":
-        await _conversation_queue_registered(role)
 
     # F12: drain/close the replaced Agent's SDK client pool in the
     # background so no warm subprocess outlives this swap. Sol #4: track its
     # binding on runtime.draining so verify discloses the still-draining turn.
+    # Scheduled before the first await after the swap: a reload cancelled
+    # there still closes the agent it replaced.
     _schedule_agent_close(old_agent, runtime=runtime, role=role)
     actions.append("rebuild_agent_registry")
 
@@ -1698,7 +1771,11 @@ async def reload_agent(runtime: Any, *, role: str | None = None) -> list[str]:
     # without this, delegate_to_agent keeps resolving the PRE-reload
     # AgentConfig (stale tools.allowed etc.) for every fresh delegation.
     # #436: and refresh the prompts of whoever advertises this role.
+    # Before the same await, for the same reason.
     actions += _refresh_role_map(runtime, context=f"role={role}")
+
+    if tier == "specialist":
+        await _conversation_queue_registered(role)
 
     # Re-register triggers for that role only.
     scheduled_asks.revoke_role(role, "trigger_reloaded")
@@ -1813,11 +1890,12 @@ async def _reload_role_after_policies(
     runtime.agents[role] = new_agent
     runtime.bus.register(role, new_agent.handle_message)
     _start_bus_loop(runtime, role)
+    # F12: drain/close the replaced Agent's SDK client pool in the
+    # background so no warm subprocess outlives this swap. Scheduled before
+    # the await below: a cascade cancelled there still closes it.
+    _schedule_agent_close(old_agent, runtime=runtime, role=role)
     if tier == "specialist":
         await _conversation_queue_registered(role)
-    # F12: drain/close the replaced Agent's SDK client pool in the
-    # background so no warm subprocess outlives this swap.
-    _schedule_agent_close(old_agent, runtime=runtime, role=role)
 
 
 async def reload_policies(runtime: Any, *, role: str | None = None) -> list[str]:

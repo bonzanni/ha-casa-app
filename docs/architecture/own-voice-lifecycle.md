@@ -87,7 +87,9 @@ reaches no endpoint (the bot is not bound yet). So at the end of every binding �
 bot, a move bound at boot after `apply_switches`, a dormant bot bound again — the lifecycle
 spawns one greeting (`Lifecycle._speak_first` → `TelegramHost.speak_first` →
 `TelegramChannel.speak_first`), never awaited under the bot's lock; the boot of a bot that is
-already bound greets nobody, and nothing retries. Under the chat's serial lock the endpoint
+already bound greets nobody, and nothing retries. Publishing the bot as bound, in a binding
+or a recovery, also has its endpoint look again whether its agent is still to be asked to
+carry on after Casa started (`Lifecycle._bound`; [`role-trees.md`](role-trees.md)). Under the chat's serial lock the endpoint
 reads again whether the chat is unopened (a held message the binding released may have
 opened it, and an operator message holding the lock first opens it instead) and hands its
 agent a turn Casa starts: content `/start`, the reserved `synthetic: "chat_opening"` marker

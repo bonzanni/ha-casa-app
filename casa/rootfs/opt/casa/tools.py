@@ -14,7 +14,7 @@ import re
 import subprocess  # noqa: F401 — re-exported for existing callers
 import time
 import uuid
-from contextlib import asynccontextmanager, contextmanager, nullcontext
+from contextlib import asynccontextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from collections import OrderedDict
@@ -106,6 +106,8 @@ from claude_runtime import (
     cli_session_settings,
     ephemeral_extra_args,
     ephemeral_setting_sources,
+    main_session_disallowed,
+    main_session_settings,
     with_cross_session_tools_denied,
 )
 from media_policies import MEDIA_POLICIES
@@ -818,7 +820,8 @@ def _end_task_input(task_id: str, *_ignored: Any) -> None:
 def _attach_task_input(task_id: str, role: str, client: Any) -> bool:
     """*client*, the live session of *role*'s run for the task *task_id*,
     takes the task's queued and later replies. A run of another agent under
-    the same id (a hand-off inside the task) attaches nothing."""
+    the same id attaches nothing: only the agent the task was opened for
+    takes them."""
     if not task_id or _TASK_INPUTS.get(task_id) != role:
         return False
     import task_input
@@ -2859,25 +2862,12 @@ STORED_CALL_CONTEXT = (
     "</stored_call_context>")
 
 
-_HANDOFF_GRANT = "mcp__casa-framework__hand_off"
-
-
-def _handoff_grants(cfg, *, engagement: bool) -> tuple[str, ...]:
-    """Browser executor §5.4: ``hand_off`` for every specialist's delegated
-    or pinned build — granted in code, never declared by a bundle (#541 keeps
-    spawn tools off the bundle allowlist) — and for no engagement or job
-    build, the same condition as the inbox tools (``agent_inbox``)."""
-    if engagement or getattr(cfg, "kind", "") != "specialist":
-        return ()
-    return (_HANDOFF_GRANT,)
-
-
 _GUEST_GRANT = "mcp__casa-framework__guest_access"
 
 
 def _guest_grants(cfg, *, engagement: bool) -> tuple[str, ...]:
     """``guest_access`` for every specialist's own-chat, delegated or pinned
-    build, the same condition as ``hand_off``. Those builds share one tool
+    build, and for no engagement or job build. Those builds share one tool
     set, so the tool is present in the specialist's own chat as well and
     refuses there itself: it acts only on a turn summoned inside a group."""
     if engagement or getattr(cfg, "kind", "") != "specialist":
@@ -2899,6 +2889,28 @@ def _stop_work_grants(cfg, *, engagement: bool) -> tuple[str, ...]:
     return (_STOP_WORK_GRANT,)
 
 
+_SEND_MESSAGE_GRANT = "mcp__casa-framework__send_message"
+
+
+def _send_message_grants(*, main: bool) -> tuple[str, ...]:
+    """``send_message`` for a specialist's main session, its own chat with the
+    operator, granted in code: there it posts on purpose in that chat, whatever
+    turn is running. No other build of a specialist gets it."""
+    return (_SEND_MESSAGE_GRANT,) if main else ()
+
+
+def role_prompt(cfg) -> str:
+    """The role's own prompt as a run for another agent's task gets it: the
+    text projection of its compiled prompt bundle, or its composed prompt
+    when it has none. No memory view and nothing of a chat."""
+    from prompt_compiler import projection_for
+
+    compiled_bundle = getattr(cfg, "compiled_prompt_bundle", None)
+    if compiled_bundle is not None:
+        return projection_for(compiled_bundle, channel="text", origin_route=None).system_prompt
+    return cfg.system_prompt
+
+
 def _build_specialist_options(
     cfg,
     *,
@@ -2908,8 +2920,18 @@ def _build_specialist_options(
     max_turns: int | None = None,
     plan_out: "list | None" = None,
     task_id: "str | None" = None,
+    main: bool = False,
 ) -> ClaudeAgentOptions:
     """Build ClaudeAgentOptions for a Tier 2 specialist invocation.
+
+    ``main``: the build is for the specialist's main session, its own chat
+    with the configured operator (``Agent._build_specialist_session_options``
+    passes it, and nothing else does). A main is offered the tools that start
+    a sub-agent and write to another session, is not denied them, accepts
+    messages from other sessions, may post in its chat with ``send_message``,
+    its plugins are told what kind of session they run in, and its records of
+    their calls carry no expiry. Every other build (a delegated run, a pinned
+    run, an engagement, a job) keeps the sub-agent and cross-session clamps.
 
     ``task_id``: the task this build runs — a job's id, passed by its
     launcher; a delegated build's task is the delegation its run serves (the
@@ -3072,10 +3094,11 @@ def _build_specialist_options(
         _client_id = result_broker.new_client_id()
         for _event, _matchers in result_broker.broker_matchers(
                 _authz_role, resolution, client_id=_client_id,
-                authz_hook=_authz_hook, protected=_protected, owner=_owner).items():
+                authz_hook=_authz_hook, protected=_protected, owner=_owner,
+                main=main).items():
             resolved_hooks[_event] = [
                 *resolved_hooks.get(_event, []), *_matchers]
-        _broker_env = result_broker.broker_env(_client_id)
+        _broker_env = result_broker.broker_env(_client_id, main=main)
 
     agent_home = specialist_cwd(cfg)
 
@@ -3090,9 +3113,9 @@ def _build_specialist_options(
     for grant in extra_casa_tools:
         if grant not in allowed_tools:
             allowed_tools.append(grant)
-    _code_granted_tools = (*_handoff_grants(cfg, engagement=bool(extra_casa_tools)),
-                           *_guest_grants(cfg, engagement=bool(extra_casa_tools)),
-                           *_stop_work_grants(cfg, engagement=bool(extra_casa_tools)))
+    _code_granted_tools = (*_guest_grants(cfg, engagement=bool(extra_casa_tools)),
+                           *_stop_work_grants(cfg, engagement=bool(extra_casa_tools)),
+                           *_send_message_grants(main=main))
     for grant in _code_granted_tools:
         if grant not in allowed_tools:
             allowed_tools.append(grant)
@@ -3139,9 +3162,8 @@ def _build_specialist_options(
     if _mcp_registry is not None:
         # S6 (diff round 1, Astra): a casa-framework tool granted in code — the
         # engagement and job launch grants, the inbox tools, start_job,
-        # hand_off, guest_access, stop_work (R2 acceptance F1: a role declaring no servers had hand_off
-        # granted and invisible) — needs the server that exposes it, whatever
-        # the config's own server list says
+        # guest_access, stop_work, a main's send_message — needs the server
+        # that exposes it, whatever the config's own server list says
         _server_names = list(cfg.mcp_server_names)
         if ((extra_casa_tools or _inbox_tools or _job_tools or _code_granted_tools)
                 and "casa-framework" not in _server_names):
@@ -3167,8 +3189,12 @@ def _build_specialist_options(
     # grants nothing at the CLI, so it does not keep it either.
     _bash_clamp = () if ("Bash" in cfg.tools.disallowed
                          or _cli_grants_bash(allowed_tools)) else ("Bash",)
-    disallowed_tools = _with_subagent_spawn_disallowed(
-        [*cfg.tools.disallowed, *_profile_denies, *_bash_clamp])
+    # A main keeps the tools that start a sub-agent and write to another
+    # session, whatever the role's own list denies; every other build is
+    # denied them in code.
+    _denied = [*cfg.tools.disallowed, *_profile_denies, *_bash_clamp]
+    disallowed_tools = (main_session_disallowed(_denied) if main
+                        else _with_subagent_spawn_disallowed(_denied))
     if _owner is not None and "ToolSearch" not in disallowed_tools:
         # #1220: with ToolSearch on the surface the pinned CLI defers every
         # MCP tool that is not alwaysLoad, and the pin denies the one
@@ -3205,13 +3231,7 @@ def _build_specialist_options(
     # output. A specialist with no active binding (still bundled-in-image,
     # or pending-configuration) keeps cfg.compiled_prompt_bundle is None and
     # falls back unchanged.
-    from prompt_compiler import projection_for
-
-    compiled_bundle = getattr(cfg, "compiled_prompt_bundle", None)
-    resolved_system_prompt = (
-        projection_for(compiled_bundle, channel="text", origin_route=None).system_prompt
-        if compiled_bundle is not None else cfg.system_prompt
-    )
+    resolved_system_prompt = role_prompt(cfg)
     if _owner is not None and isinstance(resolved_system_prompt, str):
         # #1308: a role prompt that scopes which delegations it answers is
         # applied by the model to a tap too, unless the tap is said to be
@@ -3224,10 +3244,10 @@ def _build_specialist_options(
         cli_path=CLAUDE_CLI_PATH,
         max_buffer_size=SDK_MAX_BUFFER_SIZE,
         system_prompt=resolved_system_prompt,
-        tools=builtin_tools(allowed_tools, skills=skills == "all"),
+        tools=builtin_tools(allowed_tools, skills=skills == "all", main=main),
         allowed_tools=allowed_tools,
         disallowed_tools=disallowed_tools,
-        settings=cli_session_settings(),
+        settings=main_session_settings() if main else cli_session_settings(),
         permission_mode=cfg.tools.permission_mode or "acceptEdits",
         max_turns=cfg.tools.max_turns if max_turns is None else max_turns,
         mcp_servers=mcp_servers if mcp_servers else {},
@@ -3264,7 +3284,7 @@ def _build_guest_options(
 
     A standalone constructor, like the restricted webhook's: nothing of the
     specialist's own grant set is read — not ``cfg.tools.allowed``, its hooks
-    document, its MCP server list, the hand-off, inbox or job grants. The
+    document, its MCP server list, the inbox or job grants. The
     allow-list is the guest-flagged, non-protected tools of the specialist's
     resolved plugins, narrowed by its access profile and never widened by it
     (the intersection is computed last). Two admission layers hold the list
@@ -4617,8 +4637,8 @@ async def _run_delegated_turn(
         # "parent" sees the immediately-enclosing agent's identity.
         "speaker_provenance": executing_provenance,
         # Browser executor §5.4: the requesters this run serves, root first,
-        # ending with this run's own role — the hand-off bounds read it and a
-        # result returns to its element before the last.
+        # ending with this run's own role — a result returns to its element
+        # before the last.
         "_handoff_chain": child_chain(parent, cfg.role),
         "_delegated_session_id": run.session_id,   # a binding minted here keeps it
     }
@@ -4632,8 +4652,7 @@ async def _run_delegated_turn(
     # but the role map remains the one authority for names — a KnownAgent's
     # `name` is a copy taken at build time, and the map holds the config.)
     # Browser executor §5.4: the caller is whoever asked THIS run — the
-    # chain's element before this role — which is the resident on every path
-    # but a hand-off, where it is the specialist that handed the work on.
+    # chain's element before this role.
     _chain = child_origin["_handoff_chain"]
     caller_role = requester_of(_chain) or "(unknown)"
     caller_name = _display_name_for_role(caller_role)
@@ -5852,7 +5871,7 @@ def _log_delegation_denial(caller_role: str, agent_name: str,
 
 
 async def _requires_gate(agent_name: str, cfg) -> tuple[Any, "dict | None"]:
-    """The A5 requires gate, shared by ``_prelaunch`` and ``hand_off``:
+    """The A5 requires gate of ``_prelaunch``:
     ``(resolution, None)`` — ``resolution`` ``None`` when ``cfg`` declares no
     requirements — or ``(None, error_result)``."""
     # A5 requires gate: a delegated agent that declares `requires:` refuses
@@ -6403,15 +6422,14 @@ _DELEGATION_CEILING_S: float = 10 * _SYNC_WAIT_TIMEOUT_S
 # bounded overshoot of the concurrency cap in the double-failure case only.
 _CEILING_TEARDOWN_BOUND_S: float = 30.0
 
-# How often a paused ceiling re-reads its clock while a hand-off it waits on runs.
+# How often a paused ceiling re-reads its clock while the call that paused it runs.
 _CEILING_PAUSE_POLL_S: float = 5.0
 
 
 class _CeilingClock:
-    """One bounded run's ceiling, with the time it spends waiting on its own
-    hand-offs left out (browser executor §5.4): a requester waiting on the
-    specialist it handed work to is not running away. Pauses nest — parallel
-    hand-offs from one run each pause and resume it once."""
+    """One bounded run's ceiling, with the time its paused calls take left
+    out (``_off_the_ceiling``). Pauses nest — parallel calls from one run each
+    pause and resume it once."""
 
     def __init__(self, ceiling: float, *, now=time.monotonic) -> None:
         self.ceiling = ceiling
@@ -6441,23 +6459,10 @@ class _CeilingClock:
 
 
 # The ceiling clock of the bounded run a tool handler runs inside — set around
-# the inner task's creation, as ``_bounded_tree`` is, so ``hand_off`` pauses
-# its REQUESTER's clock and a run nested inside gets its own.
+# the inner task's creation, as ``_bounded_tree`` is, so a tool call pauses
+# the clock of the run it belongs to and a run nested inside gets its own.
 _ceiling_clock: ContextVar["_CeilingClock | None"] = ContextVar(
     "_ceiling_clock", default=None)
-
-
-@contextmanager
-def _ceiling_paused():
-    clock = _ceiling_clock.get()
-    if clock is None:
-        yield
-        return
-    clock.pause()
-    try:
-        yield
-    finally:
-        clock.resume()
 
 
 # The longest one install-like call keeps its run's ceiling clock paused.
@@ -6619,7 +6624,7 @@ async def _bounded_run(cfg, task_text, context_text, resolution, output_format,
 async def _wait_under_ceiling(inner: asyncio.Task,
                               clock: "_CeilingClock") -> "tuple[set, set]":
     """Wait for *inner* until its clock runs out; time the clock spends paused
-    (a hand-off in flight) does not count. Returns ``asyncio.wait``'s pair."""
+    (a paused call in flight) does not count. Returns ``asyncio.wait``'s pair."""
     while True:
         left = clock.left()
         timeout = _CEILING_PAUSE_POLL_S if left is None else max(left, 0.0)
@@ -7888,7 +7893,10 @@ async def start_job(args: dict) -> dict:
                   if k not in ("_delegation_id", "_delegated_session_id",
                                TASK_DELIVERY_KEY)}
     else:
-        delegates = [d.agent for d in (getattr(cfg, "delegates", None) or [])]
+        # A specialist's list names the colleagues it may ask; it never makes
+        # their jobs startable from the specialist.
+        delegates = ([] if getattr(cfg, "kind", "") == "specialist"
+                     else [d.agent for d in (getattr(cfg, "delegates", None) or [])])
         host = background_jobs.find_job_host(args.get("job", ""), caller, delegates)
     if host is None:
         names = [h.decl.qualified_name for h in (
@@ -8646,28 +8654,21 @@ async def delegate_to_agent(args: dict) -> dict:
 
 async def _delegation_in_lane(lane: Any, reservation: Any, cfg: Any, task_text: str,
                               context_text: str, *, resolution: Any = None,
-                              output_format: Any = None,
-                              admission_deadline: "float | None" = None) -> "DelegatedOutput":
+                              output_format: Any = None) -> "DelegatedOutput":
     """One delegation as one use of its agent's lane: the lock first (the
     queue place released on admission, or on any earlier exit), the fault
     re-read under it (a delegation queued before the fault must not run),
     the run, and — before the lock is released — a run still unwinding past
     the bounded runner's teardown holds the lane until it ends. A
-    configurator delegation's whole wait, lane then lease, is one bound.
-    *admission_deadline* (a ``time.monotonic`` instant) bounds only the wait
-    to be admitted, never the run: past it the use raises ``LaneBusy``."""
+    configurator delegation's whole wait, lane then lease, is one bound."""
     import agent_lane
     import configurator_run
     is_configurator = configurator_run.is_configurator(cfg)
-    deadline = configurator_run.wait_deadline() if is_configurator else admission_deadline
+    deadline = configurator_run.wait_deadline() if is_configurator else None
     try:
         async with lane.use(reservation, deadline) as admitted:
-            if not admitted:
-                if is_configurator:
-                    raise configurator_run.busy_error()
-                raise agent_lane.LaneBusy(
-                    f"{_display_name_for_role(cfg.role)} is busy with other work "
-                    "— try again later.")
+            if not admitted:              # only a configurator's wait is bounded
+                raise configurator_run.busy_error()
             if lane.faulted:
                 raise agent_lane.LaneFaulted(
                     agent_lane.faulted_line(_display_name_for_role(cfg.role)))
@@ -8687,24 +8688,10 @@ async def _delegation_in_lane(lane: Any, reservation: Any, cfg: Any, task_text: 
             reservation.release()
 
 
-# ---------------------------------------------------------------------------
-# Browser executor §5.4: the general hand-off — any specialist answering a
-# request hands part of it to any other specialist and waits for the answer.
-# ---------------------------------------------------------------------------
-
-_HANDOFF_EXPECTED_MAX_CHARS: int = 1_000
-
-
-def _handoff_unavailable(message: str) -> dict:
-    return _result({"status": "error", "kind": "handoff_unavailable",
-                    "message": message})
-
-
 def _handoff_target(agent_name: str) -> "tuple[str | None, dict | None]":
     """The specialist role *agent_name* names — its role id, else its persona
     display name when exactly one specialist carries it — or a refusal. The
-    candidate set is every loaded specialist: a hand-off needs no
-    declaration (design §5.4, "any specialist, present or future")."""
+    candidate set is every loaded specialist, declared or not."""
     specialists = {r for r, c in _agent_role_map.items()
                    if getattr(c, "kind", "") == "specialist"}
     if agent_name in specialists:
@@ -8725,197 +8712,6 @@ def _handoff_target(agent_name: str) -> "tuple[str | None, dict | None]":
                         for r in sorted(specialists)],
         "message": f"No specialist named {agent_name!r}.",
     })
-
-
-@tool(
-    "hand_off",
-    "Hand part of what you are working on — a request you are answering, or "
-    "what you were asked in your own chat — to another specialist and wait "
-    "for its answer, which comes back to you (not to the person). Use it when "
-    "another specialist is the one who can do that part — say what a correct "
-    "result looks like in expected_result. The answer is yours to check and to "
-    "use in your own reply.",
-    {"type": "object",
-     "properties": {
-         "agent": {"type": "string"},
-         "task": _TASK_FIELD,
-         "context": _CONTEXT_FIELD,
-         "expected_result": {"type": "string"},
-     },
-     "required": ["agent", "task"]},
-)
-async def hand_off(args: dict) -> dict:
-    """Run one hand-off synchronously and return the target's answer.
-
-    Available to a specialist in its delegated or pinned run and in a turn of
-    its own chat (never an engagement, a job, a stored-call turn or a
-    voice-originated run). The bounds are mechanical
-    (``handoff.handoff_refusal``): no agent twice in the chain, at most
-    ``MAX_HANDOFFS`` hand-offs after the agent the chain started from. The run
-    is ephemeral like any delegation, writes no job row and posts no hand-off
-    line — the requester is waiting on it, and the requester's own ceiling
-    does not run while it waits (``_bounded_wait``). Inside a delegated chain
-    it holds only its per-scope permit (the chain's root delegation holds the
-    global slot); from the specialist's own chat no delegation holds one, so
-    the hand-off is the chain's root and takes the full permit. Like a
-    delegation, it is one use of the target's lane (``agent_lane``)."""
-    from handoff import handoff_chain, handoff_refusal
-
-    origin = _snapshot_origin()
-    if engagement_var.get(None) is not None or origin.get("stored_call"):
-        return _handoff_unavailable(
-            "hand_off is not available in an engagement, a job or a tapped call.")
-    if str(origin.get("channel", "")) == "voice":
-        return _handoff_unavailable("hand_off is not available on voice.")
-    caller = str(origin.get("execution_role") or "")
-    caller_cfg = _agent_role_map.get(caller)
-    if caller_cfg is None or getattr(caller_cfg, "kind", "") != "specialist":
-        return _handoff_unavailable("hand_off is available to specialists only.")
-
-    fields = {k: args.get(k, "") if args.get(k) is not None else ""
-              for k in ("agent", "task", "context", "expected_result")}
-    for _field, _value in fields.items():
-        if not isinstance(_value, str):
-            return _result({"status": "error", "kind": "invalid_argument",
-                            "field": _field,
-                            "message": f"{_field} must be a string."})
-    task_text, context_text = fields["task"], fields["context"]
-    expected = fields["expected_result"].strip()
-    if not task_text.strip():
-        return _result({"status": "error", "kind": "invalid_argument",
-                        "field": "task", "message": "task must not be empty."})
-    for _field, _value, _limit in (
-            ("task", task_text, specialist_limits._MAX_TASK_CHARS),
-            ("context", context_text, specialist_limits._MAX_CONTEXT_CHARS),
-            ("expected_result", expected, _HANDOFF_EXPECTED_MAX_CHARS)):
-        if len(_value) > _limit:
-            return _result({"status": "error", "kind": "input_too_large",
-                            "field": _field, "length": len(_value),
-                            "limit": _limit,
-                            "message": f"{_field} exceeds the {_limit}-char limit."})
-
-    target, refusal = _handoff_target(fields["agent"])
-    if refusal is not None:
-        return refusal
-    chain = handoff_chain(origin)
-    bound = handoff_refusal(chain, target)
-    if bound is not None:
-        return _result(bound)
-    cfg = _agent_role_map[target]
-    resolution, requires_error = await _requires_gate(target, cfg)
-    if requires_error is not None:
-        return requires_error
-
-    permit = None
-    if _specialist_limiter is not None:
-        # a turn of the caller's own chat runs under no delegation
-        _in_chain = int(origin.get("delegation_depth", 0) or 0) > 0
-        _acquire = (_specialist_limiter.try_acquire_scope_only if _in_chain
-                    else _specialist_limiter.try_acquire)
-        permit = _acquire(_delegation_scope(origin, target))
-        if permit is None:
-            return _result({
-                "status": "error", "kind": "busy", "agent": target,
-                "message": (f"{_display_name_for_role(target)} is already "
-                            "working on something for this chat — try again "
-                            "shortly."),
-            })
-    _lane_reservation = None  # the lane queue place, until transferred
-    try:
-        # A hand-off is one use of the target's lane, as every delegation to
-        # it is (#1639): an agent out of service refuses it at once, and its
-        # place on the lane's queue is reserved before any task exists.
-        import agent_lane
-        _lane = agent_lane.LANES.get(target)
-        if _lane.faulted:
-            return _result({
-                "status": "error", "kind": "agent_faulted", "agent": target,
-                "message": agent_lane.faulted_line(_display_name_for_role(target)),
-            })
-        _lane_reservation = _lane.reserve()
-        if _lane_reservation is None:
-            return _result({
-                "status": "error", "kind": "busy", "agent": target,
-                "message": f"Agent {target!r} has a full queue — try again shortly.",
-            })
-        if expected:
-            context_text = (
-                f"{context_text}\n\n" if context_text else ""
-            ) + (f"What {_display_name_for_role(caller)} will accept as a "
-                 f"correct result:\n{expected}")
-        handoff_id = str(uuid.uuid4())
-        _launch_scope = origin.get("turn_scope")
-        _, _note = _launch_note(origin, task_text)
-        import agent as _agent_mod
-        _child_origin = dict(origin)
-        if isinstance(_launch_scope, TurnScope):
-            _child_origin["turn_scope"] = TurnScope.for_child(
-                _launch_scope, _note, synchronous=True)
-        # The target's surfaces go to its own chat, decided now, never to the
-        # chat of the specialist that handed the work on.
-        _child_origin.update(task_delivery_marker(
-            _task_birth(handoff_id, task_text, target, origin).delivery))
-        _qk_tok = _delegation_quota_key.set(handoff_id)
-        _ov_tok = _agent_mod.origin_var.set(_child_origin)
-        try:
-            # The wait to be admitted is bounded as a sync delegation's wait
-            # is: the requester holds its own lane meanwhile, so two runs
-            # handing off to each other would otherwise wait on each other
-            # for ever. Once admitted, the run has its own ceiling.
-            task = asyncio.create_task(_delegation_in_lane(
-                _lane, _lane_reservation, cfg, task_text, context_text,
-                resolution=resolution,
-                admission_deadline=time.monotonic() + _SYNC_WAIT_TIMEOUT_S))
-        finally:
-            _agent_mod.origin_var.reset(_ov_tok)
-            _delegation_quota_key.reset(_qk_tok)
-        # a task cancelled before its coroutine starts has no finally
-        task.add_done_callback(_lane_reservation.release)
-        _lane_reservation = None
-        if permit is not None:
-            # released when the run ACTUALLY ends, as the sync arm's is
-            task.add_done_callback(_permit_release_callback(permit))
-            permit = None
-        _record_launch_safe(target)
-        started = time.monotonic()
-        logger.info("Hand-off %s %s → %s (chain length %d)",
-                    handoff_id[:8], _known_role(caller), _known_role(target),
-                    len(chain) + 1)
-        try:
-            with _ceiling_paused():
-                output = await task
-        except asyncio.CancelledError:
-            task.cancel()
-            raise
-        except Exception as exc:  # noqa: BLE001 — typed to the caller
-            # a fault found under the lane's lock is ``agent_faulted``
-            kind = _delegation_failure_kind(exc)
-            logger.info("Hand-off %s → %s failed: %s", handoff_id[:8],
-                        _known_role(target), kind)
-            return _result(_with_post_echo_payload({
-                "status": "error", "agent": target, "kind": kind,
-                "message": str(exc),
-                "elapsed_s": time.monotonic() - started,
-            }, handoff_id))
-        if output.run_aborted:
-            failure = _run_abort_failure(output)
-            return _result(_with_post_echo_payload({
-                "status": "error", "agent": target, "kind": failure.kind,
-                "message": failure.message,
-                "elapsed_s": time.monotonic() - started,
-            }, handoff_id))
-        text, output_truncated = specialist_limits.truncate_output(output.text)
-        text = _with_post_echo(text, handoff_id)
-        return _result({
-            "status": "ok", "agent": target, "text": text,
-            "output_truncated": output_truncated,
-            "elapsed_s": time.monotonic() - started,
-        })
-    finally:
-        if permit is not None:
-            permit.release()
-        if _lane_reservation is not None:   # no task was created
-            _lane_reservation.release()
 
 
 # ---------------------------------------------------------------------------
@@ -17237,6 +17033,86 @@ async def specialist_uninstall(args: dict) -> dict:
 
 
 @tool(
+    "specialist_set_delegates",
+    "Set the colleagues an installed specialist may ask for help. Each entry "
+    "names an agent by its role (agent), what it helps with (purpose) and when "
+    "to ask it (when). The list you pass replaces the specialist's whole list; "
+    "an empty list removes it. Casa checks every name, keeps the list beside "
+    "the specialist's install and reloads the specialist, so the change is live "
+    "when this returns and needs no commit. Restricted to the configurator "
+    "executor role.",
+    {"type": "object", "properties": {
+        "slug": {"type": "string"},
+        "delegates": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"agent": {"type": "string"},
+                           "purpose": {"type": "string"},
+                           "when": {"type": "string"}},
+            "required": ["agent", "purpose", "when"]}}},
+     "required": ["slug", "delegates"]},
+)
+async def specialist_set_delegates(args: dict) -> dict:
+    caller = _effective_caller_role()
+    if caller not in _PRIVILEGED_CONFIG_ROLES:
+        return _refuse_unprivileged("specialist_set_delegates", caller)
+
+    import agent as agent_mod
+    import agent_loader
+    runtime = getattr(agent_mod, "active_runtime", None)
+    if runtime is None:
+        return _result({"status": "error", "kind": "not_initialized",
+                        "message": "CasaRuntime not bound - boot ordering bug"})
+
+    slug = args.get("slug")
+    cfg = _agent_role_map.get(slug) if isinstance(slug, str) else None
+    root = Path(runtime.config_dir) / "specialists"
+    if getattr(cfg, "kind", None) != "specialist" or not (root / slug).is_dir():
+        registry = getattr(runtime, "specialist_registry", None)
+        if (isinstance(slug, str) and registry is not None and registry.is_disabled(slug)
+                and (root / slug).is_dir()):
+            message = (f"{slug!r} is installed but disabled: it has to be enabled before "
+                       "its list can be changed.")
+        else:
+            message = f"{slug!r} is not an installed specialist."
+        return _result({"status": "error", "kind": "not_a_specialist",
+                        "message": message})
+    entries = args.get("delegates")
+    path = agent_loader.specialist_delegates_path(slug, specialists_root=root)
+    try:
+        agent_loader._validate({"schema_version": 1, "delegates": entries},
+                               "delegates", str(path))
+    except agent_loader.LoadError as exc:
+        return _result({"status": "error", "kind": "invalid_list",
+                        "message": str(exc)})
+    named = [e["agent"] for e in entries]
+    unknown = [name for name in named if name == slug or name not in _agent_role_map]
+    if unknown:
+        colleagues = sorted(r for r in _agent_role_map if r != slug)
+        return _result({
+            "status": "error", "kind": "unknown_agent",
+            "message": (f"Not a colleague {slug} can have: {', '.join(unknown)}. "
+                        f"It may list: {', '.join(colleagues) or 'nobody yet'}."),
+        })
+
+    # Casa writes the file itself, beside the install; no agent is given a
+    # path it can write there.
+    try:
+        await asyncio.to_thread(agent_loader.store_specialist_delegates, slug,
+                                entries, specialists_root=root)
+    except OSError as exc:
+        return _result({"status": "error", "kind": "write_failed",
+                        "message": f"The list was not saved: {exc}"})
+    reload = await _run_reload("agent", runtime=runtime, role=slug)
+    out = {"status": "ok", "slug": slug, "delegates": named, "reload": reload}
+    if reload.get("status") != "ok":
+        out["warning"] = (
+            "The list is saved, but the reload did not succeed, so it is not "
+            "live yet. Read the reload's kind and message, then retry with "
+            f"casa_reload(scope='agent', role='{slug}').")
+    return _result(out)
+
+
+@tool(
     "persona_install_inspect",
     "Fetch a persona-only repository for inspection (non-persistent staging). ref may be a tag, a "
     "sha, a branch, or the literal 'latest' — the newest published release tag, reported back as "
@@ -20695,8 +20571,6 @@ CASA_TOOLS: tuple = (
     send_media,
     ask_user,
     delegate_to_agent,
-    hand_off,                      # browser executor §5.4 — specialists only,
-                                   # granted in code (never by a bundle)
     start_job,
     voice_job_status,
     cancel_voice_job,
@@ -20768,6 +20642,8 @@ CASA_TOOLS: tuple = (
     specialist_upgrade,
     specialist_rollback,
     specialist_uninstall,
+    specialist_set_delegates,      # a specialist's list of colleagues, kept
+                                   # beside its install
     # Personality Phase A, Plan 2 Task N1d — configurator-only bare-persona
     # repo install/apply tools.
     persona_install_inspect,

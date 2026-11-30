@@ -684,6 +684,32 @@ class TestDelegatesValidation:
         cfg = load_agent_from_dir(str(agent_dir), policies=policies)
         assert cfg.delegates == []
 
+    def test_a_specialist_with_a_list_needs_no_delegate_tool(self, tmp_path):
+        """A specialist never holds the delegate tool; its list, kept beside
+        its install, loads without it, and its prompt does not tell it to
+        call that tool."""
+        from agent_loader import load_agent_from_dir
+
+        agent_dir = _seed_specialist(tmp_path / "agents" / "specialists", "finance")
+        roles_dir = tmp_path / "roles"
+        _seed_role_artifact(roles_dir, "specialist", "finance")
+        specialists_root = tmp_path / "specialists"
+        _w(specialists_root / "finance" / "delegates.yaml", """\
+            schema_version: 1
+            delegates:
+              - agent: butler
+                purpose: house devices
+                when: a question needs the state of the house
+        """)
+
+        cfg = load_agent_from_dir(
+            str(agent_dir), policies=None, roles_dir=str(roles_dir),
+            specialists_root=specialists_root)
+
+        assert [d.agent for d in cfg.delegates] == ["butler"]
+        assert "mcp__casa-framework__delegate_to_agent" not in cfg.tools.allowed
+        assert "delegate_to_agent" not in cfg.system_prompt
+
 
 # ---------------------------------------------------------------------------
 # TestComposition

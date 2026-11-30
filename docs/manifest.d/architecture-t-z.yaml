@@ -10,45 +10,36 @@
   related: [architecture/telegram.md, architecture/http-surface.md]
 
 - doc: architecture/telegram.md
-  summary: How Telegram messages become turns — transports, authentication, and keyboards.
-  when_changing: Telegram transport, callback namespaces, or the outbound request boundary
+  summary: How Telegram messages become turns — transports, authentication, the outbound request seam and the reply note.
+  when_changing: Telegram transport, how a message becomes a turn, the reply note, or the outbound request boundary
   covers:
     - casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel
     - casa/rootfs/opt/casa/channels/telegram.py::_SurrogateSafeRequest
     - casa/rootfs/opt/casa/channels/telegram.py::_log_bot_api_call
-    - casa/rootfs/opt/casa/channels/telegram.py::_parse_callback_data
     - casa/rootfs/opt/casa/casa_core.py::_make_telegram_update_handler
-    - casa/rootfs/opt/casa/verdict_broker.py::VerdictBroker
     - casa/rootfs/opt/casa/channels/telegram.py::_InboundReservation
     - casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel.engagement_inbound_reservation
     - casa/rootfs/opt/casa/channels/telegram.py::_text_filter
     - casa/rootfs/opt/casa/result_broker.py::PostRecord
     - casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel._record_post
     - casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel._reply_note_for
-    - casa/rootfs/opt/casa/channels/ask_labels.py::resolve_button_labels
-    - casa/rootfs/opt/casa/channels/ask_labels.py::render_ask_body
   tests:
     - tests/test_telegram_update_handler.py
     - tests/test_reply_note.py
     - tests/test_ellen_chat_replies.py
     - tests/test_c1_continuation_admission.py
-    - tests/test_telegram_dm_settle.py
-    - tests/test_verdict_broker.py
     - tests/test_telegram_new_reset.py
     - tests/test_telegram_supervisor.py
     - tests/test_telegram_delivery_outcome.py
     - tests/test_telegram_reconnect.py
     - tests/test_telegram_surrogate_boundary.py
     - tests/test_telegram_bot_api_debug_line.py
-  related: [architecture/overview.md, architecture/telegram-rendering.md, architecture/engagements.md, architecture/engagement-completion-gate.md, architecture/http-surface.md]
-  defines_invariants: [INV-TG-001, INV-TG-002, INV-TG-003, INV-TG-006, INV-TG-007, INV-TG-009, INV-DESK-004]
+  related: [architecture/overview.md, architecture/telegram-rendering.md, architecture/engagements.md, architecture/engagement-completion-gate.md, architecture/http-surface.md, architecture/telegram-keyboards.md]
+  defines_invariants: [INV-TG-001, INV-TG-006, INV-TG-009, INV-DESK-004]
   invariant_tests:
     INV-DESK-004: [tests/test_reply_note.py::test_a_reply_carries_casas_note, tests/test_reply_note.py::test_the_quote_is_clipped_and_a_caption_or_nothing_stands_in, tests/test_reply_note.py::test_a_reply_to_a_specialists_post_is_the_residents_turn_with_the_note, tests/test_reply_note.py::test_an_unrecorded_casa_message_claims_no_lost_record_and_no_author, tests/test_reply_note.py::test_no_external_context_can_set_the_note, tests/test_reply_note.py::test_a_message_that_is_not_a_reply_carries_no_note, tests/test_ellen_chat_replies.py::test_a_reply_to_anything_but_a_live_tasks_post_is_the_residents_turn, tests/test_ellen_chat_replies.py::test_a_new_sent_as_a_reply_resets_the_residents_conversation, tests/test_telegram_rich_readback.py::test_reply_note_carries_the_rich_text]
     INV-TG-001: [tests/test_telegram_update_handler.py::test_no_secret_configured_rejects, tests/test_telegram_update_handler.py::test_wrong_token_403_and_not_processed, tests/test_telegram_update_handler.py::test_correct_token_200, tests/test_bot_webhook_routes.py::test_another_bots_secret_is_refused_on_this_route, tests/test_bot_webhook_routes.py::test_each_route_takes_its_own_bots_secret_to_that_bot_only, tests/test_bot_webhook_routes.py::test_a_bot_with_no_endpoint_is_404, tests/test_bot_webhook_routes.py::test_no_configured_secret_closes_every_route]
-    INV-TG-002: [tests/test_telegram_inline_callback.py::test_wrong_user_refused_without_claiming, tests/test_verdict_broker.py::test_claim_forbidden_on_actor_mismatch]
-    INV-TG-003: [tests/test_verdict_broker.py::test_claim_does_not_resolve_until_commit_and_stale_after_retire]
     INV-TG-006: [tests/test_agent_process.py::TestHealthNoticeDeliveryConfirmation::test_notice_survives_a_delivery_that_sent_nothing, tests/test_agent_process.py::TestHealthNoticeDeliveryConfirmation::test_head_delivered_then_raise_does_not_repeat_the_notice, tests/test_telegram_delivery_outcome.py::TestSend::test_send_without_app_reports_not_delivered, tests/test_telegram_delivery_outcome.py::TestSendResponse::test_head_lands_then_tail_raises_keeps_the_stamp, tests/test_agent_process.py::TestHealthNoticeDeliveryConfirmation::test_failed_delivery_releases_the_cooldown, tests/test_agent_process.py::TestHealthNoticeDeliveryConfirmation::test_identical_notice_is_not_repeated_within_the_cooldown, tests/test_agent_process.py::TestHealthNoticeDeliveryConfirmation::test_an_ambiguous_transport_failure_does_not_repeat_the_notice]
-    INV-TG-007: [tests/test_telegram_dm_settle.py::test_pin_inv_tg_007_plain_settle_clears_the_keyboard, tests/test_telegram_dm_settle.py::test_pin_inv_tg_007_rich_settle_clears_the_keyboard, tests/test_telegram_dm_settle.py::test_pin_inv_tg_007_entity_fallback_retry_clears_the_keyboard, tests/test_telegram_dm_settle.py::test_pin_inv_tg_007_empty_markup_survives_to_the_wire, tests/test_telegram_dm_settle.py::test_pin_inv_tg_007_a_settle_that_names_its_buttons_keeps_exactly_those]
     INV-TG-009: [tests/test_telegram_surrogate_boundary.py::test_pin_inv_tg_009_no_request_leaves_with_a_surrogate_code_point, tests/test_telegram_reconnect.py::TestRequestBoundaryWiring::test_every_built_application_installs_the_request_boundary_once]
 
 - doc: architecture/telegram-rendering.md
@@ -197,7 +188,7 @@
   invariant_tests:
     INV-TURN-004: [tests/test_agent_process.py::test_memory_failure_does_not_break_response]
     INV-TURN-009: [tests/test_agent_partial_streaming.py::test_sentinel_only_fold_emits_nothing, tests/test_agent_partial_streaming.py::test_voice_sentinel_fragments_emit_nothing, tests/test_agent_partial_streaming.py::test_sentinel_prefix_that_diverges_releases_the_whole_cumulative, tests/test_agent_partial_streaming.py::test_g3_recant_releases_the_words_without_the_leading_sentinel, tests/test_agent_partial_streaming.py::test_a_dropped_closing_sentinel_never_takes_back_streamed_words, tests/test_agent_partial_streaming.py::test_a_closing_sentinel_split_across_deltas_is_never_spoken, tests/test_agent_partial_streaming.py::test_a_held_piece_that_is_no_sentinel_is_released_whole, tests/test_agent_partial_streaming.py::test_held_sentinel_does_not_survive_into_the_next_attempt, tests/test_agent_partial_streaming.py::test_divergent_canonical_correction_to_silence_emits_only_the_prose, tests/test_agent_partial_streaming.py::test_bare_sentinel_prefix_fold_is_released_not_held, tests/test_agent_partial_streaming.py::test_a_sentinel_fragment_with_content_behind_it_is_released, tests/test_agent_process.py::TestIssue666SentinelHold::test_sentinel_only_turn_streams_nothing_and_still_tears_down, tests/test_agent_process.py::TestIssue666SentinelHold::test_recant_turn_streams_the_words_without_the_sentinel, tests/test_pending_approval_output.py::test_pending_approval_keeps_only_pre_result_text, tests/test_pending_approval_output.py::test_approval_records_apply_at_matching_result, tests/test_pending_approval_pins.py::test_a_same_grant_consume_releases_the_words_at_its_own_result, tests/test_pending_approval_delegate.py::test_sync_delegate_pending_approval_keeps_resident_prefix, tests/test_pending_approval_delegate.py::test_a_warm_clients_second_turn_is_cut_on_its_own_scope]
-    INV-TURN-012: [tests/test_memory_frozen_view.py::test_a_turn_never_runs_on_a_session_of_another_clearance, tests/test_prompt_surface_resume.py::test_changed_surface_starts_a_fresh_session_and_retains_the_old, tests/test_prompt_surface_resume.py::test_entry_written_before_this_gate_is_a_mismatch_not_consent, tests/test_prompt_surface_resume.py::test_matching_surface_still_resumes, tests/test_prompt_surface_resume.py::test_digest_moves_when_a_declared_job_appears, tests/test_prompt_surface_resume.py::test_build_options_splices_the_armed_surface_without_re_rendering, tests/test_ha_surface_resume.py::test_changed_ha_publication_changes_armed_surface, tests/test_ha_surface_resume.py::test_missing_tool_refreshes_and_retires_previous_surface, tests/test_ha_surface_resume.py::test_transport_blip_and_reordered_reconnect_retire_nothing, tests/test_ha_surface_resume.py::test_a_publication_mid_turn_does_not_reach_that_turns_options, tests/test_ha_surface_resume.py::test_a_role_with_no_published_surface_keeps_its_digest_byte_identical]
+    INV-TURN-012: [tests/test_memory_frozen_view.py::test_a_turn_never_runs_on_a_session_of_another_clearance, tests/test_prompt_surface_resume.py::test_changed_surface_starts_a_fresh_session_and_retains_the_old, tests/test_prompt_surface_resume.py::test_entry_written_before_this_gate_is_a_mismatch_not_consent, tests/test_prompt_surface_resume.py::test_matching_surface_still_resumes, tests/test_prompt_surface_resume.py::test_digest_moves_when_a_declared_job_appears, tests/test_prompt_surface_resume.py::test_build_options_splices_the_armed_surface_without_re_rendering, tests/test_ha_surface_resume.py::test_changed_ha_publication_changes_armed_surface, tests/test_ha_surface_resume.py::test_missing_tool_refreshes_and_retires_previous_surface, tests/test_ha_surface_resume.py::test_transport_blip_and_reordered_reconnect_retire_nothing, tests/test_ha_surface_resume.py::test_a_publication_mid_turn_does_not_reach_that_turns_options, tests/test_ha_surface_resume.py::test_a_role_with_no_published_surface_keeps_its_digest_byte_identical, tests/test_prompt_surface_resume.py::test_a_change_of_wiring_changes_the_surface_digest]
     INV-TURN-013: [tests/test_sdk_line_buffer.py::test_default_limit_fails_the_observed_read, tests/test_sdk_line_buffer.py::test_shared_limit_carries_the_largest_whole_pdf_the_cli_inlines, tests/test_sdk_line_buffer.py::test_every_production_claude_options_sets_the_shared_line_buffer, tests/test_cli_sdk_pin_assert.py::test_resident_specialist_and_executor_options_use_verified_cli]
     INV-TURN-015: [tests/test_system_prompt_file.py::test_raw_large_prompt_is_refused_by_the_kernel, tests/test_system_prompt_file.py::test_large_prompt_execs_through_a_file, tests/test_system_prompt_file.py::test_pool_default_client_gets_the_file_form, tests/test_system_prompt_file.py::test_every_sdk_exec_site_passes_the_file_form]
 - doc: architecture/vault-drop-off.md

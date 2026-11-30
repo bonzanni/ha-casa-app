@@ -168,9 +168,8 @@ def _is_specialist(role: str) -> bool:
 
 def requester_kind(chain: tuple | list) -> str:
     """``specialist`` when the agent that asked — the chain's element before
-    the run's own — is a specialist: every requester past the root is one (a
-    hand-off only comes from a specialist), and so is a root that is a
-    specialist asked in its own chat. Else ``operator_resident``: the run
+    the run's own — is a specialist: every requester past the root is taken
+    for one, and so is a root that is a specialist asked in its own chat. Else ``operator_resident``: the run
     serves a resident directly (its own delegation, a pinned stored-call
     turn) or is the agent's own."""
     if len(chain) > 2:

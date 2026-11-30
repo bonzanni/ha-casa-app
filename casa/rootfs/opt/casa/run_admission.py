@@ -463,7 +463,9 @@ def _spawn_status_card(call, runs: list[dict], binding, cid: str, endpoint,
     """The runs were admitted: one status card is posted beside the answer (never awaited
     by it), through *endpoint* in *chat_id*, the call's delivery, without a notification;
     it carries no button. A failed post is logged and nothing else — ``stop_work`` still
-    stops the request."""
+    stops the request. A card posted for a worker's call (the stored call names its
+    ``agent_id``) is noted for the agent of that chat: a status card, and the kind of
+    task its runs do (``role_tree.record_shown``)."""
     async def _post() -> None:
         from result_broker import label_at, named_head
         text, entities = named_head(label_at(call.role, endpoint),
@@ -472,6 +474,12 @@ def _spawn_status_card(call, runs: list[dict], binding, cid: str, endpoint,
                                               silent=True, entities=entities)
         if isinstance(mid, int) and not isinstance(mid, bool):
             CONFIRMATIONS.set_card(cid, TgAddress(endpoint.bot_id, chat_id, mid), text)
+            if getattr(call, "agent_id", None):
+                import role_tree
+                first = str(runs[0].get("task_kind") or "") if runs else ""
+                more = f" +{len(runs) - 1}" if first and len(runs) > 1 else ""
+                role_tree.record_shown(endpoint.bot_id, chat_id, "a status card",
+                                       first + more)
         else:
             logger.warning("run admission: the status card was not posted")
 

@@ -222,6 +222,33 @@ async def _exercise_blocked_session_publish(
 # --------------------------------------------------------------------------
 
 
+async def test_a_chat_that_is_nobodys_main_is_built_and_run_as_before(
+        agent_fixture, scripted_factory, monkeypatch):
+    """No operator is configured here, so this chat is no role's main: the
+    pool is asked for a plain client, which is written a plain string and read
+    with the one-turn read (the scripted client has no other)."""
+    agent, send_turn = agent_fixture
+    asked = []
+    turn = agent._pool.turn
+
+    async def spy(**kw):
+        asked.append(kw["tree_factory"])
+        return await turn(**kw)
+    monkeypatch.setattr(agent._pool, "turn", spy)
+
+    reply = await send_turn("hello")
+
+    assert asked == [None]
+    assert reply.content.startswith("ok: ") and reply.content.endswith("hello")
+    entry = agent._pool._entries[build_scoped_session_key("telegram", "assistant", "42")]
+    assert entry.is_main is False and entry.state == "warm"
+    [client] = scripted_factory.clients
+    assert isinstance(client.queries[0], str)
+    assert not client.options.agents
+    assert "name" not in (client.options.extra_args or {})
+    assert "SendMessage" in client.options.disallowed_tools
+
+
 async def test_second_turn_reuses_warm_client(agent_fixture, scripted_factory):
     """Two REQUEST turns on one telegram chat → exactly ONE construction."""
     agent, send_turn = agent_fixture
@@ -652,13 +679,17 @@ def test_claude_agent_options_fields_all_classified():
         "include_partial_messages",
         # #1111: static — every builder passes the same SDK_MAX_BUFFER_SIZE.
         "max_buffer_size",
+        # connect-time, set only for a role's main session and fixed for its
+        # life: the session's name and the echo of what Casa writes
+        # (`extra_args`), and its one helper definition (`agents`).
+        "agents", "extra_args",
         # defaults Casa does not set — audited 2026-07-11 against SDK
         # 0.2.114 (spec §Q6); the 0.2.128 field set is identical, and the
         # `actual` assertion below re-checks it against the installed SDK
         # on every run: none is turn-variable in Casa's usage.
-        "add_dirs", "agents", "betas", "can_use_tool", "cli_path",
+        "add_dirs", "betas", "can_use_tool", "cli_path",
         "continue_conversation", "debug_stderr", "effort",
-        "enable_file_checkpointing", "env", "extra_args", "fallback_model",
+        "enable_file_checkpointing", "env", "fallback_model",
         "fork_session", "include_hook_events",
         "load_timeout_ms", "max_budget_usd",
         "max_thinking_tokens", "output_format", "permission_prompt_tool_name",
@@ -670,7 +701,7 @@ def test_claude_agent_options_fields_all_classified():
         # `resume_session_at` / `resume_drops_turn` (0.2.137) truncate a
         # resume, which Casa never does (it resumes whole sessions);
         # `forward_subagent_text` streams subagent text blocks, and Casa
-        # neither sets it nor grants the Agent tool to any pooled role.
+        # does not set it: a main's helpers report through their results.
         "resume_session_at", "resume_drops_turn", "forward_subagent_text",
     }
     actual = {f.name for f in dataclasses.fields(ClaudeAgentOptions)}

@@ -137,7 +137,15 @@ class UserMessage:
     ToolResultBlocks when the assistant's tools have run; sdk_logging
     iterates ``content`` looking for ToolResultBlock instances."""
 
-    content: list[Any] = field(default_factory=list)
+    content: Any = field(default_factory=list)
+    # What Casa reads off a user frame of a role's main session
+    # (role_tree.TreeState.observe): the defaults say a frame of the main loop
+    # that the SDK attributes to nobody. ``uuid`` is the one a written message
+    # was stamped with, on the frame that replays it (see
+    # ``ClaudeSDKClient.receive_messages``).
+    uuid: str | None = None
+    parent_tool_use_id: str | None = None
+    origin: dict[str, Any] | None = None
 
 
 @dataclass
@@ -156,6 +164,46 @@ class ResultMessage:
 class SystemMessage:
     subtype: str = "init"
     data: dict[str, Any] = field(default_factory=dict)
+
+
+# The lifecycle frames of a background task. ``role_tree.py`` imports them at
+# module scope, so the mock must export them even though the mock client
+# starts no background task and never emits one. Field shapes mirror the real
+# SDK's (each a ``SystemMessage`` with the task's own fields beside it).
+TERMINAL_TASK_STATUSES: frozenset[str] = frozenset(
+    {"completed", "failed", "stopped", "killed"}
+)
+
+
+@dataclass
+class TaskStartedMessage(SystemMessage):
+    task_id: str = ""
+    description: str = ""
+    uuid: str = ""
+    session_id: str = ""
+    tool_use_id: str | None = None
+    task_type: str | None = None
+
+
+@dataclass
+class TaskNotificationMessage(SystemMessage):
+    task_id: str = ""
+    status: str = ""
+    output_file: str = ""
+    summary: str = ""
+    uuid: str = ""
+    session_id: str = ""
+    tool_use_id: str | None = None
+    usage: dict[str, Any] | None = None
+
+
+@dataclass
+class TaskUpdatedMessage(SystemMessage):
+    task_id: str = ""
+    patch: dict[str, Any] = field(default_factory=dict)
+    status: str | None = None
+    session_id: str | None = None
+    uuid: str | None = None
 
 
 @dataclass
@@ -193,6 +241,22 @@ class PermissionResultDeny:
 class HookMatcher:
     matcher: str
     hooks: list[Any] = field(default_factory=list)
+    # Seconds the matcher's hooks may take. The hook of a role's main sets it
+    # (hooks.tree_matcher). The mock runs no hook: accepted and ignored.
+    timeout: float | None = None
+
+
+@dataclass
+class AgentDefinition:
+    """The definition of a sub-agent a session may start. ``agent.py`` imports
+    it at module scope and gives the session of a role's main one definition
+    (``ClaudeAgentOptions.agents``). The mock starts no sub-agent: it accepts
+    the definition and ignores it. The fields are the ones Casa sets, named
+    as the real SDK names them."""
+
+    description: str
+    prompt: str
+    background: bool | None = None
 
 
 @dataclass
@@ -269,14 +333,37 @@ class ClaudeAgentOptions:
     # chosen id below, as the real CLI does.
     extra_args: dict[str, str | None] = field(default_factory=dict)
     session_id: str | None = None
+    # The session of a role's main carries one sub-agent definition
+    # (agent.Agent._as_main). The mock accepts and ignores it: its client
+    # starts no sub-agent.
+    agents: dict[str, Any] | None = None
 
 
 class ClaudeSDKClient:
-    """Async-context-manager mock. Yields a fixed response stream."""
+    """Async-context-manager mock. Answers every message written to it with a
+    fixed reply.
+
+    Two ways to read the answer, as on the real client. ``receive_response``
+    is the one-turn read: the reply to the last ``query``, to its result.
+    ``receive_messages`` is the read of a whole session, which the client of a
+    role's main uses (sdk_client_pool): it never ends by itself, and yields
+    one turn per written message, in the order written. A turn there begins
+    with an ``init`` frame and replays the written message as a user frame of
+    the main loop that carries the message's ``uuid``, which is how its writer
+    knows the turn is the one it started; then the reply and a result.
+    """
 
     def __init__(self, options: ClaudeAgentOptions) -> None:
         self.options = options
-        self._last_prompt: str = ""
+        self._last_prompt: Any = ""
+        # Every message written, for ``receive_messages``: (text, uuid).
+        self._written: asyncio.Queue = asyncio.Queue()
+        # Set by ``interrupt``: the scripted wait of the turn in flight ends.
+        self._stop = asyncio.Event()
+        # Set by ``interrupt`` until the stopped turn's result is read or a
+        # new message is written: a one-turn read meanwhile only ends that
+        # turn, as on the real client.
+        self._interrupted = False
         # Reuse session id on resume so registry round-tripping is observable.
         # A caller-chosen session id (--session-id) names the new session.
         self._session_id: str = (options.resume or options.session_id
@@ -296,24 +383,55 @@ class ClaudeSDKClient:
     async def __aexit__(self, exc_type, exc, tb) -> None:
         _log({"event": "client_exit", "session_id": self._session_id})
 
-    async def query(self, prompt: str) -> None:
-        self._last_prompt = prompt
-        _log({
-            "event": "query",
-            "session_id": self._session_id,
-            "prompt_len": len(prompt),
-        })
+    async def query(self, prompt: Any, session_id: str = "default") -> None:
+        """Write *prompt* into the session: a string, or, as the real client
+        also takes it, an async iterable of stream-json user messages (what
+        Casa writes a message with when it stamps it with a ``uuid``)."""
+        if isinstance(prompt, str):
+            written = [(prompt, None)]
+        else:
+            written = []
+            async for message in prompt:
+                content = (message.get("message") or {}).get("content", "")
+                written.append((content, message.get("uuid")))
+        for content, mark in written:
+            self._interrupted = False
+            self._last_prompt = content
+            _log({
+                "event": "query",
+                "session_id": self._session_id,
+                "prompt_len": len(content) if isinstance(content, str) else 0,
+            })
+            self._written.put_nowait((content, mark))
 
-    async def receive_response(self):
-        latency = float(os.environ.get("MOCK_SDK_LATENCY_SEC", "0") or "0")
-        if latency > 0:
-            await asyncio.sleep(latency)
+    async def interrupt(self) -> None:
+        """Ask the turn in flight to stop: its scripted wait ends at once and
+        the turn ends with its reply and its result. A one-turn read that
+        follows with nothing newly written (the turn's own reader was
+        cancelled) reads that result alone."""
+        _log({"event": "interrupt", "session_id": self._session_id})
+        self._interrupted = True
+        self._stop.set()
+
+    async def _wait(self, seconds: float) -> None:
+        """A scripted wait, which an ``interrupt`` cuts short."""
+        if seconds <= 0:
+            return
+        try:
+            await asyncio.wait_for(self._stop.wait(), timeout=seconds)
+        except asyncio.TimeoutError:
+            pass
+
+    async def _turn(self, replay: "UserMessage | None" = None):
+        """The frames of one answered turn; *replay* is the frame that plays
+        the written message back, for a read that carries one."""
+        self._stop.clear()
+        await self._wait(float(os.environ.get("MOCK_SDK_LATENCY_SEC", "0") or "0"))
 
         # Phase 3.1: finer-grained knob for delegate_to_agent degradation
         # tests — milliseconds, stacks with MOCK_SDK_LATENCY_SEC.
-        delay_ms = float(os.environ.get("MOCK_SDK_DELAY_MS", "0") or "0")
-        if delay_ms > 0:
-            await asyncio.sleep(delay_ms / 1000.0)
+        await self._wait(
+            float(os.environ.get("MOCK_SDK_DELAY_MS", "0") or "0") / 1000.0)
 
         # v0.15.1: optionally simulate an HTTP MCP tool invocation before
         # yielding the canned reply. See _maybe_invoke_mcp_tool above.
@@ -322,7 +440,10 @@ class ClaudeSDKClient:
         reply = os.environ.get("MOCK_SDK_REPLY", "ok")
 
         yield SystemMessage(subtype="init", data={"session_id": self._session_id})
+        if replay is not None:
+            yield replay
         yield AssistantMessage(content=[TextBlock(text=reply)])
+        self._interrupted = False           # this turn's result is read now
         yield ResultMessage(
             session_id=self._session_id,
             usage={
@@ -336,6 +457,24 @@ class ClaudeSDKClient:
                 ),
             },
         )
+
+    async def receive_response(self):
+        if self._interrupted:
+            # A read after an ``interrupt`` with nothing newly written: the
+            # stopped turn ends with its result, and no new turn begins.
+            self._interrupted = False
+            yield ResultMessage(session_id=self._session_id)
+            return
+        if not self._written.empty():
+            self._written.get_nowait()      # answered here, not by a session read
+        async for frame in self._turn():
+            yield frame
+
+    async def receive_messages(self):
+        while True:
+            content, mark = await self._written.get()
+            async for frame in self._turn(UserMessage(content=content, uuid=mark)):
+                yield frame
 
 
 class SdkMcpTool:
@@ -444,6 +583,7 @@ def delete_session(session_id: str, directory: str | None = None) -> None:
 
 
 __all__ = [
+    "AgentDefinition",
     "AssistantMessage",
     "CLIConnectionError",
     "ClaudeAgentOptions",
@@ -456,6 +596,10 @@ __all__ = [
     "SessionMessage",
     "StreamEvent",
     "SystemMessage",
+    "TERMINAL_TASK_STATUSES",
+    "TaskNotificationMessage",
+    "TaskStartedMessage",
+    "TaskUpdatedMessage",
     "TextBlock",
     "ToolResultBlock",
     "ToolUseBlock",

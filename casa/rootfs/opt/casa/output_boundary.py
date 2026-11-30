@@ -68,6 +68,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import secrets
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
@@ -452,8 +453,9 @@ class InheritedNote(Obligation):
 class NoStream(Obligation):
     """The turn thinks privately: no token callback, only the final text is
     delivered (#534 event wakes; scheduled turns; an agent's greeting in its
-    own chat). ``reason`` is the fact it was registered from —
-    ``"scheduled"``, ``"event_wake"`` or ``"chat_opening"``."""
+    own chat), or, for a line Casa itself wrote into a role's main, not even
+    that. ``reason`` is the fact it was registered from — ``"scheduled"``,
+    ``"event_wake"``, ``"chat_opening"`` or ``"tree_note"``."""
 
     reason: str
 
@@ -530,6 +532,18 @@ class TurnScope:
     # a child scope: a child's card does not wait for its launcher's reply.
     reply_out: "asyncio.Event | None" = None
     reply_chat: "tuple[int, int] | None" = None
+    # What a Stop finds this turn by: a random token made with the scope,
+    # this turn's alone. The channel puts it on the draft it opens for the
+    # turn, and the turn is started in the client pool under it. Turns can
+    # share a correlation id (two reports of one request); none shares this.
+    # Nothing but Stop reads it.
+    stop_key: str = field(default_factory=lambda: secrets.token_hex(8),
+                          compare=False)
+    # Stop was pressed on this turn's draft: set by the channel at the
+    # press, on the scope the draft was opened for. Read once, where the
+    # turn takes its session and before anything of it is made: a turn
+    # that was still waiting then ends there, unwritten.
+    stop_pressed: bool = field(default=False, compare=False)
 
     # -- minting ------------------------------------------------------------
 
@@ -571,6 +585,10 @@ class TurnScope:
             # an agent's greeting in its own chat: a reply Telegram refuses is
             # tried once, whole, not once per streamed fragment
             scope.arm(NoStream("chat_opening"))
+        elif markers.get("synthetic") == "tree_note":
+            # a line Casa itself wrote into a role's main: what the agent
+            # answers to it is shown to nobody, so none of it is drafted
+            scope.arm(NoStream("tree_note"))
         if scope.channel == "webhook" and markers.get("_origin_route") != "invoke":
             scope.arm(DestinationOperatorOnly())
         return scope

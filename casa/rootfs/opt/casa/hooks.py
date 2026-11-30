@@ -15,7 +15,7 @@ import os
 import re
 import shlex
 from pathlib import Path, PurePosixPath
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Mapping
 
 
 _logger = logging.getLogger(__name__)
@@ -1056,6 +1056,128 @@ def guest_pin_matcher(allowed: frozenset[str]):
     return HookMatcher(matcher=None, hooks=[_hook])
 
 
+#: What the hook of a main has beyond the longest wait for a colleague it
+#: wakes, in seconds: the rest of what it does is quick.
+TREE_HOOK_SPARE_S = 30.0
+
+_TREE_INTERNAL_DENY = (
+    "This call could not be checked, so it was not made. Try it again."
+)
+
+
+def tree_matcher(
+    role_map: Callable[[], Mapping[str, Any]],
+    wake: Callable[[str], Awaitable[str | None]],
+):
+    """The PreToolUse matcher of a role's main session (``role_tree``): the
+    check on whom the session writes to, and the rule for what a sub-agent of
+    it calls. It sees every call (``matcher=None``).
+
+    The hook acts only in the task that reads a main's stream, where
+    ``role_tree.tree_var`` is bound; anywhere else it answers ``{}``.
+
+    - A call that carries ``agent_id`` was made by one of the main's
+      sub-agents: ``role_tree.worker_call_refusal`` decides it.
+    - ``SendMessage``, from the main or from a sub-agent:
+      ``role_tree.recipient_refusal`` decides the recipient, against the role
+      map *role_map* returns at the call. When the recipient is another
+      role's main, ``await wake(role)`` first makes sure it is there to take
+      the message; the text it returns, if any, is the reason the message is
+      not sent. A message that goes to a colleague is counted in the log
+      (``role_tree.count_peer_message``).
+
+    A refusal is a deny carrying its reason. A failure in here denies too: an
+    exception that escaped would reach the CLI as an error, not as a deny.
+
+    *wake* may wait for a colleague that had to be started, for up to
+    ``role_tree.WAKE_WAIT_S``. A matcher's hooks get 60 seconds unless it says
+    otherwise, so this one says so: the wake's own wait and half a minute more
+    (:data:`TREE_HOOK_SPARE_S`)."""
+    from claude_agent_sdk import HookMatcher
+    import role_tree
+
+    async def _hook(input_data: dict[str, Any], tool_use_id: str | None,
+                    context: dict[str, Any]) -> dict[str, Any]:
+        try:
+            binding = role_tree.tree_var.get()
+            if binding is None:
+                return {}
+            tool_name = str(input_data.get("tool_name") or "")
+            caller = input_data.get("agent_id")
+            agent_id = str(caller) if caller else None
+            if agent_id is not None:
+                reason = role_tree.worker_call_refusal(tool_name)
+                if reason is not None:
+                    return _deny(reason)
+            if tool_name != "SendMessage":
+                return {}
+            tool_input = input_data.get("tool_input")
+            if not isinstance(tool_input, dict):
+                tool_input = {}
+            reason = role_tree.recipient_refusal(
+                binding.identity, tool_input, agent_id=agent_id,
+                role_map=role_map())
+            if reason is not None:
+                return _deny(reason)
+            to = tool_input.get("to")
+            colleague = role_tree.parse_main_name(to) if isinstance(to, str) else None
+            if colleague is not None:
+                reason = await wake(colleague[0])
+                if reason is not None:
+                    return _deny(reason)
+                role_tree.count_peer_message(binding.identity.role, colleague[0])
+            return {}
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 — fail closed, as the other guards do
+            _logger.exception("tree hook failed; denying the call")
+            return _deny(_TREE_INTERNAL_DENY)
+
+    return HookMatcher(matcher=None, hooks=[_hook],
+                       timeout=role_tree.WAKE_WAIT_S + TREE_HOOK_SPARE_S)
+
+
+#: What a main is told after its conversation was compacted while helpers of
+#: its own were running, ahead of one line per helper.
+STILL_RUNNING = "Still running for you: "
+
+
+def main_compaction_matcher():
+    """The ``SessionStart`` matcher of a role's main session. The pinned CLI
+    fires ``SessionStart`` with ``source: "compact"`` after every compaction
+    and puts the hook's ``additionalContext`` into the model's context (the
+    same callback hook as ``background_jobs.compaction_hook_matcher``).
+
+    After a compaction, while helpers of the main are alive (``role_tree.
+    tree_var`` is bound to the main whose stream the task reads), the main is
+    told which: :data:`STILL_RUNNING` and one line per helper,
+    ``<id>: <description>, started <HH:MM>`` (local time; the description
+    on one line and bounded, ``role_tree.helper_label``). Any other source,
+    no helper alive, or a task bound to no main adds nothing."""
+    import time
+
+    from claude_agent_sdk import HookMatcher
+    import role_tree
+
+    async def _still_running(input_data: Any, tool_use_id: Any,
+                             context: Any) -> dict[str, Any]:
+        source = input_data.get("source") if isinstance(input_data, dict) else None
+        binding = role_tree.tree_var.get()
+        if source != "compact" or binding is None or not binding.state.workers:
+            return {}
+        lines = [
+            f"{w.task_id}: {role_tree.helper_label(w.description)}, started "
+            f"{time.strftime('%H:%M', time.localtime(w.started_at))}"
+            for w in binding.state.workers.values()
+        ]
+        return {"hookSpecificOutput": {"hookEventName": "SessionStart",
+                                       "additionalContext":
+                                           STILL_RUNNING + "\n".join(lines)}}
+
+    _still_running._casa_main_compaction = True  # type: ignore[attr-defined]
+    return HookMatcher(matcher=None, hooks=[_still_running])
+
+
 # ---------------------------------------------------------------------------
 # managed_component_guard — #210 (v0.101.0): typed-pipeline-only state
 #
@@ -1106,7 +1228,8 @@ def guest_pin_matcher(allowed: frozenset[str]):
 _MANAGED_ROUTE_SPECIALISTS = (
     "Specialists: use specialist_install_inspect / specialist_install_commit, "
     "specialist_upgrade, specialist_rollback, specialist_uninstall "
-    "(doctrine/recipes/specialist/)."
+    "(doctrine/recipes/specialist/); a specialist's delegates.yaml: "
+    "specialist_set_delegates."
 )
 _MANAGED_ROUTE_PLUGINS = (
     "Plugins: use plugin_add / plugin_update / plugin_assign / "

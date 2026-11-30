@@ -1,0 +1,58 @@
+# Manifest shard — the document on a role's main session, its helpers and its colleagues,
+# born in its own shard: the shards it would otherwise join stand near the index ceiling.
+# Loaded with the root docs/manifest.yaml by scripts/verify_docs.py; same entry format.
+
+- doc: architecture/role-trees.md
+  summary: A role's main session (an agent's Telegram chat with the configured operator), its helpers and its colleagues — who may write to whom, a helper's call rule, the reader of a main's stream, Casa's own lines, a main's lifetime and the carry-on.
+  when_changing: which sessions are a role's main or what their options carry, who may write to whom, the tree hook or a helper's call rule, the record a helper's call runs under, what a main or a helper is told, the reader of a main's stream or a turn Casa starts there, Casa's lines into a main, waking a colleague, the pool's exemption or compaction for a main with work in flight, Stop or /new in a main, or asking a main to carry on
+  covers:
+    - casa/rootfs/opt/casa/role_tree.py
+    - casa/rootfs/opt/casa/hooks.py::tree_matcher
+    - casa/rootfs/opt/casa/hooks.py::main_compaction_matcher
+    - casa/rootfs/opt/casa/agent.py::Agent._main_identity
+    - casa/rootfs/opt/casa/agent.py::Agent._own_main
+    - casa/rootfs/opt/casa/agent.py::Agent._as_main
+    - casa/rootfs/opt/casa/agent.py::Agent._main_client
+    - casa/rootfs/opt/casa/agent.py::Agent._main_lost
+    - casa/rootfs/opt/casa/agent.py::Agent.ask_to_carry_on
+    - casa/rootfs/opt/casa/agent.py::Agent._carry_on_due
+    - casa/rootfs/opt/casa/agent.py::Agent._between_turns
+    - casa/rootfs/opt/casa/agent.py::Agent._worker_origin
+    - casa/rootfs/opt/casa/agent.py::Agent._on_fact
+    - casa/rootfs/opt/casa/agent.py::Agent._note_to_main
+    - casa/rootfs/opt/casa/agent.py::Agent.close_main
+    - casa/rootfs/opt/casa/agent.py::Agent.wake_main
+    - casa/rootfs/opt/casa/agent.py::Agent._chat_unreachable
+    - casa/rootfs/opt/casa/agent.py::carry_on_after_start
+    - casa/rootfs/opt/casa/agent.py::_wake_colleague
+    - casa/rootfs/opt/casa/sdk_client_pool.py::ManagedSdkClient._on_frame
+    - casa/rootfs/opt/casa/sdk_client_pool.py::ManagedSdkClient._run_main_turn
+    - casa/rootfs/opt/casa/sdk_client_pool.py::ManagedSdkClient._note_disconnect
+    - casa/rootfs/opt/casa/sdk_client_pool.py::SdkClientPool._compacts
+    - casa/rootfs/opt/casa/tools.py::_send_message_grants
+    - casa/rootfs/opt/casa/tools.py::role_prompt
+    - casa/rootfs/opt/casa/reload.py::_schedule_main_close
+    - casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel.ask_agent_to_carry_on
+    - casa/rootfs/opt/casa/authz_grants.py::_note_identity
+  tests:
+    - tests/test_role_tree.py
+    - tests/test_main_session_options.py
+    - tests/test_main_reader.py
+    - tests/test_main_turns.py
+    - tests/test_main_calls.py
+    - tests/test_main_lifecycle.py
+    - tests/test_main_long_life.py
+    - tests/test_main_carry_on.py
+    - tests/test_main_prompt.py
+    - tests/test_telegram_new_reset.py
+  related: [architecture/sdk-client-pool.md, architecture/delegation.md, architecture/own-voice.md, architecture/mcp-and-tools.md, architecture/turn-loop.md, architecture/telegram-reply-drafts.md, architecture/guest-summons.md]
+  defines_invariants: [INV-TREE-001, INV-TREE-002, INV-TREE-003, INV-TREE-004, INV-TREE-005, INV-TREE-006, INV-TREE-007, INV-TREE-008]
+  invariant_tests:
+    INV-TREE-001: [tests/test_role_tree.py::test_recipient_refusal, tests/test_main_session_options.py::test_the_tree_hook_refuses_and_allows]
+    INV-TREE-002: [tests/test_role_tree.py::test_a_worker_is_refused_every_other_tool_of_casas, tests/test_main_session_options.py::test_the_tree_hook_refuses_and_allows]
+    INV-TREE-003: [tests/test_main_calls.py::test_a_main_whose_hooks_are_not_all_wrapped_is_not_started]
+    INV-TREE-004: [tests/test_main_reader.py::test_his_turn_is_the_frames_from_his_echo_to_its_result]
+    INV-TREE-005: [tests/test_main_lifecycle.py::test_the_sweeper_leaves_a_main_with_a_live_worker]
+    INV-TREE-006: [tests/test_main_carry_on.py::test_a_line_never_starts_a_conversation, tests/test_main_carry_on.py::test_an_agent_that_would_start_afresh_is_not_woken]
+    INV-TREE-007: [tests/test_main_turns.py::test_a_note_turn_posts_nothing_and_a_post_on_purpose_in_it_works]
+    INV-TREE-008: [tests/test_main_reader.py::test_losing_the_client_with_work_in_flight_reports_it_once, tests/test_main_reader.py::test_a_reset_reports_nothing]

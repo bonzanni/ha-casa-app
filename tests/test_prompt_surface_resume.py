@@ -266,3 +266,59 @@ async def test_carrier_falls_back_to_a_fresh_render_when_unarmed() -> None:
         agent_mod._render_prompt_surface = original
     assert renders["n"] == 1
     assert fresh.digest == real("assistant", [], None, live_names={}, allowed_tools=[]).digest
+
+
+async def _armed_digest(agent, channel: str, main=None) -> str:
+    """The surface digest a turn of *agent*'s on *channel* is armed with, as
+    the main *main* when given."""
+    async with agent._armed_prompt_surface(channel, main=main):
+        return agent_mod._armed_surface_digest()
+
+
+async def test_a_change_of_wiring_changes_the_surface_digest(tmp_path, monkeypatch) -> None:
+    """A main's list of colleagues is part of its surface: a change of wiring
+    starts its conversation afresh at the next turn Casa runs there. Only a
+    change that reaches the list does, and no other session's digest moves."""
+    import dataclasses
+
+    import test_main_session_options as world_mod
+    import tools as tools_mod
+    from config import DelegateEntry
+    from plugin_fixtures import mk_registry
+    from plugin_registry import reload_snapshot
+
+    world = world_mod._household(tmp_path, monkeypatch)
+    try:
+        ellen, alex = world.assistant, world.finance
+        ellen_main = ellen._main_identity(world_mod._typed(), use_pool=True)
+        alex_main = alex._main_identity(
+            world_mod._typed("finance", bot=world_mod.FINANCE_BOT), use_pool=True)
+        before = {
+            "ellen": await _armed_digest(ellen, "telegram", ellen_main),
+            "alex": await _armed_digest(alex, "telegram", alex_main),
+            "ellen voice": await _armed_digest(ellen, "voice"),
+        }
+        # Stable while nothing changes, and a main's differs from the same
+        # agent's other sessions.
+        assert await _armed_digest(ellen, "telegram", ellen_main) == before["ellen"]
+        assert await _armed_digest(ellen, "telegram") != before["ellen"]
+
+        # Alex now lists Ellen: his line for her changes; hers for him does
+        # not (she reads her own entry), and nor does her voice session's.
+        alex.config = dataclasses.replace(alex.config, delegates=[DelegateEntry(
+            agent="assistant", purpose="the household's paperwork", when="paperwork")])
+        monkeypatch.setattr(tools_mod, "_agent_role_map",
+                            {**tools_mod._agent_role_map, "finance": alex.config})
+        assert await _armed_digest(alex, "telegram", alex_main) != before["alex"]
+        assert await _armed_digest(ellen, "telegram", ellen_main) == before["ellen"]
+        assert await _armed_digest(ellen, "voice") == before["ellen voice"]
+
+        # Ellen's list loses Alex: her list changes too.
+        ellen.config = dataclasses.replace(ellen.config, delegates=[])
+        monkeypatch.setattr(tools_mod, "_agent_role_map",
+                            {**tools_mod._agent_role_map, "assistant": ellen.config})
+        assert await _armed_digest(ellen, "telegram", ellen_main) != before["ellen"]
+    finally:
+        empty = tmp_path / "no-plugins"
+        empty.mkdir()
+        reload_snapshot(registry_path=mk_registry(empty, []), store_root=tmp_path / "store")

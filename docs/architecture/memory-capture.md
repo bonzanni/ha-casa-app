@@ -26,7 +26,9 @@ awaits the append, so every capture a turn made has returned by the time the tur
   is called. The text is stored raw: the time envelope and Casa's notes are composed into
   the prompt separately, so neither reaches the event (INV-MEM-022). That covers an
   operator's DM and every other turn on a write-trusted channel — scheduled, reminder and
-  trigger turns, and Casa's own turns such as a delegation's completion notice. An
+  trigger turns, and Casa's own turns such as a delegation's completion notice — but not a
+line Casa writes into a role's main, nor a turn the SDK starts there by itself
+([`role-trees.md`](role-trees.md)), which capture nothing. An
   operator's message is keyed with the bot that received it, read from the route its
   endpoint stamped (`occurrence.message_key`); a context whose route is not a bot id is
   logged as a failed opening and captures nothing, never a key without its bot. A summons
@@ -166,7 +168,7 @@ answer only while that answer is owed to its creator, and drops it on delivery
 (INV-JOB-015). One rule, two purposes — memory keeps what happened, the row keeps what has
 not yet been said.
 
-**INV-MEM-032**: No row of the memory store's `events` holds output authored by a specialist that writes no memory — a loaded specialist whose `memory.token_budget` is 0, or a role no longer loaded — whether it would arrive as its delegated answer, Casa's notice carrying it, a hand-off or relay task it wrote, or its job's turns; the resident's own words relaying it are captured.
+**INV-MEM-032**: No row of the memory store's `events` holds output authored by a specialist that writes no memory — a loaded specialist whose `memory.token_budget` is 0, or a role no longer loaded — whether it would arrive as its delegated answer, Casa's notice carrying it, a relay task it wrote, or its job's turns; the resident's own words relaying it are captured.
 
 The switch is the specialist's own declaration: a role that reads no memory writes none,
 and a role Casa no longer has loaded — whose switch it cannot read — writes none either

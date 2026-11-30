@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-13
+last_reviewed: 2026-11-30
 ---
 
 # Turn limits: the limit stop and Casa's line about it
@@ -65,9 +65,11 @@ takes — a webhook trigger, and a schedule declared on `channel: webhook` — p
 What it does not cover: a delegated or job turn's limit, which stays the specialist's
 `specialist_turn_limit` failure; the in-Casa engagement driver; a failure independent of the
 stop — persistence, delivery, cancellation — which keeps its own handling, the line being
-best-effort with its own failure logged; and a cut narration whose partial narration reached
+best-effort with its own failure logged; a cut narration whose partial narration reached
 the chat, which is acknowledged as today
-([`delegation-announcements.md`](delegation-announcements.md)).
+([`delegation-announcements.md`](delegation-announcements.md)); and, in a role's main, a
+turn Casa did not start and a line Casa writes there, which get neither the line nor the
+WARNING, since nothing of either is posted ([`role-trees.md`](role-trees.md)).
 
 ## Failure behavior
 

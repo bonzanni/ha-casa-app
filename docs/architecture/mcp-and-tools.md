@@ -65,7 +65,7 @@ grants name the whole server (`mcp__casa-framework`) is given the whole table.
 What it does not cover: being offered is not being permitted to do everything — tool-local
 gates and the specialist ceiling (INV-MCP-009) still apply on top.
 
-**INV-MCP-015**: A specialist session build that grants a casa-framework tool in code — an engagement's or a job's launch grants, the inbox tools, `start_job`, `hand_off` — also mounts the casa-framework server, whatever server list the role declares.
+**INV-MCP-015**: A specialist session build that grants a casa-framework tool in code — an engagement's or a job's launch grants, the inbox tools, `start_job`, `guest_access`, `stop_work`, a main's `send_message` — also mounts the casa-framework server, whatever server list the role declares.
 
 `_build_specialist_options` adds the server to its own copy of the role's server list
 whenever it grants one of those tools, so a role declaring `mcp_servers: []` still gets a
@@ -73,12 +73,14 @@ server that lists them; the role's configuration is not changed. Without it the 
 reached the session's allowed list with no server behind them, and a job run told the
 operator it could not work because its progress and completion tools were missing.
 
-`guest_access` is granted in code under the same condition as `hand_off`
-(`tools._guest_grants`; [`guest-summons.md`](guest-summons.md)) and the build mounts the
-server for it by the same rule. The resident has it from its shipped role files instead, for
-listing and revoking the groups specialists answer in. `stop_work` is granted in code under the same condition too
-(`tools._stop_work_grants`; [`plugin-stop.md`](plugin-stop.md)), so the operator can ask a
-specialist in its own chat to stop his work; the resident has it from its role files.
+`guest_access` is granted in code to every specialist build that is neither an engagement nor a
+job (`tools._guest_grants`; [`guest-summons.md`](guest-summons.md)). The resident has it from
+its shipped role files instead, for listing and revoking the groups specialists answer in.
+`stop_work` is granted in code under the same condition (`tools._stop_work_grants`;
+[`plugin-stop.md`](plugin-stop.md)), so the operator can ask a specialist in its own chat to
+stop his work; the resident has it from its role files. `send_message` is granted in code to a
+specialist's main alone (`tools._send_message_grants`; [`role-trees.md`](role-trees.md)), so
+it posts in its own chat whatever turn is running.
 
 What it does not cover: a casa-framework tool the role's own configuration lists while
 declaring no casa-framework server. That pairing is the role's configuration to keep
@@ -101,15 +103,30 @@ configurator's runs among them — their surface is bounded by the loaded, clamp
 gate). The terminal-binding completion tool bypasses the wrapper but is itself inside the
 ceiling.
 
-**INV-MCP-013**: Every Claude CLI session Casa starts hard-denies the CLI's cross-session tools `SendMessage`, `ListAgents` and `PushNotification`, and refuses inbound messages from other CLI sessions, whatever the agent's own tool configuration says.
+**INV-MCP-016**: Every Claude CLI session Casa starts hard-denies the CLI's cross-session tools `ListAgents` and `PushNotification`, and every one that is not a role's main also hard-denies `SendMessage` and refuses inbound messages from other CLI sessions, whatever the agent's own tool configuration says; only the two builders of an agent's own chat, and only for a main, leave `SendMessage`, `Agent` and `Task` undenied and accept inbound messages.
 
 The pinned CLI offers these tools by default and none of them prompts, so the fail-closed
 tool gate never sees a call; `SendMessage` reaches every CLI session the same OS user runs
-on the machine, which here is every agent. Agent-to-agent work goes through Casa's
-delegation instead. `CROSS_SESSION_TOOLS` in `claude_runtime.py` is merged into the
-disallowed list of every options build, and each passes `crossSessionInbound: "refuse"`
-through `--settings`. A source sweep pins the exact set of options constructions and refuses one whose
-deny list or settings bypasses the shared helpers.
+on the machine, which here is every agent. `CROSS_SESSION_TOOLS` in `claude_runtime.py` is
+merged into the disallowed list of every options build but a main's, and each of those
+passes `crossSessionInbound: "refuse"` through `--settings`. A source sweep pins the exact set of
+options constructions and refuses one whose deny list or settings bypasses the shared
+helpers; the main-session variants (`main_session_disallowed`, `main_session_settings`) are
+accepted only at `Agent._build_options` and `tools._build_specialist_options`, on the branch
+their `main` argument selects. A role's main — an agent's pooled Telegram chat with the
+configured operator — exchanges messages with the mains its lists allow and starts helpers of
+its own role, under the checks in [`role-trees.md`](role-trees.md). The builders add a
+main's tools (`role_tree.MAIN_BUILTINS`: `Agent`, `SendMessage`, `TaskStop`) to what a main
+is offered, and to no other session's offer — the same agent's voice, scheduled, webhook and
+delegated sessions included. `TaskStop`, which stops a background task of the session's own,
+is offered to another session only where the role's own `tools.allowed` names it, and
+`SendMessage` is denied outside a main whatever the role grants. Agent-to-agent work outside a main goes
+through Casa's delegation.
+
+What it does not cover: `Agent` and `Task` are denied in code on every specialist build that
+is not a main (`tools._with_subagent_spawn_disallowed`) and on a plugin job's; a resident's
+other sessions are not offered `Agent` unless its own configuration grants it, and its shipped
+role files deny both.
 
 **INV-MCP-014**: Every Claude CLI session Casa starts also hard-denies the pinned CLI's self-scheduling built-ins `ScheduleWakeup`, `CronCreate`, `CronDelete`, `CronList`, `Monitor` and `RemoteTrigger`, whatever the agent's own tool configuration says.
 
@@ -117,7 +134,7 @@ deny list or settings bypasses the shared helpers.
 Casa's, without asking for permission. A wake-up is not inert: the pinned CLI runs an
 unprompted turn at the due time while its process lives, and a warm client or an
 engagement can mistake that turn for the next turn's reply. `SELF_SCHEDULING_TOOLS` in `claude_runtime.py` is merged by the same helper
-as `CROSS_SESSION_TOOLS`, so the sweep above covers it too. `Monitor` (gated by a CLI flag)
+as `CROSS_SESSION_TOOLS`, a main's builds included, so the sweep above covers it too. `Monitor` (gated by a CLI flag)
 and `RemoteTrigger` (claude.ai remote sessions only) may be absent from a given session's
 surface, and are denied regardless. The names are
 those of the pinned CLI, and a CLI upgrade must re-check them: the CLI accepts a disallowed
@@ -188,4 +205,5 @@ is "nothing may do this", the tool is the place.
 - [`architecture/plugins.md`](../architecture/plugins.md)
 - [`architecture/hook-resolution.md`](../architecture/hook-resolution.md)
 - [`architecture/http-surface.md`](../architecture/http-surface.md)
+- [`architecture/role-trees.md`](../architecture/role-trees.md)
 <!-- END SOURCEMAP -->

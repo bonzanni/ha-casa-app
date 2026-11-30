@@ -121,7 +121,7 @@ read only that field.
   operator: their own message; their tap on a button the assistant offered, on a question asked
   in the DM or from a scheduled turn; their Approve tap on a protected call; a specialist's own start in a delegation made in such
   a turn; a turn of a task the operator started, which Casa marks when it hands a job's end to
-  the specialist that started it ([`specialist-handoff.md`](specialist-handoff.md)). It attributes
+  the specialist that started it ([`plugin-operator-calls.md`](plugin-operator-calls.md)). It attributes
   the TURN, not which option was tapped or what drove the start inside it.
 - `agent`: an agent's turn that the operator did not author or answer started the job: the
   assistant's own scheduled turns, webhooks, an unanswered or cancelled question, setup or

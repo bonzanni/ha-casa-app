@@ -5,7 +5,7 @@ tools: the resident builder, the specialist builder (sync delegation,
 specialist-hosted job, resume) and the resident-hosted plugin-job builder all
 inject the profile guard matcher beside the settings guard and apply the
 list hygiene; an unprofiled build is byte-identical to today's. The
-v0.335.2 cross-session denials and settings stay in place (INV-MCP-013).
+v0.335.2 cross-session denials and settings stay in place (INV-MCP-016).
 """
 from __future__ import annotations
 

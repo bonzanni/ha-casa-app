@@ -114,6 +114,8 @@ _LABELS: dict[str, _Formatter] = {
     "specialist_rollback": lambda a, n: (
         f"Put {target_label(a.get('slug'), n)} back as it was"),
     "specialist_uninstall": lambda a, n: f"Remove {target_label(a.get('slug'), n)}",
+    "specialist_set_delegates": lambda a, n: (
+        f"Set who {target_label(a.get('slug'), n)} can ask"),
     "persona_install_commit": _fixed("Add the personality"),
     "persona_apply": _fixed("Change the personality"),
     "resident_persona_swap": _fixed("Change the personality"),

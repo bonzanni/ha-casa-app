@@ -544,7 +544,8 @@ class SessionRegistry:
         """Register an async callback(channel_key) fired by notify_reset
         BEFORE an explicit reset drops the pointer (AR-4: gives the SDK
         client pool a chance to close the warm subprocess for that key).
-        Returns an unsubscribe callable."""
+        A callback may return a list of descriptions of work the reset
+        ended (see :meth:`notify_reset`). Returns an unsubscribe callable."""
         self._reset_listeners.append(cb)
 
         def _unsub() -> None:
@@ -554,19 +555,28 @@ class SessionRegistry:
                 pass
         return _unsub
 
-    async def notify_reset(self, channel_key: str) -> None:
-        """Best-effort fan-out; a listener failure must never block a reset."""
+    async def notify_reset(self, channel_key: str) -> list[str]:
+        """Best-effort fan-out; a listener failure must never block a reset.
+        Returns what the listeners say the reset ended, in order: each list
+        a listener returned, joined."""
+        ended: list[str] = []
         for cb in list(self._reset_listeners):
             try:
-                await cb(channel_key)
+                out = await cb(channel_key)
             except Exception:  # noqa: BLE001
                 logger.exception("reset listener failed for %s", channel_key)
+                continue
+            if isinstance(out, list):
+                ended.extend(str(item) for item in out)
+        return ended
 
 
-async def reset_channel(channel_key: str, registry: SessionRegistry) -> None:
+async def reset_channel(channel_key: str, registry: SessionRegistry) -> list[str]:
     """Explicit reset (``/new``): drop the key's session pointer so the next
     turn starts fresh. Nothing is saved: Casa's live capture already holds
-    what the conversation said.
+    what the conversation said. Returns what the reset listeners say it
+    ended (:meth:`SessionRegistry.notify_reset`): the descriptions of the
+    helpers that were running in the conversation's session when it closed.
 
     A reset holds the per-key write gate for its whole body — the mandated
     global order is ``session_write_gate -> pool entry lock``, and this
@@ -575,16 +585,17 @@ async def reset_channel(channel_key: str, registry: SessionRegistry) -> None:
     from session_gate import session_write_gate
 
     async with session_write_gate(channel_key):
-        await _reset_locked(channel_key, registry)
+        ended = await _reset_locked(channel_key, registry)
     # The session ended: the memory writer files what is pending at its next
     # pass. A signal only — the reset never waits for the writer.
     from memory import writer as memory_writer
     memory_writer.session_ended()
+    return ended
 
 
-async def _reset_locked(channel_key: str, registry: SessionRegistry) -> None:
+async def _reset_locked(channel_key: str, registry: SessionRegistry) -> list[str]:
     """The reset body. If there is no entry there is nothing to reset; the
-    caller still acks.
+    caller still acks. Returns what the reset listeners said it ended.
 
     #290: the body runs under a per-key RETIREMENT CLAIM
     (``registry.begin_retirement``): while it is live, both resume-decision
@@ -602,6 +613,7 @@ async def _reset_locked(channel_key: str, registry: SessionRegistry) -> None:
     # exactly what this reset exists to retire. One more pass picks it up,
     # and THAT pass claims in its no-await block, so a second materialization
     # can only be a steered-fresh turn, which must survive.
+    ended: list[str] = []
     for _pass in (1, 2):
         snapshot = snapshot_session_entry(registry.get(channel_key))
         token = (
@@ -611,10 +623,10 @@ async def _reset_locked(channel_key: str, registry: SessionRegistry) -> None:
         try:
             # AR-4 (pooling spec): close any warm SDK client for this key;
             # joins any in-flight pool turn via the entry lock.
-            await registry.notify_reset(channel_key)
+            ended.extend(await registry.notify_reset(channel_key))
             if snapshot is None:
                 if snapshot_session_entry(registry.get(channel_key)) is None:
-                    return  # genuinely nothing to reset
+                    return ended  # genuinely nothing to reset
                 continue  # a pre-reset turn materialized a session; retire it
             # #317: the removal carries the snapshot's sid, so a follow-up
             # turn that re-registered this key mid-reset keeps its fresh
@@ -622,7 +634,8 @@ async def _reset_locked(channel_key: str, registry: SessionRegistry) -> None:
             await registry.remove(
                 channel_key, expected_sid=snapshot.sdk_session_id,
             )
-            return
+            return ended
         finally:
             if token is not None:
                 registry.end_retirement(channel_key, token)
+    return ended

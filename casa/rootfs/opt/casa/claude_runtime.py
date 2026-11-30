@@ -95,6 +95,9 @@ REPLAY_USER_MESSAGES_ARG = "replay-user-messages"
 # another agent must go through Casa's delegation, never around it. Every
 # options builder merges these into its ``disallowed_tools`` (the CLI removes
 # a disallowed tool from the surface), whatever the agent's own config says.
+# The one session that keeps ``SendMessage`` is a role's main
+# (:func:`main_session_disallowed`), where a hook of Casa's checks every
+# recipient.
 CROSS_SESSION_TOOLS = ("SendMessage", "ListAgents", "PushNotification")
 
 # #1258: the pinned CLI's self-scheduling built-ins, a different reason for the
@@ -137,11 +140,12 @@ OUTBOUND_SHARE_TOOLS = ("ShareOnboardingGuide",)
 FILE_TOOLS = ("Read", "Write", "Edit", "Glob", "Grep")
 
 
-def builtin_tools(allowed, *, skills: bool) -> list[str]:
+def builtin_tools(allowed, *, skills: bool, main: bool = False) -> list[str]:
     """The ``tools=`` value of an agent session: :data:`FILE_TOOLS`, ``Skill``
     when the session loads skills, ``ToolSearch`` (the CLI's own loader for
     deferred tools), and every built-in *allowed* grants. A grant names its
-    tool before any ``(pattern)``; an ``mcp__`` grant is not a built-in.
+    tool before any ``(pattern)``; an ``mcp__`` grant is not a built-in. A
+    role's *main* is also offered ``role_tree.MAIN_BUILTINS``.
 
     Measured on the pinned CLI: ``Skill`` must be named to be offered, and a
     name the CLI does not ship is ignored."""
@@ -153,6 +157,11 @@ def builtin_tools(allowed, *, skills: bool) -> list[str]:
         name = grant.split("(", 1)[0].strip()
         if name and not name.startswith("mcp__") and name not in out:
             out.append(name)
+    if main:
+        # Imported here: this module is loaded by sessions that never build
+        # a main, and stays free of what ``role_tree`` needs.
+        from role_tree import MAIN_BUILTINS
+        out.extend(name for name in MAIN_BUILTINS if name not in out)
     return out
 
 
@@ -177,13 +186,54 @@ def with_cross_session_tools_denied(disallowed) -> list[str]:
 
 
 def cli_session_settings(extra: dict | None = None) -> str:
-    """The ``settings=`` JSON every Casa CLI session is started with: *extra*
+    """The ``settings=`` JSON every Casa CLI session but a role's main
+    (:func:`main_session_settings`) is started with: *extra*
     plus ``crossSessionInbound: "refuse"``, which no caller can override, and
     ``disableBundledSkills``. The CLI ships skills of its own, made for
     software work at a terminal, and lists them at every session start beside
     the skills of the installed plugins; no Casa agent has a use for them."""
     return json.dumps({**(extra or {}), "disableBundledSkills": True,
                        "crossSessionInbound": CROSS_SESSION_INBOUND})
+
+
+# A role's main: the conversation an agent holds with the configured operator
+# in their private Telegram chat (``role_tree``). It starts sub-agents of its
+# own role and exchanges messages with the mains of the roles its lists allow,
+# so three things every other session is denied are not denied to it. The
+# three helpers below are the only way a session gets them, and only the two
+# builders of an agent's own chat call them, for a main and nothing else.
+
+# What a main is not denied. ``SendMessage`` writes to another session or to
+# one of the main's own sub-agents. ``Agent`` starts a sub-agent, and the
+# pinned CLI treats ``Task`` as another name of ``Agent``: denying either
+# denies both, so both names go, whatever the agent's own config lists.
+MAIN_SESSION_UNDENIED = ("SendMessage", "Agent", "Task")
+
+# The inbound half for a main: messages from other sessions are delivered.
+MAIN_SESSION_INBOUND = "accept"
+
+
+def main_session_disallowed(disallowed) -> list[str]:
+    """The ``disallowed_tools`` of a main: what
+    :func:`with_cross_session_tools_denied` returns for *disallowed*, without
+    :data:`MAIN_SESSION_UNDENIED`. Every other cross-session tool, every
+    self-scheduling tool and the outbound share stay denied."""
+    return [t for t in with_cross_session_tools_denied(disallowed)
+            if t not in MAIN_SESSION_UNDENIED]
+
+
+def main_session_settings(extra: dict | None = None) -> str:
+    """The ``settings=`` JSON of a main: as :func:`cli_session_settings`, with
+    ``crossSessionInbound: "accept"``. No caller can override either key."""
+    return json.dumps({**(extra or {}), "disableBundledSkills": True,
+                       "crossSessionInbound": MAIN_SESSION_INBOUND})
+
+
+def main_extra_args(name: str) -> dict[str, str | None]:
+    """The ``extra_args`` of a main: the session's *name*, which is how
+    another session addresses it, and the echo of each message written to it
+    (:data:`REPLAY_USER_MESSAGES_ARG`)."""
+    return {"name": name, REPLAY_USER_MESSAGES_ARG: None}
 
 
 def ephemeral_setting_sources() -> list[str]:

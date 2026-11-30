@@ -39,7 +39,11 @@ What it does not cover: unprotected plugin tools. And
 specialists, and — since #400 — specialist *engagements* (a specialist's jobs): a protected call whose
 provenance is an engagement routes through the same DM authorization challenge, but its grant
 additionally binds the engagement id, so an approval minted inside one engagement can never
-consume a matching call in another. Identity for the engagement path comes from the live
+consume a matching call in another. In a role's main, a call under a record of Casa's own —
+a helper's, or one made in a turn the SDK started or between turns — is given the operator as
+configured now on the record's bot and chat, with the approval addressed back to the agent
+itself and the card posted at the call (`authz_grants._note_identity`;
+[`role-trees.md`](role-trees.md)). Identity for the engagement path comes from the live
 engagement record (its own operator DM), and on approval the challenge resumes that
 engagement rather than a resident continuation. Both taps resume it — a denial dispatches its
 own continuation so the engagement stops retrying, naming the refused call's tool and canonical
@@ -129,7 +133,7 @@ The model often writes a line and then makes the protected call in the same turn
 turn's reply is one send when the turn ends, so a card posted at the call landed above the
 words that introduce it. `Agent.handle_message` therefore gives the scope of an ordinary
 Telegram turn — one that arrived on a Telegram endpoint and sends its own final text to that
-chat, not a summons answered in a group — the chat its reply goes to and an event
+chat, not a summons answered in a group nor a line Casa writes into a role's main — the chat its reply goes to and an event
 (`TurnScope.reply_chat`, `TurnScope.reply_out`), and sets the event on every way out of the
 turn: the reply delivered or failed, nothing to send, a raise, a cancellation
 (`agent._signals_reply_out`). The protected-tool path alone registers its challenge with

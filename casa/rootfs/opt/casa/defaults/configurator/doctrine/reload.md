@@ -47,6 +47,8 @@ of them. Each is made live by the tool that writes it, or by the one reload you 
 - `specialist_install_commit`, `specialist_upgrade`, `specialist_rollback`,
   `specialist_uninstall` — they reload the specialist themselves; the commit after them
   records the link they rewrote.
+- `specialist_set_delegates` — a specialist's list lives beside its install; the tool
+  reloads that specialist itself (`recipes/delegate/wire.md`).
 - `plugin_add` / `plugin_update` / `plugin_assign` / `plugin_unassign` / `plugin_remove` —
   they reload, verify and commit their own change.
 - `set_plugin_env_reference` / `remove_plugin_env_reference` — `plugin-env.conf` is

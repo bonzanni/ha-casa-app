@@ -1,7 +1,8 @@
 # Recipe: uninstall an installed specialist
 
 1. Find all delegate references (Grep tool: pattern `<slug>` across
-   `/config/agents/*/delegates.yaml`) and note them — READ ONLY for now: an uninstall does NOT
+   `/config/agents/*/delegates.yaml`, and across `/config/specialists/*/delegates.yaml` for
+   other specialists' lists) and note them — READ ONLY for now: an uninstall does NOT
    auto-unwire delegates, but nothing may be edited before the uninstall has committed (a
    declined warning or a cancelled erase question in step 2 must leave everything as it was).
 2. `specialist_uninstall(slug=...)`.
@@ -29,7 +30,12 @@
    closed and are still open.
 3. Only now, unwire the delegate references step 1 found by applying ONLY the edit step of
    `recipes/delegate/unwire.md` (do NOT run its commit or answer — steps 5–6 below
-   do that once).
+   do that once). Remove it from every other specialist's list step 1 found too, with
+   `specialist_set_delegates` as `recipes/delegate/unwire.md` describes: that list minus the
+   removed specialist, or an empty list if it was the last entry. A disabled specialist's
+   list cannot be changed now (the tool answers `not_a_specialist`): leave it, and name it in
+   your answer in plain words, e.g. "Fido still has Alex on its list. It can be removed once
+   Fido is enabled again: ask me then."
 4. If the result of step 2 carries `plugin_data_note` (it does whenever step 2 cascaded
    owned plugins out) — on ANY outcome, including an `ok:false` result that
    carries no `state` at all — report it to the operator verbatim with the list in

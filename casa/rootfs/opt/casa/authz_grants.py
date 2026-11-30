@@ -252,7 +252,7 @@ GRANTS = GrantStore()
 # call to the approval's own continuation. In-process and advisory (a restart
 # loses it along with every grant); capped because a delegation that returned
 # in time never produces a notification to take its entry.
-# #1626: one hand-off may raise several cards, so each delegation keeps the
+# #1626: one delegation may raise several cards, so each delegation keeps the
 # request ids of the challenges it awaits; a card that is not shown takes back
 # only its own, and the delegation awaits approval while any is left.
 _AWAITING_APPROVAL_CAP = 256
@@ -1751,15 +1751,33 @@ def resolve_grant_identity(role: str, artifact_id: str = ""):
     origin carries one (``None`` included). Otherwise it is the turn's own
     chat, and only when that chat's endpoint is the executing role's own;
     a turn running another agent there gets ``None`` and posts nothing.
+
+    First of all, a record built from a line of Casa's own in a role's main
+    (``role_tree.note_message``: the record of a turn the SDK started there,
+    of the time between turns, and of a worker's call) has no person behind
+    it. It gets the operator as configured now, on the record's bot and
+    chat, with the approval addressed back to *role* itself
+    (:func:`_note_identity`), or ``"channel_unavailable"`` when that chat is
+    not the operator's. Only a record that is exactly such a line takes
+    this path: a line of Casa's, for *role* executing it, outside any
+    delegation and any engagement.
     """
     import agent as agent_mod
+    import tools as tools_mod
     from provenance import strict_positive_id, turn_provenance
+    from role_tree import NOTE_MARK
+
+    origin = agent_mod.origin_var.get(None) or {}
+    if (origin.get("synthetic") == NOTE_MARK
+            and origin.get("source") == "casa"
+            and origin.get("execution_role") == role
+            and "_delegation_id" not in origin
+            and tools_mod.engagement_var.get(None) is None):
+        return _note_identity(origin, role, artifact_id)
 
     prov = turn_provenance()
-    origin = agent_mod.origin_var.get(None) or {}
     rec = None
     if prov.execution == "engagement":
-        import tools as tools_mod
         rec = tools_mod.engagement_var.get(None)
 
     # #1015: the setup-marker gate runs FIRST, before either identity return,
@@ -1851,6 +1869,28 @@ def resolve_grant_identity(role: str, artifact_id: str = ""):
         engagement_id="", target_role=origin.get("role"),
         delegation_id=delegation_id if isinstance(delegation_id, str) else "",
         delivery=delivery,
+    ), None
+
+
+def _note_identity(origin: dict, role: str, artifact_id: str):
+    """:func:`resolve_grant_identity` for a record of a line of Casa's in
+    *role*'s main: the operator as configured now, in the record's chat, on
+    the record's bot; the approval goes back to *role* and is posted there.
+    ``"channel_unavailable"`` when no operator is configured or the record's
+    chat is not his."""
+    from provenance import strict_positive_id
+
+    live = _live_operator_identity()
+    chat_id = strict_positive_id(origin.get("chat_id"))
+    if live is None or chat_id is None or chat_id != live[0]:
+        return None, "channel_unavailable"
+    bot_id, why = _route_bot(origin, site="authz")
+    if bot_id is None:
+        return None, (why if why == "channel_unavailable" else "unsupported_origin")
+    return GrantIdentity(
+        operator_id=live[1], bot_id=bot_id, chat_id=chat_id,
+        enforcement_role=role, artifact_id=artifact_id, engagement_id="",
+        target_role=role, delivery=TgAddress(bot_id, chat_id),
     ), None
 
 
@@ -2059,6 +2099,12 @@ def make_resident_authz_hook(
                         forget_delegation_awaiting_approval(delegation_id, rid)
                     return _deny(_DENY_INACTIVE)
                 _note_approval(tool_use_id, "pending", key)
+                if (input_data or {}).get("agent_id"):
+                    # A worker's card: the agent of the chat reads on its
+                    # next turn that he was shown it.
+                    import role_tree
+                    role_tree.record_shown(bot_id, chat_id, "an approval card",
+                                           short_tool_name(tool_name))
                 return _deny(_DENY_POSTED)
 
             # 1./2./3. Identity — the ONE derivation shared with the result

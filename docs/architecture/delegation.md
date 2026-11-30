@@ -66,7 +66,9 @@ classify itself as the operator, because absence fails closed.
 
 **The caller's own declarations are the whole ACL.** A delegation target resolves only
 within the caller's declared delegates, by role id first and display name second, and every
-`<delegates>` block is rendered from the same live map the ACL resolves against.
+`<delegates>` block is rendered from the same live map the ACL resolves against. In a role's
+main the block lists only the delegates it cannot write to; the others are colleagues, asked
+by message ([`role-trees.md`](role-trees.md)).
 
 **Every delegation to a specialist or the configurator is one use of that agent's lane.**
 The lane ([`agent-lane.md`](agent-lane.md)) is the agent's alone, shared with its taps, its continuations and every
@@ -90,8 +92,7 @@ the message the target closed its turn with is posted there when it ends, as a r
 post (nothing when that is silence), and the resident still gets the bounded result, with notes that name that chat;
 replies to those posts reach the running task, and what the operator wrote into it reaches
 the resident with the result. A target with no open chat posts
-nothing and its surfaces are refused. A hand-off inside it stamps its target's own delivery
-([`own-voice.md`](own-voice.md)). A file the operator sends replying to one of its posts
+nothing and its surfaces are refused ([`own-voice.md`](own-voice.md)). A file the operator sends replying to one of its posts
 goes into the running task; its route is [`inbound-files.md`](inbound-files.md).
 
 **A brief is text stored for a later turn to narrate, and its disclosure resolves at
@@ -139,9 +140,8 @@ stamped when an ephemeral delegated child's origin is built AND when the job lau
 creates a job's engagement, so a job's specialist runs at depth one and is refused onward
 delegation exactly as an ephemeral delegate is.
 
-What it does not cover: a specialist's `hand_off` is not this tool and has its own bounds
-(INV-ENG-025, [`specialist-handoff.md`](specialist-handoff.md)). The guarantee is "delegated work cannot chain the delegation tool",
-not "agent-created work cannot exist".
+What it does not cover: agent-created work in general. The guarantee is "delegated work
+cannot chain the delegation tool", not "agent-created work cannot exist".
 
 **INV-ENG-008**: Engagements created from agent context never exceed a fixed global live count, and refusal is side-effect-free.
 
@@ -219,7 +219,9 @@ costs seconds and a fresh prompt-cache prefix), and *scheduled*, never awaited, 
 reload runs inside a caller's own turn and the invalidation waits on that turn's lock.
 Every reload scope that commits an agent config does this, including the policy cascade —
 which swaps every role without any per-role reload requested, reached by a config-sync run
-*after* its own agents sweep.
+*after* its own agents sweep. The same refresh closes the main of every agent whose
+colleagues now read differently, with or without a name change
+([`role-trees.md`](role-trees.md)).
 
 What it does not cover, and the boundary is the word *builds*: a block is a snapshot taken
 when assembled, and the model calls the tool later. A reload landing in between degrades the

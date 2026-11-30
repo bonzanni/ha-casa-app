@@ -57,20 +57,32 @@ or supergroup — a chat with a negative id — since a draft exists in a privat
 turn minted `NoStream` (a scheduled turn, an event wake, an own-chat greeting) never asks for
 one. Those replies arrive whole.
 
-**Stop ends the reply, nothing else.** A press arrives as the update
+**Stop ends the reply, and in a role's main the helpers too.** A press arrives as the update
 `stopped_message_generation`, which both bots ask for (`ALLOWED_UPDATES_CASA`,
 `ALLOWED_UPDATES_AGENT`). The client library has no field for it, so a `TypeHandler` in a
 handler group of its own (`TelegramChannel._on_stop_update`) reads it from the update's
 unparsed fields. The draft id is matched as text, whichever form it arrives in, against the
-drafts the channel is writing now. The matched stream is ended and
-`sdk_client_pool.interrupt_turns(cid)` asks every pooled turn running under the stream's
-correlation id to stop. Nothing is cancelled: the CLI ends the turn with the text written so
+drafts the channel is writing now. Every turn has a stop key of its own, a random token made
+with its scope (`TurnScope.stop_key`): the draft opened for the turn keeps that scope and the
+pool runs the turn under its key, so a Stop is for the turn whose draft was pressed, also when several
+turns share one correlation id (the reports of two jobs started from one request). The
+matched stream is ended and `sdk_client_pool.interrupt_turns` asks the pooled turn in flight
+under the draft's stop key to stop. Nothing is cancelled: the CLI ends the turn with the text written so
 far, the pool keeps the client warm and the turn's session is published as for any turn; the
 turn report carries `stopped`, and what was written is delivered as an ordinary message, with
 no confirmation line. An approval card, a background job or a browsing request the turn
-already started keeps running, each with its own way to end; a synchronous hand-off in
-flight ends because the SDK cancels the parent's tool call and the hand-off's own cancel path
-cancels the child.
+already started keeps running, each with its own way to end; a synchronous delegation in
+flight ends because the SDK cancels the parent's tool call and the delegation's own cancel
+path cancels the child. A message that still waits for its session, behind another turn of
+the same conversation, is in no pool, and the pool keeps nothing for it. The press is marked
+on the scope of the turn the draft was opened for (`TurnScope.stop_pressed`), whether or not
+the pool finds a turn. A turn reads its mark once, when it takes its session and before
+anything of it is made (`Agent._process`): one that was still waiting ends there, with
+nothing written, no client and no reply, reporting `stopped`, however long it waited. In a
+role's main the stop reaches only the turn Casa is running there,
+and Casa relies on the pinned CLI ending, at an interrupt, every helper alive in the session:
+the agent is then told, with a line of Casa's, which of them the Stop ended
+([`role-trees.md`](role-trees.md)).
 
 ## Contracts & invariants
 
@@ -84,20 +96,22 @@ What it does not cover: what the client shows of a draft once it is ended — af
 sends nothing, an empty draft stays until Telegram removes it on its own; a reply too long
 for one message is split into several by the ordinary send, as any reply is.
 
-**INV-TG-024**: A stop update acts only on a draft the receiving endpoint is writing now, in the chat the update names — it ends that stream and asks the turns under its correlation id to stop; every other update, and every other press, is left alone and nothing is sent.
+**INV-TG-024**: A stop update acts only on a draft the receiving endpoint is writing now, in the chat the update names — it ends that stream and asks the turn the draft was opened for to stop; every other update, and every other press, is left alone and nothing is sent.
 
 The live drafts are keyed by draft id, each with its target chat; an entry lives from the
 callback being made until its stream ends, so a press on a finished draft finds nothing. A
 press that is acted on leaves one log line with the correlation id and the number of turns
-interrupted, 0 when it reached none. A failure while stopping is logged and leaves the turn
-running.
+interrupted, 0 when it reached none. A failure while asking the pool is logged and leaves a
+turn in flight running; the press is marked on the turn's scope before the pool is asked.
 
 What it does not cover: a turn `interrupt_turns` cannot reach — the press ends the draft and
 the reply arrives whole when the turn finishes. `interrupt_turns` reaches a turn on a client a pool holds: one in its map,
 or one an invalidation or the pool's own close has taken out of the map and is waiting on. It
 does not reach a turn that runs outside the pool, nor one whose client a reset of its
 conversation (`SdkClientPool.close_key`) or an eviction took out of the map while the turn
-ran.
+ran, nor one whose session is still connecting: that turn has read its mark already. A draft
+opened with no turn scope in its context has nothing to mark, and only asks the pool, by its
+correlation id.
 
 **INV-TURN-016**: A turn whose winning attempt was stopped through `interrupt_turns` delivers what it wrote as its reply; when it wrote nothing it ends in silence — never Casa's line for a silence after consumed retries — and records no verdict on the health of the session it resumed.
 
@@ -135,7 +149,7 @@ draft is already ended, so the reply arrives whole.
 delivery.
 
 **Another way to stop a turn** calls `sdk_client_pool.interrupt_turns` with the turn's
-correlation id; the turn then ends through its normal end, as a Stop press does.
+stop key; the turn then ends through its normal end, as a Stop press does.
 
 ## Source & test map
 

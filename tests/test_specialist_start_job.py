@@ -188,6 +188,34 @@ async def test_a_specialist_engagement_turn_is_refused_at_dispatch(finance_is_sp
     assert json.loads(envelope["content"][0]["text"])["kind"] == "specialist_tool_ceiling"
 
 
+async def test_a_specialists_list_starts_no_colleagues_job(
+        finance_is_specialist, tmp_path, monkeypatch):
+    """A specialist's list names the colleagues it may ask; it never makes a
+    colleague's job startable from the specialist. This drives the handler's
+    own search on the branch a bound engagement takes: the dispatch ceiling
+    keeps start_job from a specialist's job today, so it is lifted here."""
+    import dataclasses
+    from types import SimpleNamespace
+    from config import DelegateEntry
+    runtime = finance_is_specialist
+    _real_discovery(monkeypatch, tmp_path)
+    _own_ledger(tmp_path, ("specialist:backup",))
+    backup = dataclasses.replace(runtime.cfg, role="backup")
+    monkeypatch.setitem(tools._agent_role_map, "backup", backup)
+    monkeypatch.setattr(runtime.cfg, "delegates",
+                        [DelegateEntry(agent="backup", purpose="p", when="w")])
+    monkeypatch.setattr(tools, "_specialist_ceiling_refusal", lambda name: None)
+    token = tools.engagement_var.set(SimpleNamespace(kind="specialist", role_or_type="finance",
+                                                     id="e", origin={}))
+    try:
+        result = await start_as(_delegated_turn_origin())
+    finally:
+        tools.engagement_var.reset(token)
+    assert result["kind"] == "job_not_declared", result
+    assert result["message"] == "Startable jobs: none"
+    assert _counts(runtime) == (0, 0, 0)
+
+
 # ---------------------------------------------------------------------------
 # The grant: offered only to a pinned or delegated build loading a job plugin
 # ---------------------------------------------------------------------------

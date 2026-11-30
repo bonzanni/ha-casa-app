@@ -159,11 +159,11 @@ async def _build_options(is_fresh, resume_sid):
     return {}
 
 
-async def _start_pool_turn(pool, client, key, cid):
+async def _start_pool_turn(pool, client, key, cid, **kw):
     """Start a turn through the pool and return once it is in flight."""
     task = asyncio.create_task(pool.turn(
         channel_key=key, channel="telegram", prompt="long", origin={},
-        cid=cid, build_options=_build_options, on_message=_noop,
+        cid=cid, build_options=_build_options, on_message=_noop, **kw,
     ))
     await asyncio.wait_for(client.waiting.wait(), timeout=1)
     return task
@@ -402,3 +402,47 @@ async def test_pool_turn_result_reports_stopped(mk_pool):
     assert pool._entries["telegram-1"] is entry
     assert entry.state == "warm"
     assert client.disconnects == 0
+
+
+# --- which turn a stop is for ----------------------------------------------------------------
+#
+# A turn is found by its stop key: the one it was started with, or its
+# correlation id when it was given none. The pool looks among the turns in
+# flight and keeps nothing: a turn that is in no pool yet is not its to stop.
+
+async def test_a_turn_started_with_a_stop_key_is_found_by_it_alone(mk_pool):
+    """Two turns under one correlation id, each with a stop key of its own."""
+    from sdk_client_pool import interrupt_turns
+
+    first, second = StoppableClient(), StoppableClient()
+    pool = mk_pool(first, second)
+    turn_one = await _start_pool_turn(pool, first, "telegram-1", "shared", stop_key="k-one")
+    turn_two = await _start_pool_turn(pool, second, "telegram-2", "shared", stop_key="k-two")
+    assert pool._entries["telegram-1"].cid_box.value == "shared"     # the id is the logs'
+
+    assert await interrupt_turns("shared") == 0         # the correlation id names neither
+    assert [first.interrupts, second.interrupts] == [0, 0]
+    assert await interrupt_turns("k-two") == 1
+    assert [first.interrupts, second.interrupts] == [0, 1]
+    assert (await asyncio.wait_for(turn_two, timeout=1)).stopped is True
+    assert not turn_one.done()
+
+    first.feed(_mk_result("sid-1"))
+    assert (await asyncio.wait_for(turn_one, timeout=1)).stopped is False
+
+
+async def test_a_stop_that_finds_no_turn_is_kept_nowhere(mk_pool):
+    """Asked before the turn it names is in a pool, a stop does nothing to
+    that turn when it gets there: the pool holds no stop for later."""
+    from sdk_client_pool import interrupt_turns
+
+    assert await interrupt_turns("k-early") == 0
+    for no_key in ("", "-"):
+        assert await interrupt_turns(no_key) == 0
+
+    client = StoppableClient()
+    pool = mk_pool(client)
+    turn = await _start_pool_turn(pool, client, "telegram-1", "c1", stop_key="k-early")
+    assert pool._entries["telegram-1"].stopped is False and client.interrupts == 0
+    client.feed(_mk_result("sid-1"))
+    assert (await asyncio.wait_for(turn, timeout=1)).stopped is False

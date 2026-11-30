@@ -212,3 +212,87 @@ class TestNewSerializesWithFollowUps:
         assert [m.content for m in queued] == ["hello"], (
             "the follow-up must flow to the bus once the reset completes"
         )
+
+
+# --- /new in an agent's main, with helpers running -------------------------------------------
+#
+# Driven over a real agent, its endpoint, the real ``reset_channel`` and the
+# reset listener the agent registers: the household of the main-session tests,
+# whose session streams are fed by hand.
+
+from test_main_turns import (  # noqa: E402,F401 — the household fixtures
+    WAIT as _WAIT, his, his_turn, home, household, notes_of,
+)
+from sdk_stream import echo, init, result, settle, started, text  # noqa: E402
+
+_W1, _W2 = "a3f09c2d18e47b560", "a7b1e44c0d92f6a35"
+_FRESH = "Starting fresh — I still remember what matters."
+
+
+def _new_from_him(side):
+    from own_voice_world import OPERATOR
+    side.ep._session_registry = side.agent._session_registry
+    return side.ep._handle(_fake_update(str(OPERATOR), "/new"), None)
+
+
+async def test_new_says_what_it_stopped_and_asks_nobody_to_carry_on(home):
+    import asyncio
+
+    alex = home.alex
+    await his_turn(home, alex, "check my statements",
+                   started(_W1, description="Check the bank statements"))
+    client = alex.sdk.last
+    # a turn of his is still running when /new arrives, and starts a helper
+    await home.bus.send(his("and the invoice", alex))
+    u = await alex.sdk.wrote()
+    alex.sdk.feed(init(), echo(u), started(_W2, description="Find last year's invoice"))
+    await alex.sdk.read()
+
+    reset = asyncio.create_task(_new_from_him(alex))
+    await settle()
+    assert [m["text"] for m in alex.bot.sent] == [_FRESH]       # at once, as today
+    assert not reset.done()                                    # the turn holds the session
+    alex.sdk.feed(text("On it."), result())
+    await alex.finished()
+    await asyncio.wait_for(reset, _WAIT)
+
+    assert [m["text"] for m in alex.bot.sent] == [
+        _FRESH, "I've stopped: Check the bank statements; Find last year's invoice."]
+    assert client.disconnects == 1 and home.registry.get(alex.key) is None
+    await settle()
+    assert notes_of(alex) == []                    # nobody is asked to carry on
+    assert len(alex.turns) == 2
+
+
+async def test_new_with_nothing_running_says_only_todays_line(home):
+    import asyncio
+
+    alex = home.alex
+    await his_turn(home, alex, "hello")
+    client = alex.sdk.last
+    await asyncio.wait_for(_new_from_him(alex), _WAIT)
+    assert [m["text"] for m in alex.bot.sent] == [_FRESH]
+    assert client.disconnects == 1 and home.registry.get(alex.key) is None
+    await settle()
+    assert notes_of(alex) == []
+
+
+async def test_the_stopped_line_is_folded_and_bounded(home):
+    """Each helper's description is shown on one line, without a doubled
+    full stop, and the line stays within one Telegram message however many
+    helpers there were."""
+    import asyncio
+
+    from role_tree import STOPPED_LINE_MAX
+
+    alex = home.alex
+    many = [started(f"a{n:016x}", description=f"Helper number {n}, with a long task " + "y" * 200)
+            for n in range(40)]
+    await his_turn(home, alex, "lots",
+                   started(_W1, description="Check the\nbank   statements."), *many)
+    await asyncio.wait_for(_new_from_him(alex), _WAIT)
+
+    _ack, line = [m["text"] for m in alex.bot.sent]
+    assert line.startswith("I've stopped: Check the bank statements; Helper number 0")
+    assert "\n" not in line and ".." not in line and line.endswith(".")
+    assert len(line) <= STOPPED_LINE_MAX

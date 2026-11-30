@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.389.0] - 2026-11-30
+
+### Added
+
+- In your private chat with an agent, the agent can now hand longer work to helpers that run in the background, and stays free to answer you meanwhile. A helper never talks to you: the agent hears its result and tells you. To stop a helper, tell the agent. **Stop** on a reply the agent is writing also ends every helper it has running, and the agent is told which; `/new` ends them too and tells you which it stopped. Casa does not limit how many helpers an agent starts.
+- Agents that have a chat with you now ask each other by message. The assistant writes to a specialist's conversation with you and its answer comes back to her as a message, and a specialist can ask the assistant and the other specialists a list joins it to. Nothing of the exchange is posted in either chat unless an agent decides you should see it. Casa counts these messages in its log and does not limit them.
+- A specialist now has a list of its own of the agents it may ask, kept beside its install. One entry joins two agents in both directions. When you install a specialist, the Configurator's answer says who can ask it and who cannot; to change that later, ask the assistant.
+- See "Agents asking each other" in the documentation.
+
+### Changed
+
+- From your own chat, the assistant asks a specialist that has a chat of its own by message, and that needs its chat to be open: until you open it she is told it cannot be reached, and can ask you to open it.
+- If you write to an agent while it is reading a colleague's message or a helper's result, your message waits until that is done. **Stop** under its reply takes your message back.
+- When you ask a specialist in a group and the turn that answers also took in a colleague's message or a helper's result, the answer is sent to your chat with it instead of the group.
+- After Casa restarts, each agent with a conversation to return to is asked once, without anything being posted, to see what did not finish and carry on.
+- Each agent's chat with you starts a fresh conversation at its first message after this upgrade.
+
+### Removed
+
+- Specialists no longer have the `hand_off` tool. A specialist with a chat of its own asks a colleague by message, from its conversation with you. Anywhere else (a task the assistant delegated, a job's follow-up, an install with no `telegram_chat_id`) a specialist can no longer ask another agent.
+
 ## [0.388.2] - 2026-11-30
 
 ### Changed

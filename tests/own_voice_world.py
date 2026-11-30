@@ -89,6 +89,12 @@ class FakeEndpoint:
     def __init__(self, bot_id: int, token: str, role: "str | None") -> None:
         self.bot_id, self.bot_token, self.default_agent = bot_id, token, role or ""
         self.running = True
+        #: how often the lifecycle had it look whether its agent is to be
+        #: asked to carry on (the real endpoint asks at most once)
+        self.carry_on_checks = 0
+
+    def ask_agent_to_carry_on(self) -> None:
+        self.carry_on_checks += 1
 
 
 class FakeHost:

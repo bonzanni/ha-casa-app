@@ -445,6 +445,9 @@ TELEGRAM_CHANNEL_BRANCHES: dict[tuple[str, str, int], str] = {
         "n/a: the guest branch returns before the scheduled-turn flag is read",
     ("agent.py", "_process", 2):
         "n/a: the guest branch returns before the chat notes are gathered",
+    ("agent.py", "_main_identity", 1):
+        "guest: a friend's summons is on its own channel, so its turn is never a main's; "
+        "the operator's own summons names his chat and is a turn of his main",
     ("tools.py", "send_message", 1):
         "n/a: the tool's target channel; a guest run has no Casa tools",
     ("tools.py", "_closed_own_chat", 1):

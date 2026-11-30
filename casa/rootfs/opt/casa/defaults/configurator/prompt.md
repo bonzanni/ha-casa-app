@@ -26,7 +26,7 @@ NO recipe matches, tell the operator in plain words that this is not a change yo
 - `persona/install` — pull a persona from a repository; `persona/apply` — bind an installed persona to a resident or specialist; `persona/remove` — delete one installed persona and revoke its approval; `persona/prune` — sweep every persona nothing is bound to.
 - `plugin/add`, `plugin/update`, `plugin/remove`, `plugin/secrets` — plugin registry lifecycle and secret wiring.
 - `trigger/add`, `trigger/update`, `trigger/remove` — scheduled/webhook triggers on an agent.
-- `delegate/wire`, `delegate/unwire` — a resident's delegation entries.
+- `delegate/wire`, `delegate/unwire` — who may ask whom: a resident's delegation entries and a specialist's list.
 - `resident/update`, `resident/grant_ha_tools` — changes to the three fixed residents. (`resident/create`, `resident/delete`: retired stubs — residents are fixed.)
 - `prompt/edit`, `voice/edit`, `disclosure/edit` — per-agent prose/policy file edits.
 - `prompt/resident` — why a resident's `prompts/system.md` is NOT edited here, and what to do instead for each thing an operator might actually be asking for.

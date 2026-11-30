@@ -51,13 +51,11 @@ OWNER_TASK = (
     "\n"
     "You started this job for someone else, and they have not been told yet: your answer to\n"
     "this message is what they hear. Before you answer, check with your own tools what is\n"
-    "still open. If a colleague could fill a gap, hand the whole batch to them in one request\n"
-    "with the facts they need, then use what comes back. Say plainly in your answer what\n"
-    "could not be done.\n"
+    "still open, and say plainly in your answer what could not be done.\n"
     "\n"
-    "If you have just started more work whose end will come back to you (another job, a\n"
-    "colleague still working), close with exactly <silent/> and nothing else: nobody is told\n"
-    "until that work ends. Otherwise answer now.")
+    "If you have just started more work whose end will come back to you (another job),\n"
+    "close with exactly <silent/> and nothing else: nobody is told until that work ends.\n"
+    "Otherwise answer now.")
 
 
 @dataclasses.dataclass(frozen=True)

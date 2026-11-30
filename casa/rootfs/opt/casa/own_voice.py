@@ -55,6 +55,14 @@ def own_chat_state(role: str) -> OwnChatState:
     return _lifecycle().state(role)
 
 
+def chat_was_opened(role: str) -> bool:
+    """Whether the operator has opened *role*'s own chat on the bot it has:
+    true from the turn that opened it, whatever state the chat is in since,
+    until that bot is released or replaced by another."""
+    agent = _lifecycle().store.agents.get(role) or {}
+    return bool(agent.get("chat_open_at"))
+
+
 def endpoint_for(role: str) -> "TelegramChannel | None":
     """The endpoint bound to *role*'s own bot, in any phase, else ``None``."""
     lc = _lifecycle()

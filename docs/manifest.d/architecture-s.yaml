@@ -52,7 +52,7 @@
   related: [architecture/turn-loop.md, architecture/turn-faults.md, architecture/concurrency-model.md, architecture/overview.md]
   defines_invariants: [INV-TURN-001, INV-TURN-002, INV-TURN-003, INV-TURN-006, INV-TURN-010, INV-TURN-011]
   invariant_tests:
-    INV-TURN-001: [tests/test_sdk_client_pool_pool.py::test_sid_mismatch_reconnects_on_registry_sid]
+    INV-TURN-001: [tests/test_sdk_client_pool_pool.py::test_sid_mismatch_reconnects_on_registry_sid, tests/test_main_long_life.py::test_twelve_quiet_hours_with_work_in_flight_compacts_in_place]
     INV-TURN-002: [tests/test_sdk_client_pool_client.py::test_error_result_nonretryable_returns_but_invalidates, tests/test_sdk_pool_stop.py::test_error_result_without_stop_still_invalidates, tests/test_sdk_pool_stop.py::test_stopped_turn_returns_sid_and_stays_warm]
     INV-TURN-003: [tests/test_sdk_client_pool_client.py::test_cancel_interrupts_drains_and_stays_warm]
     INV-TURN-006: [tests/test_sdk_client_pool_pool.py::test_close_key_joins_inflight_invalidation_flush]

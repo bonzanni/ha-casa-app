@@ -190,6 +190,17 @@ other, under the lane and the lease.
 goes on, so a call stuck behind a stalled mutation (waiting on the plugin lock) cannot keep
 the run, and its lease, alive forever. The ceiling stays the backstop for a run that loops.
 
+**INV-ENG-026**: The time a delegated run spends in a call that pauses its ceiling clock does not count against its wall-clock ceiling.
+
+Enforced by the clock `_run_delegated_agent_bounded` binds around its inner task
+(`_ceiling_clock`, a `tools._CeilingClock`); `_wait_under_ceiling` re-reads the clock while it
+is paused and expires only on running time. Pauses nest, so parallel paused calls from one
+run each pause and resume it once. The calls that pause it are the install-like tools above,
+through `_off_the_ceiling`.
+
+What it does not cover: a call still running past `_OFF_THE_CEILING_MAX_S`, whose time counts
+again from then; and a pinned stored-call turn, which keeps its own ceiling.
+
 ## Failure behavior
 
 **The configurator does not load.** `_configurator_config` logs the error and returns
@@ -243,6 +254,8 @@ inside the run (INV-CFG-016).
 - `casa/rootfs/opt/casa/tools.py::_delegation_mode_for`
 - `casa/rootfs/opt/casa/tools.py::_effective_caller_role`
 - `casa/rootfs/opt/casa/tools.py::_off_the_ceiling`
+- `casa/rootfs/opt/casa/tools.py::_CeilingClock`
+- `casa/rootfs/opt/casa/tools.py::_wait_under_ceiling`
 - `casa/rootfs/opt/casa/tools.py::_configurator_step_line`
 - `casa/rootfs/opt/casa/tools.py::_configurator_deliverer`
 - `casa/rootfs/opt/casa/tools.py::_record_plugin_installer`
@@ -257,6 +270,7 @@ inside the run (INV-CFG-016).
 - `tests/test_install_phase_health_dm.py`
 - `tests/test_turn_progress.py`
 - `tests/test_casa_restart_supervised.py::TestCasaRestartSupervised`
+- `tests/test_handoff.py`
 
 **Related**
 - [`architecture/delegation.md`](../architecture/delegation.md)

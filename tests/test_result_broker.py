@@ -498,6 +498,26 @@ async def test_admission_opens_a_call_with_the_worker_that_made_it():
     assert store.close_agent("c1", "a2") == 1
 
 
+@pytest.mark.parametrize("main", [False, True])
+@pytest.mark.asyncio
+async def test_a_mains_records_carry_no_expiry_and_every_other_sessions_do(main):
+    """The builder of a role's main says so; its admission then opens every
+    record of a call uncapped, a consumer's redemption window included."""
+    store, _ = _store()
+    hook = rb.make_plugin_admission_hook("finance", _map(), client_id="c1", store=store,
+                                         main=main)
+    with _Origin(DM):
+        assert await hook(_pre(FETCH), "call-1", {}) == {}
+        ref, _ = store.deposit(client_id="c1", slot="link", value=SENTINEL,
+                               tool_use_id="call-1")
+        store.close_call("c1", "call-1")
+        assert "updatedInput" in (await hook(
+            _pre(DONE, {"l": ref}), "call-2", {}))["hookSpecificOutput"]
+        assert await hook(_pre(FETCH), "call-3", {}) == {}
+    got = {call: c.capped for (_, call), c in store._inflight.items()}
+    assert got == {"call-2": not main, "call-3": not main}
+
+
 def test_a_call_is_quiet_only_when_it_is_opened_quiet():
     store, _ = _store()
     _open(store, call="a")

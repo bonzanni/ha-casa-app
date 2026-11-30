@@ -75,7 +75,7 @@ TASK_KEYS: tuple[str, ...] = (TASK_DELIVERY_KEY,)
 # is the literal ``True`` only, set by Casa when it gives a job's end to the
 # specialist that started it, from the job's recorded starter; ``_owner_pass``
 # is that turn's count (an int, 1 or more). Both travel with the origin: down
-# a hand-off, into a plugin binding and the turns rebuilt from it, and into a
+# a delegation, into a plugin binding and the turns rebuilt from it, and into a
 # job started from such a turn (:func:`carry_task_proof`).
 OPERATOR_TASK_KEY = "_operator_task"
 OWNER_PASS_KEY = "_owner_pass"
@@ -87,7 +87,7 @@ APPROVAL_KEY = "_approval"
 # A summoned turn's two markers: the group the operator summoned the
 # specialist's bot in (``{"id", "title", "type"}``) and the key of the inline
 # message bound to the turn. They belong to that one turn: a run or a turn
-# derived from it (a delegation, a hand-off, a job's narration) was not
+# derived from it (a delegation, a job's narration) was not
 # summoned and must not carry them.
 GUEST_KEYS = ("_guest_chat", "_guest_query")
 
@@ -375,7 +375,12 @@ class Provenance:
     synthetic turn replaying an inline-button answer), "setup" (the turn
     Casa itself dispatches to run a plugin's setup tool, addressed to the
     configured operator's chat — #1015), or "other" (anything else — voice,
-    webhook, group traffic, malformed/missing ids, ...).
+    webhook, group traffic, malformed/missing ids, ...). A line Casa itself
+    writes into a role's main (``synthetic: "tree_note"``,
+    ``role_tree.note_message``) is "other" too: it comes from Casa, not from
+    Telegram, and no person wrote it. So is the record of every turn in a
+    main that nobody of Casa's started, which is built as that of such a
+    line.
 
     ``execution``: "direct" (the resident handling its own turn),
     "delegated" (a specialist/executor running on behalf of a different
@@ -419,7 +424,8 @@ def turn_provenance() -> Provenance:
             # rebuilt from its binding (plugin_continuations) — the operator's
             # grant identity, no operator words
             transport = "continuation"
-        # any other marker value falls through, leaving transport "other"
+        # any other marker value falls through, leaving transport "other".
+        # ``tree_note`` never gets this far: its source is Casa.
 
     if tools_mod.engagement_var.get(None) is not None:
         execution = "engagement"

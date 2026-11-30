@@ -543,8 +543,14 @@ def test_every_sdk_read_loop_declares_how_it_handles_an_api_fault():
         # 1) run_turn_locked — reads BOTH carriers and raises ApiErrorTurn, so
         #    the pool drops the entry and the turn is classified
         #    (INV-TURN-007). 2) _interrupt_and_drain — drains an aborted turn
-        #    to its terminal result and folds no text.
-        "sdk_client_pool.py": (2, "raises ApiErrorTurn for the resident turn"),
+        #    to its terminal result and folds no text. 3) _read — the one
+        #    reader of a role's main session (``receive_messages()``). It
+        #    folds no text itself: a turn Casa started is handed its own
+        #    frames, the fault frame of a turn that failed before echoing
+        #    Casa's message included, and _run_main_turn reads BOTH carriers
+        #    over them and raises ApiErrorTurn as run_turn_locked does. A
+        #    turn the SDK started is dropped whole, a fault's prose with it.
+        "sdk_client_pool.py": (3, "raises ApiErrorTurn for the resident turn"),
         # 1) the delegated specialist run and 2) query_engager synthesis —
         #    both read both carriers and raise.
         "tools.py": (2, "raises from the delegated run and from synthesis"),

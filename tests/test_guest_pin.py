@@ -36,8 +36,7 @@ async def test_the_pin_denies_every_tool_outside_the_list():
     pin = guest_pin_matcher(frozenset({LOOKUP, SEARCH}))
     assert pin.matcher is None and len(pin.hooks) == 1
     hook = pin.hooks[0]
-    for name in ("Read", "mcp__casa-framework__ask_user",
-                 "mcp__casa-framework__hand_off", SETUP, EXPORT):
+    for name in ("Read", "mcp__casa-framework__ask_user", SETUP, EXPORT):
         out = await hook(_pre(name), "t", CTX)
         assert _denies(out), name
         assert out["hookSpecificOutput"]["permissionDecisionReason"] == (

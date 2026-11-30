@@ -977,6 +977,9 @@ class TelegramChannel(Channel):
         # settle edits must not fire against a ``None`` bot (they would fail closed
         # and the ledger would never settle). Loop-agnostic since Py3.10.
         self._ready_event: asyncio.Event = asyncio.Event()
+        # Whether this endpoint's agent was asked to carry on after Casa
+        # started (``ask_agent_to_carry_on``): once at most.
+        self._carry_on_asked = False
         # r1-1/r1-2 (Sol): turn-owned typing leases. ``_typing_leases`` maps a
         # chat_id to ``{lease_id: monotonic_expiry}``; ``_typing_loops`` holds
         # ONE loop task per chat, running while that chat's lease dict is
@@ -1371,7 +1374,10 @@ class TelegramChannel(Channel):
         # means ``self._app``/``self.bot`` are usable, so the boot open-question
         # reconcilers may now run their confirmed settle edits. Idempotent (a
         # later rebuild re-sets an already-set event) — never cleared.
+        first_ready = not self._ready_event.is_set()
         self._ready_event.set()
+        if first_ready:
+            self.ask_agent_to_carry_on()
 
         # L6 (v0.52.0): a successful rebuild proves token+transport are
         # healthy (initialize() performs getMe and raises InvalidToken on a
@@ -2392,7 +2398,18 @@ class TelegramChannel(Channel):
                 channel_key = build_scoped_session_key(
                     "telegram", self.default_agent, chat_id,
                 )
-                await reset_channel(channel_key, self._session_registry)
+                stopped = await reset_channel(channel_key, self._session_registry)
+                # The helpers the agent had running ended with the reset:
+                # he is told which, in the words the agent gave each.
+                if stopped and self._app is not None:
+                    from role_tree import stopped_line
+                    try:
+                        await self._app.bot.send_message(
+                            chat_id=chat_id, text=stopped_line(stopped),
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("/new stopped-work line to chat_id=%s "
+                                       "failed: %s", chat_id, exc)
             return  # do NOT feed /new to the agent
 
         await self._dispatch_dm_turn(update, chat_id, update.message.text,
@@ -5113,6 +5130,23 @@ class TelegramChannel(Channel):
         gate reconcile EXECUTION on transport readiness without blocking replay."""
         return self._ready_event
 
+    def ask_agent_to_carry_on(self) -> None:
+        """After Casa started, the agent this bot's private chat belongs to is
+        asked to carry on with what it was doing, once: when this endpoint is
+        ready for the first time, or, for an agent's own bot, when the chat's
+        lifecycle publishes the bot as bound while this endpoint is already
+        up (until then its chat does not count as open). Whichever of the two
+        finds the agent able to post in an open chat asks; a later reconnect
+        asks nobody. Nothing is read from disk for this."""
+        if self._carry_on_asked or not self.is_ready or not self.default_agent:
+            return
+        import agent as agent_mod
+        try:
+            self._carry_on_asked = agent_mod.carry_on_after_start(self.default_agent)
+        except Exception:  # noqa: BLE001 — a bring-up never fails on this
+            logger.warning("%s was not asked to carry on", self.default_agent,
+                           exc_info=True)
+
     @property
     def is_ready(self) -> bool:
         """True once the PTB application is started and sends can reach
@@ -5818,8 +5852,10 @@ class TelegramChannel(Channel):
         async def _send(text: Any) -> float | None:
             return await self._send_draft(target_chat, draft_id, text)
 
+        # The draft keeps the scope of the turn it is opened for, which the
+        # context of a turn carries: a Stop pressed on it is marked there.
         stream = self._new_draft_stream(
-            send=_send, cid=_lease_cid,
+            send=_send, cid=_lease_cid, scope=context.get("_turn_scope"),
             on_end=lambda: self._streams.pop(key, None))
         self._streams[key] = (target_chat, stream)
         # The draft is there from the start of the turn, empty, so Stop can
@@ -5882,9 +5918,13 @@ class TelegramChannel(Channel):
             int(target_chat), draft_id, text, can_stop=True, keep_on_stop=True)
 
     async def _on_stop_update(self, update: Any, _context: Any = None) -> None:
-        """Stop was pressed on a draft: end that draft's stream and ask the
-        running turn to stop. The turn then ends as it always does, and what
-        it wrote so far is delivered as an ordinary message.
+        """Stop was pressed on a draft: end that draft's stream, mark the
+        press on the scope of the turn the draft was opened for, and ask the
+        pool to stop that turn if it is in flight there, by the stop key the
+        draft carries. A turn in flight then ends as it always does, and
+        what it wrote so far is delivered as an ordinary message; a turn
+        that still waits for its session reads the mark when it gets there.
+        A draft opened for no scope has nothing to mark.
 
         The library has no field for this update; its payload — the chat and
         the draft's id, which arrives as text — is among the update's
@@ -5902,7 +5942,9 @@ class TelegramChannel(Channel):
         stream = entry[1]
         try:
             stream.end()
-            asked = await sdk_client_pool.interrupt_turns(stream.cid)
+            if stream.scope is not None:
+                stream.scope.stop_pressed = True
+            asked = await sdk_client_pool.interrupt_turns(stream.stop_key)
             # 0 is a press that reached no turn.
             logger.info("Stop pressed on a draft (cid=%s): turns interrupted=%d",
                         stream.cid, asked)

@@ -14,6 +14,7 @@ comment) and StreamEvent/include_partial_messages (v0.67.0, QA run
 from __future__ import annotations
 
 import ast
+import asyncio
 import dataclasses
 import importlib.util
 import json
@@ -281,6 +282,22 @@ def test_mock_options_accept_every_kwarg_build_options_passes():
     )
 
 
+def test_mock_hook_matcher_accepts_every_kwarg_the_app_passes():
+    """A matcher the app builds with a keyword the mock's does not take would
+    raise in the e2e image at the first session that carries it."""
+    mock = _load_mock()
+    fields = {f.name for f in dataclasses.fields(mock.HookMatcher)}
+    passed: dict[str, set[str]] = {}
+    for py in sorted(_APP.rglob("*.py")):
+        for node in ast.walk(ast.parse(py.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Call) and getattr(
+                    node.func, "id", getattr(node.func, "attr", None)) == "HookMatcher":
+                for kw in node.keywords:
+                    passed.setdefault(str(kw.arg), set()).add(py.name)
+    assert {"matcher", "hooks", "timeout"} <= set(passed), passed
+    assert set(passed) <= fields, {k: v for k, v in passed.items() if k not in fields}
+
+
 def test_mock_client_adopts_a_chosen_session_id(tmp_path, monkeypatch):
     """#1168: the delegation runner launches under a Casa-chosen
     ``session_id`` and deletes that session at the end, so the e2e mock must
@@ -338,3 +355,197 @@ def test_mock_result_dataclasses_mirror_real_sdk_field_shape():
             f"missing={real_fields - mock_fields}, extra={mock_fields - real_fields}; "
             "the e2e container returns this to the SDK, so the shapes must match"
         )
+
+
+# An agent's chat with the operator runs as the role's main session: its
+# pooled client writes each message stamped with a uuid and reads the whole
+# session with one reader, which knows a turn is the one it started by the
+# frame that plays the written message back. The e2e image's client must serve
+# that the way it serves the one-turn read.
+
+def _quiet_mock(tmp_path, monkeypatch):
+    """The mock with nowhere to log, nothing to call and no scripted wait."""
+    mock = _load_mock()
+    monkeypatch.setattr(mock, "CALL_LOG", str(tmp_path / "calls.jsonl"))
+    monkeypatch.setenv("MOCK_SDK_TOOL_INVOKE_FILE", str(tmp_path / "no-invocations.json"))
+    for knob in ("MOCK_SDK_LATENCY_SEC", "MOCK_SDK_DELAY_MS", "MOCK_SDK_REPLY"):
+        monkeypatch.delenv(knob, raising=False)
+    return mock
+
+
+def _events(tmp_path) -> list[str]:
+    return [json.loads(line)["event"]
+            for line in (tmp_path / "calls.jsonl").read_text(encoding="utf-8").splitlines()]
+
+
+async def _stamped(text: str, mark: str):
+    """A message as Casa writes it into a main: one stream-json line."""
+    yield {"type": "user", "message": {"role": "user", "content": text},
+           "parent_tool_use_id": None, "session_id": "default", "uuid": mark}
+
+
+async def test_mock_client_serves_a_whole_session_read(tmp_path, monkeypatch):
+    mock = _quiet_mock(tmp_path, monkeypatch)
+    client = mock.ClaudeSDKClient(mock.ClaudeAgentOptions())
+    stream = client.receive_messages()
+    try:
+        await client.query(_stamped("first", "5d1c8a0e-0000-4000-8000-000000000001"))
+        await client.query("second")
+        frames = [await asyncio.wait_for(anext(stream), 5) for _ in range(8)]
+    finally:
+        await stream.aclose()
+
+    # one turn per written message, in the order written
+    assert [type(f).__name__ for f in frames] == [
+        "SystemMessage", "UserMessage", "AssistantMessage", "ResultMessage"] * 2
+    begin, replay, reply, end = frames[:4]
+    assert begin.subtype == "init" and begin.data["session_id"] == client.session_id
+    # the written message, played back as a frame of the main loop with its uuid
+    assert (replay.uuid, replay.content) == ("5d1c8a0e-0000-4000-8000-000000000001", "first")
+    assert replay.parent_tool_use_id is None and replay.origin is None
+    assert reply.content[0].text == "ok" and end.session_id == client.session_id
+    assert (frames[5].uuid, frames[5].content) == (None, "second")
+    assert _events(tmp_path) == ["client_init", "query", "query"]
+
+
+async def test_mock_one_turn_read_is_what_it_was(tmp_path, monkeypatch):
+    mock = _quiet_mock(tmp_path, monkeypatch)
+    monkeypatch.setenv("MOCK_SDK_REPLY", "pong")
+    client = mock.ClaudeSDKClient(mock.ClaudeAgentOptions(resume="sess-r"))
+    for _ in range(2):
+        await client.query("hello")
+        frames = [f async for f in client.receive_response()]
+        assert [type(f).__name__ for f in frames] == [
+            "SystemMessage", "AssistantMessage", "ResultMessage"]
+        assert frames[1].content[0].text == "pong" and frames[2].session_id == "sess-r"
+    lines = [json.loads(line) for line in
+             (tmp_path / "calls.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [(e["event"], e.get("prompt_len")) for e in lines] == [
+        ("client_init", None), ("query", 5), ("query", 5)]
+
+
+async def test_mock_interrupt_ends_the_turn_in_flight(tmp_path, monkeypatch):
+    mock = _quiet_mock(tmp_path, monkeypatch)
+    monkeypatch.setenv("MOCK_SDK_LATENCY_SEC", "300")
+    client = mock.ClaudeSDKClient(mock.ClaudeAgentOptions())
+    stream = client.receive_messages()
+    try:
+        await client.query("hello")
+        first = asyncio.ensure_future(anext(stream))
+        await asyncio.sleep(0)
+        assert not first.done()                     # the turn is in its scripted wait
+        await client.interrupt()
+        frames = [await asyncio.wait_for(first, 5)]
+        frames += [await asyncio.wait_for(anext(stream), 5) for _ in range(3)]
+    finally:
+        await stream.aclose()
+    assert [type(f).__name__ for f in frames] == [
+        "SystemMessage", "UserMessage", "AssistantMessage", "ResultMessage"]
+    assert _events(tmp_path) == ["client_init", "query", "interrupt"]
+
+
+async def test_mock_read_after_an_interrupt_ends_the_turn_it_stopped(tmp_path, monkeypatch):
+    """A turn whose reader was cancelled is interrupted, and its result read
+    with one more one-turn read: that read ends the stopped turn at once. It
+    begins no turn of its own, so it waits nothing and calls no tool."""
+    mock = _quiet_mock(tmp_path, monkeypatch)
+    monkeypatch.setenv("MOCK_SDK_LATENCY_SEC", "2")
+    invocations = tmp_path / "invocations.json"
+    invocations.write_text(json.dumps([{"server": "casa", "tool": "t"}] * 2), encoding="utf-8")
+    monkeypatch.setenv("MOCK_SDK_TOOL_INVOKE_FILE", str(invocations))
+    client = mock.ClaudeSDKClient(mock.ClaudeAgentOptions())
+    loop = asyncio.get_running_loop()
+
+    await client.query("hello")
+    stream = client.receive_response()
+    reading = asyncio.ensure_future(anext(stream))
+    await asyncio.sleep(0)
+    assert not reading.done()                       # the turn is in its scripted wait
+    reading.cancel()                                # its reader is cancelled
+    await asyncio.gather(reading, return_exceptions=True)
+    await stream.aclose()
+
+    await client.interrupt()
+    began = loop.time()
+    drained = [f async for f in client.receive_response()]
+    waited = loop.time() - began
+    called = _events(tmp_path).count("mcp_invoke_skipped")
+    assert ([type(f).__name__ for f in drained], called, waited < 1) == (
+        ["ResultMessage"], 0, True)
+    assert drained[0].session_id == client.session_id
+
+    # the next message written is a whole turn again
+    monkeypatch.setenv("MOCK_SDK_LATENCY_SEC", "0")
+    await client.query("again")
+    frames = [f async for f in client.receive_response()]
+    assert [type(f).__name__ for f in frames] == [
+        "SystemMessage", "AssistantMessage", "ResultMessage"]
+    assert _events(tmp_path).count("mcp_invoke_skipped") == 1
+
+
+# The application's own pooled client of a main, run over the mock in a child
+# interpreter whose only claude_agent_sdk is the mock: two turns of Casa's,
+# each written, played back, answered and ended.
+_MAIN_OVER_THE_MOCK = r"""
+import asyncio, json, os, sys
+mock_root, app_root = sys.argv[1], sys.argv[2]
+sys.path[:0] = [mock_root, app_root]
+from contextvars import ContextVar
+
+import claude_agent_sdk
+from role_tree import MainIdentity, TreeBinding, TreeState
+from sdk_client_pool import ManagedSdkClient
+
+
+async def main():
+    state, facts, seen, sids = TreeState(), [], [], []
+
+    async def on_fact(frame, cost, casa):
+        facts.append([type(frame).__name__, casa])
+
+    async def on_message(frame):
+        seen.append(type(frame).__name__)
+
+    identity = MainIdentity(
+        role="assistant", role_id="resident:assistant", person=42, chat_id=42, bot_id=111,
+        clearance="private", channel_key="telegram-v2-0", name="assistant-42")
+    client = ManagedSdkClient(
+        claude_agent_sdk.ClaudeAgentOptions(),
+        origin_ctxvar=ContextVar("origin", default=None),
+        cid_ctxvar=ContextVar("cid", default="-"),
+        engagement_ctxvar=ContextVar("engagement", default=None),
+        make_client=claude_agent_sdk.ClaudeSDKClient,
+        tree=TreeBinding(identity=identity, state=state, worker_origin=lambda agent_id: {}),
+        between_turns=lambda: {"cid": "rest"}, on_fact=on_fact)
+    await client.open()
+    for words in ("hello", "again"):
+        async with client.lock:
+            sids.append(await asyncio.wait_for(client.run_turn_locked(
+                words, origin={"cid": "c1"}, cid="c1", on_message=on_message), 20))
+    warm, quiet = client.state, state.quiet
+    await client.aclose()
+    print(json.dumps({
+        "sdk": os.path.realpath(claude_agent_sdk.__file__), "sids": sids, "seen": seen,
+        "facts": facts, "warm": warm, "quiet": quiet, "closed": client.state,
+        "session": client.sid}))
+
+asyncio.run(main())
+"""
+
+
+def test_the_apps_main_session_client_runs_over_the_mock(tmp_path):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("MOCK_SDK_")}
+    env["MOCK_SDK_TOOL_INVOKE_FILE"] = str(tmp_path / "no-invocations.json")
+    proc = subprocess.run(
+        [sys.executable, "-I", "-S", "-B", "-c", _MAIN_OVER_THE_MOCK,
+         str(_MOCK_ROOT), str(_APP)],
+        capture_output=True, text=True, timeout=120, env=env)
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert report["sdk"].startswith(os.path.realpath(_MOCK_ROOT) + os.sep)
+    turn = ["SystemMessage", "UserMessage", "AssistantMessage", "ResultMessage"]
+    assert report["seen"] == turn * 2
+    assert report["sids"] == [report["session"]] * 2 and report["session"].startswith("mock-")
+    # each turn began, was taken up as Casa's, and ended as Casa's
+    assert report["facts"] == [["SystemMessage", False], ["ResultMessage", True]] * 2
+    assert (report["warm"], report["quiet"], report["closed"]) == ("warm", True, "closed")
