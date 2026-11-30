@@ -51,7 +51,7 @@ from channels.telegram_draft import DraftStream
 
 CHAT, CASA_BOT, AGENT_BOT = 42, 111, 222
 update_ids = iter(range(1, 10_000))
-interrupts = []          # the cids the pool was asked to interrupt
+interrupts = []          # the keys the pool was asked to stop a turn by
 offered = []             # the updates an agent's bot offered its chat's lifecycle
 called = []              # every Bot API method the endpoint called
 _TEXT_CALLS = {"sendMessage", "sendMessageDraft", "editMessageText"}
@@ -72,8 +72,8 @@ tg._SurrogateSafeRequest = lambda: _request(
     httpx_kwargs={"transport": httpx.MockTransport(bot_api)})
 
 
-async def interrupt_turns(cid):
-    interrupts.append(cid)
+async def interrupt_turns(stop_key):
+    interrupts.append(stop_key)
     return 1
 
 
@@ -84,6 +84,11 @@ async def intake(bot_id, update_json):
 
 sdk_client_pool.interrupt_turns = interrupt_turns
 own_voice.intake = intake
+
+
+class Scope:
+    """What the context of a turn carries of its scope, for a draft."""
+    stop_key = "k1"
 
 
 def stop_update(draft_id, chat=CHAT):
@@ -132,7 +137,7 @@ async def open_draft(ch):
 
     ch._new_draft_stream = new_stream
     ch._send_draft = send_draft
-    ch.create_on_token({"chat_id": str(CHAT), "cid": "c1"})
+    ch.create_on_token({"chat_id": str(CHAT), "cid": "c1", "_turn_scope": Scope()})
     await sends[0]("text")
     [(_chat, stream)] = ch._streams.values()
     return carried[0], stream
@@ -240,10 +245,12 @@ def _scenario(ran: dict, name: str) -> dict:
 
 
 @pytest.mark.parametrize("bot", ["casa", "agent"])
-def test_stop_ends_the_stream_and_interrupts_by_cid(ran, bot):
+def test_stop_ends_the_stream_and_asks_by_the_drafts_stop_key(ran, bot):
     got = _scenario(ran, f"stop:{bot}")
     assert got["ended"] is True
-    assert got["interrupts"] == ["c1"]          # once, with the stream's cid
+    # once, with the stop key of the turn the draft was opened for, which is
+    # not the turn's correlation id ("c1")
+    assert got["interrupts"] == ["k1"]
     assert got["streams"] == 0
     assert got["handled"] == []                 # it is nobody's message
     assert got["sent"] == []                    # nothing is sent to the chat
@@ -256,10 +263,10 @@ def test_stop_matches_a_string_draft_id_against_an_int(ran):
     # The draft calls carry the id as a number; the update names it as text.
     got = _scenario(ran, "stop:casa")
     assert got["carried"] == "int"
-    assert got["ended"] is True and got["interrupts"] == ["c1"]
+    assert got["ended"] is True and got["interrupts"] == ["k1"]
     # ... and as a number, which is what the API reference says it is.
     got = _scenario(ran, "stop:int-draft-id")
-    assert got["ended"] is True and got["interrupts"] == ["c1"]
+    assert got["ended"] is True and got["interrupts"] == ["k1"]
 
 
 def test_stop_for_an_unknown_draft_is_ignored(ran):
@@ -306,8 +313,10 @@ async def test_a_press_is_logged_with_its_cid_and_the_turns_reached(
     ch, bot = _mk_channel_with_fake_bot()
     ch.create_on_token({"chat_id": "42", "cid": "c1"})
     [draft_id] = ch._streams
+    asked_with = []
 
-    async def interrupt_turns(cid):
+    async def interrupt_turns(stop_key):
+        asked_with.append(stop_key)
         return reached
 
     monkeypatch.setattr("sdk_client_pool.interrupt_turns", interrupt_turns)
@@ -318,6 +327,8 @@ async def test_a_press_is_logged_with_its_cid_and_the_turns_reached(
         await ch._on_stop_update(press)
 
     assert ch._streams == {}
+    # a draft opened with no turn scope asks by the correlation id
+    assert asked_with == ["c1"]
     assert [(r.levelname, r.getMessage()) for r in caplog.records
             if r.name == "channels.telegram"] == [
         ("INFO", f"Stop pressed on a draft (cid=c1): turns interrupted={reached}")]
@@ -417,9 +428,11 @@ async def test_stop_reaches_a_message_that_still_waits_for_its_session(home):
     await until(lambda: len(alex.ep._streams) == 1)                 # his draft is there
     await until(lambda: session_gate._SESSION_GATES[alex.key][1] == 2)
     [(_chat, stream)] = alex.ep._streams.values()
-    # The press names the draft; the draft's stream carries the id of his
-    # message's turn, and no pool runs a turn under it yet.
-    assert stream.cid == msg.context["cid"] != alex.entry().turn_cid
+    # The press names the draft; the draft's stream carries the stop key of
+    # his message's turn, and no pool runs a turn under it yet.
+    stop_key = msg.context["_turn_scope"].stop_key
+    assert stream.stop_key == stop_key != alex.entry().turn_stop_key
+    assert stop_key != msg.context["cid"]
 
     await _press_stop(alex)
     assert alex.ep._streams == {}
@@ -443,11 +456,11 @@ async def test_stop_reaches_a_message_that_still_waits_for_its_session(home):
 
 
 async def test_a_press_for_a_draft_whose_turn_has_ended_stops_no_later_turn(home):
-    """A stop is kept by the id of the turn it was asked for, and a press
-    reaches the pool only for a draft the channel is writing. A turn's end
-    takes its draft off the channel, so a late press asks for nothing; and
-    each message he sends gets an id of its own where it comes in, so his
-    next turn is not the one a stop was ever asked for."""
+    """A stop is kept by the stop key of the turn it was asked for, and a
+    press reaches the pool only for a draft the channel is writing. A turn's
+    end takes its draft off the channel, so a late press asks for nothing;
+    and every turn has a stop key of its own, so his next turn is not one a
+    stop was ever asked for."""
     alex = home.alex
     msg = his("hello", alex)
     await home.bus.send(msg)
@@ -458,41 +471,104 @@ async def test_a_press_for_a_draft_whose_turn_has_ended_stops_no_later_turn(home
 
     await _press_stop(alex, draft_id)
 
-    assert msg.context["cid"] not in sdk_client_pool._stops_asked
+    assert msg.context["_turn_scope"].stop_key not in sdk_client_pool._stops_asked
     later = his("and now?", alex)
-    assert later.context["cid"] != msg.context["cid"]
+    later.context["cid"] = msg.context["cid"]       # even under the same correlation id
     await home.bus.send(later)
     u = await alex.sdk.wrote()
     alex.sdk.feed(init(), echo(u), text("It is 42."), result())
     await alex.finished()
+    assert later.context["_turn_scope"].stop_key != msg.context["_turn_scope"].stop_key
     assert said(alex.bot) == ["hi", "It is 42."]
 
 
 async def test_a_stop_kept_for_a_turn_does_not_outlive_it(home):
-    """The report of a delegation runs under the id of the turn that started
-    it. A stop that found that turn in no pool and that the turn did not take
-    (its session was connecting, past the wait for it) goes when the turn
-    ends: the later turn under the same id runs."""
+    """A stop that found its turn in no pool, and that the turn did not take
+    (its session was connecting, past the wait for it), goes when the turn
+    ends."""
     import asyncio
 
     alex = home.alex
     alex.sdk.connect_gate = asyncio.Event()
     msg = his("hello", alex)
-    cid = msg.context["cid"]
     await home.bus.send(msg)
     await until(lambda: len(alex.sdk.clients) == 1 and len(alex.ep._streams) == 1)
+    stop_key = msg.context["_turn_scope"].stop_key
     await _press_stop(alex)
-    assert cid in sdk_client_pool._stops_asked      # no pool ran the turn yet
+    assert stop_key in sdk_client_pool._stops_asked     # no pool ran the turn yet
     alex.sdk.connect_gate.set()
     u = await alex.sdk.wrote()
     alex.sdk.feed(init(), echo(u), text("hi"), result())
     await alex.finished()
-    assert cid not in sdk_client_pool._stops_asked
+    assert stop_key not in sdk_client_pool._stops_asked
+    assert said(alex.bot) == ["hi"]
 
-    later = his("what came of it?", alex)
-    later.context["cid"] = cid
-    await home.bus.send(later)
+
+# --- two turns under one correlation id ------------------------------------------------------
+#
+# The reports of two jobs started from one request run under that request's
+# id, each with a draft of its own. A Stop is for the turn whose draft was
+# pressed.
+
+def _two_under_one_id(side):
+    first, second = his("the first report", side), his("the second report", side)
+    second.context["cid"] = first.context["cid"]
+    return first, second
+
+
+async def test_stop_on_the_second_of_two_waiting_turns_under_one_id_ends_the_second(home):
+    alex = home.alex
+    await home.bus.send(note_message(alex.identity, "Ellen left a file for you."))
     u = await alex.sdk.wrote()
-    alex.sdk.feed(init(), echo(u), text("Here it is."), result())
-    await alex.finished()
-    assert said(alex.bot) == ["hi", "Here it is."]
+    alex.sdk.feed(init(), echo(u), text("Noted."))
+    await alex.sdk.read()
+
+    # both wait for the session, the first ahead of the second
+    first, second = _two_under_one_id(alex)
+    await home.bus.send(first)
+    await until(lambda: len(alex.ep._streams) == 1
+                and session_gate._SESSION_GATES[alex.key][1] == 2)
+    [first_draft] = alex.ep._streams
+    await home.bus.send(second)
+    await until(lambda: len(alex.ep._streams) == 2
+                and session_gate._SESSION_GATES[alex.key][1] == 3)
+    [second_draft] = [draft for draft in alex.ep._streams if draft != first_draft]
+
+    await _press_stop(alex, second_draft)
+    alex.sdk.feed(result())
+    assert await alex.finished() is not first       # the line's turn
+
+    # the first is written and answered; the second ends where it waited
+    u = await alex.sdk.wrote()
+    assert alex.sdk.prompt().endswith("the first report")
+    alex.sdk.feed(init(), echo(u), text("The first is done."), result())
+    ended = [await alex.finished(), await alex.finished()]      # in either order
+    assert first in ended and second in ended
+    assert said(alex.bot) == ["The first is done."]
+    assert len(alex.sdk.last.written) == 2
+
+
+async def test_stop_on_a_waiting_turn_leaves_the_running_one_under_the_same_id(home):
+    alex = home.alex
+    running, waiting = _two_under_one_id(alex)
+    await home.bus.send(running)
+    u = await alex.sdk.wrote()
+    alex.sdk.feed(init(), echo(u), text("Working on it."))
+    await alex.sdk.read()
+    [running_draft] = alex.ep._streams
+    await home.bus.send(waiting)
+    await until(lambda: len(alex.ep._streams) == 2
+                and session_gate._SESSION_GATES[alex.key][1] == 2)
+    [waiting_draft] = [draft for draft in alex.ep._streams if draft != running_draft]
+
+    await _press_stop(alex, waiting_draft)
+    await settle()
+
+    # the reply under way goes on to its end, and the waiting one is never written
+    assert alex.sdk.last.interrupts == 0 and alex.entry().stopped is False
+    assert list(alex.ep._streams) == [running_draft]
+    alex.sdk.feed(text("Done."), result())
+    ended = [await alex.finished(), await alex.finished()]      # in either order
+    assert running in ended and waiting in ended
+    assert said(alex.bot) == ["Working on it.\n\nDone."]
+    assert len(alex.sdk.last.written) == 1

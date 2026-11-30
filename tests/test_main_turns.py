@@ -195,7 +195,8 @@ def _config(role: str, name: str, **kw) -> AgentConfig:
 
 async def _household(tmp_path, monkeypatch, *, chat: str = "open") -> SimpleNamespace:
     """Ellen and Alex over one bus, one session registry and the two-bot
-    transport; Alex's own chat is driven to *chat* (``open`` or ``not_open``)."""
+    transport; Alex's own chat is driven to *chat* (``open``, ``not_open``, or
+    ``no_bot``: offered, its bot not created yet)."""
     monkeypatch.setattr(GuestReply, "start_ticker", lambda self: None)
     monkeypatch.setattr(scratchpad, "PADS", scratchpad.PadStore())
     monkeypatch.setattr(plugin_bindings, "BINDINGS",
@@ -218,7 +219,8 @@ async def _household(tmp_path, monkeypatch, *, chat: str = "open") -> SimpleName
     lifecycle, host = make_lifecycle(world, tmp_path / "data", counting=False)
     ovl.install(lifecycle)
     await lifecycle.post_offer("finance", "HeyAlexTestBot")
-    await lifecycle.on_created(created(ALEX_BOT, "AlexTest", "HeyAlexTestBot"), OPERATOR)
+    if chat != "no_bot":
+        await lifecycle.on_created(created(ALEX_BOT, "AlexTest", "HeyAlexTestBot"), OPERATOR)
     if chat == "open":
         await lifecycle.intake(ALEX_BOT, update(1, "/start"))
     assert own_voice.own_chat_state("finance") == chat
@@ -814,6 +816,7 @@ async def test_waking_a_role_whose_chat_is_not_open_says_so(household, process):
         assert own_voice.require_open_chat("finance", label="Alex") is None
     if process == "its bot not bound either":
         del home.host.endpoints[ALEX_BOT]           # the chat's state is said first
+    assert not own_voice.chat_was_opened("finance")
     before = list(alex.turns)
 
     assert await asyncio.wait_for(alex.agent.wake_main("Ellen"), 1.0) == NOT_OPENED
@@ -822,24 +825,37 @@ async def test_waking_a_role_whose_chat_is_not_open_says_so(household, process):
     assert alex.turns == before                     # nothing was dispatched
 
 
-@pytest.mark.parametrize("chat", ["its bot is being recovered", "dormant"])
-async def test_waking_a_role_whose_opened_chat_is_away_says_try_later(home, chat):
-    """He opened the chat long ago. While its bot is being recovered, or the
-    chat is closed for now, there is nothing for him to open: the sender is
-    told it cannot be reached now."""
+@pytest.mark.parametrize("chat", ["its bot is being recovered", "dormant",
+                                  "coming back, its token not stored"])
+async def test_waking_a_role_whose_opened_chat_is_away_says_try_later(home, monkeypatch, chat):
+    """He opened the chat long ago. Whatever keeps it from being posted to
+    now, there is nothing for him to open: the sender is told it cannot be
+    reached now."""
     alex = home.alex
     assert own_voice.own_chat_state("finance") == "open"
-    if chat == "dormant":
-        home.world.configs["finance"] = specialist("Alex", own=False)
-        await home.lifecycle.on_upgrade("finance")
-        assert own_voice.own_chat_state("finance") == "dormant"
-    else:
+    if chat == "its bot is being recovered":
         home.world.tokens[ALEX_BOT] = f"{ALEX_BOT}:alex-token-rotated-cccccccc"
         home.world.fetch_errors[ALEX_BOT] = NetworkError("timed out")
         await home.lifecycle.on_updated(
             created(ALEX_BOT, "AlexTest", "HeyAlexTestBot"), OPERATOR)
         assert own_voice.own_chat_state("finance") == "no_bot"
-        assert own_voice.is_recovering("finance")
+        assert home.lifecycle.is_recovering("finance")
+    else:
+        home.world.configs["finance"] = specialist("Alex", own=False)
+        await home.lifecycle.on_upgrade("finance")
+        assert own_voice.own_chat_state("finance") == "dormant"
+    if chat == "coming back, its token not stored":
+        # the role declares its chat again while the token store cannot be
+        # written: the bot stays where it was being bound
+        def unavailable(*_a, **_kw):
+            raise ovl.TokenStoreError("op did not start")
+        monkeypatch.setattr(home.lifecycle.tokens, "store", unavailable)
+        home.world.configs["finance"] = specialist("Alex")
+        await home.lifecycle.on_upgrade("finance")
+        assert home.lifecycle.store.bots[ALEX_BOT]["phase"] == ovl.BINDING
+        assert own_voice.own_chat_state("finance") == "no_bot"
+        assert not home.lifecycle.is_recovering("finance")
+    assert own_voice.chat_was_opened("finance")
     before = list(alex.turns)
 
     assert await asyncio.wait_for(alex.agent.wake_main("Ellen"), 1.0) == (
@@ -847,6 +863,17 @@ async def test_waking_a_role_whose_opened_chat_is_away_says_try_later(home, chat
 
     await settle()
     assert alex.turns == before and alex.sdk.clients == []      # nothing was dispatched
+
+
+async def test_waking_a_role_whose_bot_was_never_created_says_to_open_its_chat(household):
+    home = await household(chat="no_bot")
+    alex = home.alex
+    assert not own_voice.chat_was_opened("finance")
+
+    assert await asyncio.wait_for(alex.agent.wake_main("Ellen"), 1.0) == NOT_OPENED
+
+    await settle()
+    assert alex.turns == [] and alex.sdk.clients == []
 
 
 @pytest.mark.parametrize("endpoint", ["not bound yet", "bound and not ready"])

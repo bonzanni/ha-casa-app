@@ -625,8 +625,9 @@ questions and files still come to your chat with the specialist. When it needs
 to ask you something, the group's message says "I've asked you something in
 our chat." and it asks you there. When the turn that answered you also took in
 a colleague's message or a helper's result (see *Agents asking each other*),
-the answer goes to your chat with the specialist; once it has arrived there,
-the group's message says "I've answered in our chat."
+the answer is sent to your chat with the specialist instead of the group. The
+group's message then says "I've answered in our chat.", or shows the usual
+failure line when nothing of the answer could be sent.
 
 **Letting everyone in a group ask.** In that group, tell the specialist so:
 "@… you can answer everyone here" (or "stop answering everyone here"). The

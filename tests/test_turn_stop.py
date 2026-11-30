@@ -42,7 +42,7 @@ from channels.telegram_draft import DraftStream
 from channels.tg_address import CASA
 from error_kinds import ErrorKind
 from log_cid import cid_var
-from sdk_client_pool import interrupt_turns
+from sdk_client_pool import SdkClientPool, interrupt_turns
 from session_registry import SessionRegistry, build_scoped_session_key
 from specialist_registry import SpecialistRegistry
 from telegram_channel_double import _mk_channel_with_fake_bot, make_transport, rich_markdown
@@ -361,6 +361,14 @@ class WaitingChild:
         yield  # never reached: this makes the method an async generator
 
 
+def _stop_key_in_flight() -> str:
+    """The stop key of the one pooled turn in flight: what the draft of that
+    turn carries, and a Stop press asks the pool with."""
+    [key] = [entry.turn_stop_key for pool in SdkClientPool._instances
+             for entry in pool._entries.values() if entry.state == "in_turn"]
+    return key
+
+
 async def _stop_once_in_flight(start, attempts: Attempts):
     """Start a turn under a correlation id, wait until an attempt is in
     flight, stop it the way a Stop press does, and return the turn's result."""
@@ -370,7 +378,9 @@ async def _stop_once_in_flight(start, attempts: Attempts):
     finally:
         cid_var.reset(token)
     await asyncio.wait_for(attempts.in_flight.wait(), timeout=5)
-    assert await interrupt_turns(_CID) == 1
+    # A turn has a stop key of its own; its correlation id finds nothing.
+    assert _stop_key_in_flight() != _CID
+    assert await interrupt_turns(_stop_key_in_flight()) == 1
     return await asyncio.wait_for(task, timeout=5)
 
 
@@ -660,7 +670,7 @@ async def test_stop_ends_a_synchronous_delegation(tmp_path, monkeypatch):
     try:
         await asyncio.wait_for(child.in_flight.wait(), timeout=5)
         # Stop reaches the turn's own client and no other.
-        assert await interrupt_turns(_CID) == 1
+        assert await interrupt_turns(_stop_key_in_flight()) == 1
         response = await asyncio.wait_for(turn, timeout=5)
     finally:
         await agent.aclose()

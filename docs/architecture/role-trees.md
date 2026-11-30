@@ -82,9 +82,8 @@ into `TreeState` (a turn runs from an `init` to its result; a helper, a `local_a
 lives from its start to its terminal update or notification; a background shell command is
 not a helper), costs each result once, tells the agent of each `init`, helper start, helper
 end and result (`Agent._on_fact`, which logs the cost of a turn the SDK started and marks the
-session used), and hands a turn of Casa's the frames that are its own. A turn of Casa's
-that is cancelled is read out to its result by the client, which logs that turn's end with
-its cost. Casa relies on what
+session used), and hands a turn of Casa's the frames that are its own. When the client
+reads a cancelled turn of Casa's out to its result, it logs that turn's end with its cost. Casa relies on what
 the pinned CLI does: every turn begins with an `init` frame and ends with a result, one for
 one.
 
@@ -127,9 +126,9 @@ dropped before the chat's notes are read.
 **A colleague is woken before it is written to.** Before a message to another main is let
 through, the tree hook awaits `Agent.wake_main` on the agent Casa runs for that role now: a
 role whose chat the person has not opened, or whose bot is not up, cannot be reached and the
-sender is told why: to have the person open a chat that is still to be set up or opened, or
-that the role cannot be reached right now when its chat is closed for now, or its bot is
-being recovered or not up (`Agent._chat_unreachable`); a connected main is taken as it is;
+sender is told why: to have the person open a chat he has never opened, or that the role
+cannot be reached right now when a chat he opened before is not open now, whatever keeps it
+so, or its bot is not up (`Agent._chat_unreachable`); a connected main is taken as it is;
 an idle one is started by a line of
 Casa's ("<sender> is about to write to you. Nothing to do yet.") and the sender waits until
 its session is connected, for at most `role_tree.WAKE_WAIT_S` (60 s; the hook's own timeout is
@@ -164,7 +163,7 @@ helpers were running, the person is told in one line which it stopped
 colleagues now read differently
 (`reload._schedule_main_close`, `Agent.close_main`): a turn the SDK starts does not pass the
 resume check that starts a conversation afresh on a changed prompt. The close is for the
-client the main has at the reload, and waits for the turn running there; a client that a
+client the main has at the reload, and waits for any turn Casa is running there; a client that a
 message queued behind that turn has built by then is left open.
 
 **A main that lost work is asked to carry on.** Casa keeps no record of a main's work. When

@@ -457,11 +457,11 @@ async def test_stop_still_reaches_a_reply_that_was_under_way_when_the_wiring_cha
 
     # His next message is being answered when Alex starts to list Ellen.
     msg = his("and the invoices?", ellen)
-    cid = msg.context["cid"]
     await home.bus.send(msg)
     u = await ellen.sdk.wrote()
     ellen.sdk.feed(init(), echo(u), text("Looking"))
     await ellen.sdk.read()
+    stop_key = msg.context["_turn_scope"].stop_key      # what his reply's draft carries
     home.alex.agent.config = dataclasses.replace(home.alex.agent.config, delegates=[PAPERWORK])
     reload_mod._refresh_role_map(_runtime(home), context="test")
     closing = list(reload_mod._PROMPT_REFRESH_TASKS)
@@ -469,16 +469,16 @@ async def test_stop_still_reaches_a_reply_that_was_under_way_when_the_wiring_cha
 
     # The close waits for his turn: Stop still finds it, as often as asked.
     assert ellen.entry() is main and main.state == "in_turn"
-    assert await interrupt_turns(cid) == 1
+    assert await interrupt_turns(stop_key) == 1
     await settle()
-    assert await interrupt_turns(cid) == 1
+    assert await interrupt_turns(stop_key) == 1
     assert ellen.sdk.last.disconnects == 0
 
     ellen.sdk.feed(result())
     await ellen.finished()
     for task in closing:
         await asyncio.wait_for(task, WAIT)
-    assert await interrupt_turns(cid) == 0
+    assert await interrupt_turns(stop_key) == 0
     assert ellen.key not in ellen.agent._pool._entries
     assert main.state == "closed" and ellen.sdk.last.disconnects == 1
 

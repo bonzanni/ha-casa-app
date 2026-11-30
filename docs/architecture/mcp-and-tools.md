@@ -118,10 +118,9 @@ configured operator — exchanges messages with the mains its lists allow and st
 its own role, under the checks in [`role-trees.md`](role-trees.md). The builders add a
 main's tools (`role_tree.MAIN_BUILTINS`: `Agent`, `SendMessage`, `TaskStop`) to what a main
 is offered, and to no other session's offer — the same agent's voice, scheduled, webhook and
-delegated sessions included. Outside a main, a built-in is offered when the role's own
-`tools.allowed` names it (`claude_runtime.builtin_tools`): `TaskStop`, which stops a
-background task of the session's own, is offered there only when the role grants it, and
-`SendMessage` is denied whatever the role grants. Agent-to-agent work outside a main goes
+delegated sessions included. `TaskStop`, which stops a background task of the session's own,
+is offered to another session only where the role's own `tools.allowed` names it, and
+`SendMessage` is denied outside a main whatever the role grants. Agent-to-agent work outside a main goes
 through Casa's delegation.
 
 What it does not cover: `Agent` and `Task` are denied in code on every specialist build that

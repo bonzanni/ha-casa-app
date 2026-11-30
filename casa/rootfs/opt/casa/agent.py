@@ -2618,11 +2618,8 @@ class Agent:
         # the pool / bypass client as ``origin=`` (the warm client rewrites its
         # read-task-visible holder from it per turn — spec Q7). Same content on
         # both seams.
-        # The turn's correlation id: the one its record carries, the pool
-        # runs it under, and a stop is asked for it by.
-        turn_cid = cid_var.get()
         origin_snapshot = self._origin_for(
-            msg, scope, cid=turn_cid, origin_question=origin_question)
+            msg, scope, cid=cid_var.get(), origin_question=origin_question)
         origin_token = origin_var.set(origin_snapshot)
         # Task 14 / #199: per-turn explanation scaffolding. ``explain_draft`` is
         # populated by ``_build_options`` (projection + served memory view);
@@ -2908,6 +2905,8 @@ class Agent:
                     channel_key=channel_key, channel=msg.channel,
                     prompt=prompt_text, origin=origin_snapshot,
                     cid=cid_var.get(), build_options=_build,
+                    # What a Stop on this turn's draft finds it by.
+                    stop_key=scope.stop_key,
                     binding_digest=self.config.binding_digest,
                     on_message=on_message,
                     on_success=_publish,
@@ -3181,7 +3180,7 @@ class Agent:
                 # A stop asked for this turn while it waited for its session,
                 # in no pool yet: it ends here, a turn stopped before it
                 # wrote anything, with no client and nothing written.
-                if stop_asked(turn_cid):
+                if stop_asked(scope.stop_key):
                     logger.info("turn stopped where it waited for its session "
                                 "(role=%s)", self.config.role)
                     report["stopped"] = True
@@ -3404,9 +3403,8 @@ class Agent:
             return response_text or None
         finally:
             # A stop that was asked for this turn and found it in no pool is
-            # not kept past the turn: a later turn under the same id (the
-            # report of a delegation this one started) is not stopped by it.
-            stop_asked(turn_cid)
+            # not kept past the turn.
+            stop_asked(scope.stop_key)
             if carry_on:
                 # This line has run, ended early or failed: a later loss of
                 # the main's work may ask it again.
@@ -4608,11 +4606,11 @@ class Agent:
 
     def _chat_unreachable(self) -> str | None:
         """Why this agent's chat with the operator cannot be posted to now:
-        ``"not_open"`` for an agent with a chat of its own that is still to
-        be set up or opened by the person; ``"unreachable"`` while that chat
-        is closed for now or its bot is being recovered, and while the bot
-        the agent posts through (its own, or Casa's for the resident) is not
-        up; ``None`` when it can."""
+        ``"not_open"`` for an agent with a chat of its own that the person
+        has never opened; ``"unreachable"`` for a chat he opened before that
+        is not open now, whatever keeps it so, and while the bot the agent
+        posts through (its own, or Casa's for the resident) is not up;
+        ``None`` when it can."""
         import own_voice
         from channels.telegram_transport import telegram_transport
 
@@ -4620,11 +4618,10 @@ class Agent:
             # The lifecycle's own state, not the rule its surfaces post by:
             # that rule also lets them post while the agent's first greeting
             # is on its way, in a chat that is not open yet.
-            state = own_voice.own_chat_state(self.config.role)
-            if state == "dormant" or own_voice.is_recovering(self.config.role):
-                return "unreachable"
-            if state != "open":
-                return "not_open"
+            if own_voice.own_chat_state(self.config.role) != "open":
+                return ("unreachable"
+                        if own_voice.chat_was_opened(self.config.role)
+                        else "not_open")
             endpoint = own_voice.endpoint_for(self.config.role)
         else:
             transport = telegram_transport()

@@ -68,6 +68,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import secrets
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
@@ -531,6 +532,13 @@ class TurnScope:
     # a child scope: a child's card does not wait for its launcher's reply.
     reply_out: "asyncio.Event | None" = None
     reply_chat: "tuple[int, int] | None" = None
+    # What a Stop finds this turn by: a random token made with the scope,
+    # this turn's alone. The channel puts it on the draft it opens for the
+    # turn, and the turn is started in the client pool under it. Turns can
+    # share a correlation id (two reports of one request); none shares this.
+    # Nothing but Stop reads it.
+    stop_key: str = field(default_factory=lambda: secrets.token_hex(8),
+                          compare=False)
 
     # -- minting ------------------------------------------------------------
 

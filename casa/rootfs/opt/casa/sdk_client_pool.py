@@ -118,11 +118,13 @@ class _Submission:
     the turn's result. The reader of the session's stream moves it from stage
     to stage and puts the frames that are its own on ``frames``."""
 
-    def __init__(self, origin: dict, cid: str) -> None:
+    def __init__(self, origin: dict, cid: str, stop_key: str) -> None:
         #: the uuid its message is written with, and echoed with
         self.uuid = str(uuid_mod.uuid4())
         self.origin = origin
         self.cid = cid
+        #: what a stop finds this turn by
+        self.stop_key = stop_key
         #: when the turn was started, for the line that logs its end
         self.started_ms = time.monotonic() * 1000
         self.stage = _WAITING
@@ -192,6 +194,9 @@ class ManagedSdkClient:
         self.binding_digest = binding_digest
         self.origin_holder: dict = {}
         self.cid_box = _CidBox()
+        # What a stop finds the turn in flight by, kept from the turn's start
+        # (a main session keeps it on the turn's submission instead).
+        self._stop_key = "-"
         self.lock = asyncio.Lock()
         self.state = "new"
         self.sid: str | None = None
@@ -289,13 +294,15 @@ class ManagedSdkClient:
         return [w.description for w in self._tree.state.workers.values()]
 
     @property
-    def turn_cid(self) -> str | None:
-        """The correlation id a stop finds the turn in flight by. In a main
-        session that is the id of the turn Casa is running there, whatever
-        the session is doing meanwhile, and nothing when Casa runs none."""
+    def turn_stop_key(self) -> str | None:
+        """The key a stop finds the turn in flight by: the one the turn was
+        started with, or its correlation id when it was given none. In a
+        main session that is the key of the turn Casa is running there,
+        whatever the session is doing meanwhile, and nothing when Casa runs
+        none."""
         if self._tree is None:
-            return self.cid_box.value
-        return self._pending.cid if self._pending is not None else None
+            return self._stop_key
+        return self._pending.stop_key if self._pending is not None else None
 
     def mark_reset(self) -> None:
         """The conversation is being reset: what ends with this client is
@@ -398,7 +405,7 @@ class ManagedSdkClient:
     async def run_turn_locked(
         self, prompt: str, *, origin: dict, cid: str,
         on_message: Callable[[Any], Awaitable[None]],
-        compact: bool = False,
+        compact: bool = False, stop_key: str | None = None,
     ) -> str | None:
         """Run one turn on the warm client. Caller holds ``self.lock``.
 
@@ -409,14 +416,18 @@ class ManagedSdkClient:
         contracts. A turn ended by ``interrupt_turn()`` returns its sid and
         leaves the client warm.
 
+        *stop_key* is what a stop finds this turn by while it is in flight
+        (``turn_stop_key``); without one the turn is found by *cid*.
+
         In a main session the stream has its one reader, and the turn is run
         through it instead (see _run_main_turn); *compact* has the
         conversation compacted in place ahead of the message. Only the pool
         asks for that, and only of a main."""
+        stop_key = stop_key or cid or "-"
         if self._tree is not None:
             return await self._run_main_turn(
                 prompt, origin=origin, cid=cid, on_message=on_message,
-                compact=compact,
+                compact=compact, stop_key=stop_key,
             )
         from claude_agent_sdk import AssistantMessage, ResultMessage, SystemMessage
 
@@ -430,6 +441,7 @@ class ManagedSdkClient:
         self.origin_holder.clear()
         self.origin_holder.update(origin)
         self.cid_box.value = cid or "-"
+        self._stop_key = stop_key
         self.last_used = self._monotonic()
         result_msg = None
         api_error: ErrorKind | None = None
@@ -1043,7 +1055,7 @@ class ManagedSdkClient:
     async def _run_main_turn(
         self, prompt: str, *, origin: dict, cid: str,
         on_message: Callable[[Any], Awaitable[None]],
-        compact: bool = False,
+        compact: bool = False, stop_key: str = "-",
     ) -> str | None:
         """Run one turn Casa starts in a main session. Caller holds
         ``self.lock``.
@@ -1085,7 +1097,7 @@ class ManagedSdkClient:
         self._alive_at_stop = {}
         self.stop_ended = ()
         self.last_used = self._monotonic()
-        sub = self._pending = _Submission(origin, cid or "-")
+        sub = self._pending = _Submission(origin, cid or "-", stop_key)
         result_msg = None
         api_error: ErrorKind | None = None
         try:
@@ -1373,8 +1385,12 @@ class SdkClientPool:
                    on_decision: Callable[[str | None, bool, int | None], None] | None = None,
                    binding_digest: str = "",
                    tree_factory: Callable[[], dict] | None = None,
+                   stop_key: str | None = None,
                    ) -> PoolTurnResult:
         """Run one serialized turn and publish its returned session id.
+
+        ``stop_key`` is what :func:`interrupt_turns` finds the turn by while
+        it is in flight; without one it is found by ``cid``.
 
         ``tree_factory``, given for a turn in a role's main session, returns
         the keyword arguments that make a client the client of one (``tree``,
@@ -1542,7 +1558,7 @@ class SdkClientPool:
                 try:
                     sid = await entry.run_turn_locked(
                         prompt, origin=origin, cid=cid, on_message=on_message,
-                        compact=compact,
+                        compact=compact, stop_key=stop_key,
                     )
                     if sid is not None and on_success is not None:
                         # Publish the result before the entry lock can hand off
@@ -2110,8 +2126,8 @@ class SdkClientPool:
             )
 
 
-#: The stops asked for a turn that no pool held: the turn's correlation id,
-#: and when the stop was asked. At most :data:`STOPS_ASKED_CAP` are kept, the
+#: The stops asked for a turn that no pool held: the turn's stop key, and
+#: when the stop was asked. At most :data:`STOPS_ASKED_CAP` are kept, the
 #: one asked first making room, and one older than
 #: :data:`STOPS_ASKED_MAX_AGE_S` stops nothing.
 STOPS_ASKED_CAP = 64
@@ -2120,32 +2136,33 @@ _stops_asked: dict[str, float] = {}
 _monotonic = time.monotonic
 
 
-def _keep_stop(cid: str) -> None:
-    """Keep the stop asked for the turn *cid*, the newest last, and drop
-    the oldest beyond the cap."""
-    _stops_asked.pop(cid, None)
-    _stops_asked[cid] = _monotonic()
+def _keep_stop(stop_key: str) -> None:
+    """Keep the stop asked for the turn *stop_key* names, the newest last,
+    and drop the oldest beyond the cap."""
+    _stops_asked.pop(stop_key, None)
+    _stops_asked[stop_key] = _monotonic()
     while len(_stops_asked) > STOPS_ASKED_CAP:
         del _stops_asked[next(iter(_stops_asked))]
 
 
-def stop_asked(cid: str) -> bool:
-    """Was a stop asked for the turn *cid* while no pool held it, and not
-    longer ago than :data:`STOPS_ASKED_MAX_AGE_S`? Answered once: the stop is
-    taken out, whatever the answer."""
-    at = _stops_asked.pop(cid, None)
+def stop_asked(stop_key: str) -> bool:
+    """Was a stop asked for the turn *stop_key* names while no pool held it,
+    and not longer ago than :data:`STOPS_ASKED_MAX_AGE_S`? Answered once: the
+    stop is taken out, whatever the answer."""
+    at = _stops_asked.pop(stop_key, None)
     return at is not None and _monotonic() - at <= STOPS_ASKED_MAX_AGE_S
 
 
-async def interrupt_turns(cid: str) -> int:
-    """Interrupt every pooled turn running under ``cid``, in any agent's pool;
-    return how many were asked to stop.
+async def interrupt_turns(stop_key: str) -> int:
+    """Interrupt every pooled turn in flight under ``stop_key``, in any
+    agent's pool; return how many were asked to stop.
 
-    A turn is matched by the correlation id it was started with. An empty id,
-    or the ``"-"`` placeholder a turn without one runs under, matches nothing.
-    Only pooled clients are looked at: a run that builds its own SDK client
-    is not reachable from here. In a role's main session the turn matched is
-    the one Casa is running there, also while its message still waits to be
+    A turn is matched by the stop key it was started with, which is its
+    correlation id when it was given none. An empty key, or the ``"-"``
+    placeholder a turn with neither runs under, matches nothing. Only pooled
+    clients are looked at: a run that builds its own SDK client is not
+    reachable from here. In a role's main session the turn matched is the
+    one Casa is running there, also while its message still waits to be
     written; a turn the SDK started there is never matched.
 
     A pool's clients are the ones in its map and the ones it is draining: an
@@ -2153,19 +2170,20 @@ async def interrupt_turns(cid: str) -> int:
     once and then waits for the turn it is running, and that turn is stopped
     like any other.
 
-    When no pooled turn runs under ``cid``, the stop is kept for the turn
-    that does: a message still waiting for its session is in no pool yet,
-    and its turn asks :func:`stop_asked` when it reaches the session."""
-    if not cid or cid == "-":
+    When no pooled turn is in flight under ``stop_key``, the stop is kept for
+    the turn that has it: a message still waiting for its session is in no
+    pool yet, and its turn asks :func:`stop_asked` when it reaches the
+    session."""
+    if not stop_key or stop_key == "-":
         return 0
     # Keyed by entry, so one that is found in both places is asked once.
     running: dict[ManagedSdkClient, None] = {}
     for pool in SdkClientPool._instances:
         for entry in (*pool._entries.values(), *pool._draining):
-            if entry.state == "in_turn" and entry.turn_cid == cid:
+            if entry.state == "in_turn" and entry.turn_stop_key == stop_key:
                 running[entry] = None
     if not running:
-        _keep_stop(cid)
+        _keep_stop(stop_key)
     asked = 0
     for entry in running:
         if await entry.interrupt_turn():

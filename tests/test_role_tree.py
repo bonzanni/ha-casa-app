@@ -207,7 +207,8 @@ def test_a_message_with_no_recipient_is_refused(roles):
 
 
 def test_a_main_wired_to_nobody_is_told_so(roles):
-    nobody = "There is nobody you can write to from here."
+    nobody = ("You have no colleagues to write to. You can write to your own helpers by "
+              "their id.")
     garden = _identity("garden")
     assert role_tree.recipient_refusal(
         garden, {"to": "finance-42"}, agent_id=None, role_map=roles) == nobody

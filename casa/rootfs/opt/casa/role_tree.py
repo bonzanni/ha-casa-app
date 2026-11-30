@@ -150,7 +150,8 @@ the answer."""
 _CASA_SERVERS = "mcp__casa-"
 _WORKER_REFUSAL = ("Only the main conversation talks to the person or changes Casa's own "
                    "state. Say what you need in your result and end.")
-_NOBODY = "There is nobody you can write to from here."
+_NOBODY = ("You have no colleagues to write to. You can write to your own helpers by "
+           "their id.")
 _NO_RECORD = "This call could not be checked, so it was not made. Try it again."
 
 #: The longest line Casa keeps about one thing a worker showed the person.

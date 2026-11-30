@@ -159,11 +159,11 @@ async def _build_options(is_fresh, resume_sid):
     return {}
 
 
-async def _start_pool_turn(pool, client, key, cid):
+async def _start_pool_turn(pool, client, key, cid, **kw):
     """Start a turn through the pool and return once it is in flight."""
     task = asyncio.create_task(pool.turn(
         channel_key=key, channel="telegram", prompt="long", origin={},
-        cid=cid, build_options=_build_options, on_message=_noop,
+        cid=cid, build_options=_build_options, on_message=_noop, **kw,
     ))
     await asyncio.wait_for(client.waiting.wait(), timeout=1)
     return task
@@ -406,8 +406,31 @@ async def test_pool_turn_result_reports_stopped(mk_pool):
 
 # --- a stop asked for a turn that no pool holds yet ------------------------------------------
 #
-# A message that waits for its session is in no pool. A stop asked for it is
-# kept, by the turn's correlation id, until that turn asks whether it was.
+# A turn is found by its stop key: the one it was started with, or its
+# correlation id when it was given none. A message that waits for its session
+# is in no pool: a stop asked for it is kept, by that key, until its turn asks
+# whether it was.
+
+async def test_a_turn_started_with_a_stop_key_is_found_by_it_alone(mk_pool):
+    """Two turns under one correlation id, each with a stop key of its own."""
+    from sdk_client_pool import interrupt_turns
+
+    first, second = StoppableClient(), StoppableClient()
+    pool = mk_pool(first, second)
+    turn_one = await _start_pool_turn(pool, first, "telegram-1", "shared", stop_key="k-one")
+    turn_two = await _start_pool_turn(pool, second, "telegram-2", "shared", stop_key="k-two")
+    assert pool._entries["telegram-1"].cid_box.value == "shared"     # the id is the logs'
+
+    assert await interrupt_turns("shared") == 0         # the correlation id names neither
+    assert [first.interrupts, second.interrupts] == [0, 0]
+    assert await interrupt_turns("k-two") == 1
+    assert [first.interrupts, second.interrupts] == [0, 1]
+    assert (await asyncio.wait_for(turn_two, timeout=1)).stopped is True
+    assert not turn_one.done()
+
+    first.feed(_mk_result("sid-1"))
+    assert (await asyncio.wait_for(turn_one, timeout=1)).stopped is False
+
 
 @pytest.fixture
 def stops(monkeypatch):
@@ -423,20 +446,20 @@ def stops(monkeypatch):
 async def test_a_stop_that_finds_no_turn_is_kept_and_answered_once(stops):
     from sdk_client_pool import interrupt_turns, stop_asked
 
-    assert await interrupt_turns("c-waiting") == 0      # it returns what it did before
+    assert await interrupt_turns("k-waiting") == 0      # it returns what it did before
 
-    assert stop_asked("c-other") is False
-    assert stop_asked("c-waiting") is True
-    assert stop_asked("c-waiting") is False             # the answer took it out
+    assert stop_asked("k-other") is False
+    assert stop_asked("k-waiting") is True
+    assert stop_asked("k-waiting") is False             # the answer took it out
 
 
-async def test_no_stop_is_kept_for_a_turn_without_a_cid(stops):
+async def test_no_stop_is_kept_without_a_key(stops):
     import sdk_client_pool
     from sdk_client_pool import interrupt_turns, stop_asked
 
-    for no_cid in ("", "-"):
-        assert await interrupt_turns(no_cid) == 0
-        assert stop_asked(no_cid) is False
+    for no_key in ("", "-"):
+        assert await interrupt_turns(no_key) == 0
+        assert stop_asked(no_key) is False
     assert sdk_client_pool._stops_asked == {}
 
 
@@ -477,13 +500,13 @@ async def test_a_kept_stop_is_dropped_when_it_is_old(stops):
     from sdk_client_pool import interrupt_turns, stop_asked
 
     assert sdk_client_pool.STOPS_ASKED_MAX_AGE_S == 1800.0
-    await interrupt_turns("c-old")
+    await interrupt_turns("k-old")
     stops[0] += 1799.0
-    await interrupt_turns("c-new")
+    await interrupt_turns("k-new")
     stops[0] += 2.0                                     # 1801 s and 2 s
 
-    assert stop_asked("c-old") is False
-    assert stop_asked("c-new") is True
+    assert stop_asked("k-old") is False
+    assert stop_asked("k-new") is True
     assert sdk_client_pool._stops_asked == {}           # asking took the old one out too
 
 
@@ -493,8 +516,8 @@ async def test_no_more_stops_are_kept_than_the_cap(stops):
 
     assert sdk_client_pool.STOPS_ASKED_CAP == 64
     for n in range(66):
-        await interrupt_turns(f"c-{n}")
+        await interrupt_turns(f"k-{n}")
 
     assert len(sdk_client_pool._stops_asked) == 64
     # the two asked first made room
-    assert [stop_asked(f"c-{n}") for n in (0, 1, 2, 65)] == [False, False, True, True]
+    assert [stop_asked(f"k-{n}") for n in (0, 1, 2, 65)] == [False, False, True, True]

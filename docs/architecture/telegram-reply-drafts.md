@@ -62,16 +62,19 @@ one. Those replies arrive whole.
 `ALLOWED_UPDATES_AGENT`). The client library has no field for it, so a `TypeHandler` in a
 handler group of its own (`TelegramChannel._on_stop_update`) reads it from the update's
 unparsed fields. The draft id is matched as text, whichever form it arrives in, against the
-drafts the channel is writing now. The matched stream is ended and
-`sdk_client_pool.interrupt_turns(cid)` asks every pooled turn running under the stream's
-correlation id to stop. Nothing is cancelled: the CLI ends the turn with the text written so
+drafts the channel is writing now. Every turn has a stop key of its own, a random token made
+with its scope (`TurnScope.stop_key`): the draft opened for the turn carries it and the pool
+runs the turn under it, so a Stop is for the turn whose draft was pressed, also when several
+turns share one correlation id (the reports of two jobs started from one request). The
+matched stream is ended and `sdk_client_pool.interrupt_turns` asks the pooled turn in flight
+under the draft's stop key to stop. Nothing is cancelled: the CLI ends the turn with the text written so
 far, the pool keeps the client warm and the turn's session is published as for any turn; the
 turn report carries `stopped`, and what was written is delivered as an ordinary message, with
 no confirmation line. An approval card, a background job or a browsing request the turn
 already started keeps running, each with its own way to end; a synchronous delegation in
 flight ends because the SDK cancels the parent's tool call and the delegation's own cancel
 path cancels the child. A message that still waits for its session, behind another turn of
-the same conversation, is in no pool: the stop is kept by its correlation id
+the same conversation, is in no pool: the stop is kept by that turn's stop key
 (`sdk_client_pool.stop_asked`), and when the turn reaches the session it ends there
 (`Agent._process`), with nothing written, no client and no reply, reporting `stopped`. In a
 role's main the stop reaches only the turn Casa is running there,
@@ -91,7 +94,7 @@ What it does not cover: what the client shows of a draft once it is ended — af
 sends nothing, an empty draft stays until Telegram removes it on its own; a reply too long
 for one message is split into several by the ordinary send, as any reply is.
 
-**INV-TG-024**: A stop update acts only on a draft the receiving endpoint is writing now, in the chat the update names — it ends that stream and asks the turns under its correlation id to stop; every other update, and every other press, is left alone and nothing is sent.
+**INV-TG-024**: A stop update acts only on a draft the receiving endpoint is writing now, in the chat the update names — it ends that stream and asks the turn the draft was opened for to stop; every other update, and every other press, is left alone and nothing is sent.
 
 The live drafts are keyed by draft id, each with its target chat; an entry lives from the
 callback being made until its stream ends, so a press on a finished draft finds nothing. A
@@ -144,7 +147,7 @@ draft is already ended, so the reply arrives whole.
 delivery.
 
 **Another way to stop a turn** calls `sdk_client_pool.interrupt_turns` with the turn's
-correlation id; the turn then ends through its normal end, as a Stop press does.
+stop key; the turn then ends through its normal end, as a Stop press does.
 
 ## Source & test map
 

@@ -13,7 +13,7 @@
 
 - From your own chat, the assistant asks a specialist that has a chat of its own by message, and that needs its chat to be open: until you open it she is told it cannot be reached, and can ask you to open it.
 - If you write to an agent while it is reading a colleague's message or a helper's result, your message waits until that is done. **Stop** under its reply takes your message back.
-- When you ask a specialist in a group and the turn that answers also took in a colleague's message or a helper's result, the answer goes to your chat with it; once it has arrived there, the group's message says "I've answered in our chat."
+- When you ask a specialist in a group and the turn that answers also took in a colleague's message or a helper's result, the answer is sent to your chat with it instead of the group.
 - After Casa restarts, each agent with a conversation to return to is asked once, without anything being posted, to see what did not finish and carry on.
 - Each agent's chat with you starts a fresh conversation at its first message after this upgrade.
 

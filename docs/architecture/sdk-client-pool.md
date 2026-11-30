@@ -100,13 +100,15 @@ flight or one whose turn has already received its result, and when the interrupt
 Nothing is cancelled: the CLI ends an interrupted turn with an error result, which is the
 expected ending, so `run_turn` returns the turn's session id and leaves the client warm for
 the next query. The mark is cleared when the next turn starts, and `PoolTurnResult.stopped`
-tells the caller. The module-level `interrupt_turns(cid)` asks every pooled turn running under
-that correlation id, in any agent's pool — on a client in the pool's map, or on one an
-invalidation or the pool's close has taken out of the map and is waiting on; an empty id or
+tells the caller. A turn is in flight under the stop key it was started with
+(`SdkClientPool.turn`'s `stop_key`), or under its correlation id when it was given none. The
+module-level `interrupt_turns(stop_key)` asks every pooled turn in flight under
+that key, in any agent's pool — on a client in the pool's map, or on one an
+invalidation or the pool's close has taken out of the map and is waiting on; an empty key or
 the `-` placeholder matches nothing, and a turn that built its own client outside the pool is
 out of its reach, as is one whose client a reset or an eviction took out of the map. A stop
-that finds no pooled turn under its id is kept for the turn that has it, within two bounds
-(`STOPS_ASKED_CAP`, `STOPS_ASKED_MAX_AGE_S`), and `stop_asked(cid)` answers for it once: a
+that finds no pooled turn under its key is kept for the turn that has it, within two bounds
+(`STOPS_ASKED_CAP`, `STOPS_ASKED_MAX_AGE_S`), and `stop_asked(stop_key)` answers for it once: a
 turn asks when it reaches its session, and drops what is left when it ends. Who
 calls it, and what a stopped turn delivers, is
 [`telegram-reply-drafts.md`](telegram-reply-drafts.md). In a role's main a stop reaches only
