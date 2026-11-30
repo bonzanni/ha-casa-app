@@ -139,3 +139,5 @@ main.v-form-page { padding-bottom: calc(240px + env(safe-area-inset-bottom)); }
 .v-value-head .v-button--copy::after { content: "Copied"; }
 /* The dots take the height of a shown value of one line, so showing it moves nothing below. */
 .v-value-card > .v-dots { display: block; padding: 12px; line-height: 24px; }
+/* an item page keeps room for the scrollbar, so showing a long value does not move the buttons */
+html:has(.v-value-card) { scrollbar-gutter: stable; }
