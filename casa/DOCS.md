@@ -2004,9 +2004,9 @@ secret** asks once more and then deletes the secret for good; for a secret hande
 plugin, or one Casa made that you have not changed here since, it warns that what uses it
 may stop working.
 
-If the page refuses a save, it says why and keeps the name, the labels, what you ticked
-and the plain values you changed, but clears new and replacement values: enter those
-again. A plain value you ticked for removal is normally not sent, and a refused save then
+If the page refuses a save, it says why and keeps everything you entered: the name, the
+labels, what you ticked and every value you typed or pasted, hidden ones included, so you
+can put the slip right and save again. A plain value you ticked for removal is normally not sent, and a refused save then
 brings it back as it was stored, not as you changed it. A slip the page can spot before sending (a missing name, label or value) is
 said before anything is sent, and then everything you typed stays. If Casa changed the secret
 while you had it open for editing, nothing is overwritten; reload it and redo the

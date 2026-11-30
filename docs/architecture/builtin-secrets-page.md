@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-28
+last_reviewed: 2026-11-30
 ---
 
 # Built-in secrets store — the secrets page
@@ -62,23 +62,26 @@ Casa), or, for one with several values, their labels. A secret with exactly one 
 empty or not, and no SSH key has a Copy form on its row, with its own Show code (below); the
 others open. A secret's page shows each field whose type is exactly `STRING` with its value;
 every other type, including one the page does not know, is hidden: the same fixed run of dots
-and Show, empty or not, and only a Show says "Empty" (INV-VAULT-006). It also says who last
+and Show, empty or not, and only a Show says "Empty" (INV-VAULT-006). Each value is a card
+whose heading line holds its name and its buttons (Show or Hide, and Copy), with the value,
+its dots or "Empty" on the line below, so the buttons stay put whether the value is shown. It also says who last
 wrote it, when it changed, under References each value's `title/label` (what follows
 `op://<vault>/`; none for an SSH key; for a title with `/` or `?`, which cannot stand
 there, `id/label`) and, once any were, how often its values were read
 since the service started — `op read`, `item get` of a field or a document, and a Show — a
 count kept in memory only. An SSH key's type and fingerprint are facts about the key; it
 cannot be edited, only deleted. The edit form carries plain values in text boxes and, for a
-hidden field, only the same dots and a Replace box; Remove drops either. Both forms end with their
-buttons; the top bar's Save submits the same form. A value added on
+hidden field, only the same dots and a Replace box; Remove drops either. Both forms end with
+Cancel and Save, and the top bar carries the same Cancel and a Save that submits the form. A value added on
 the page (a label and a value in one of three slots) is always stored hidden (`CONCEALED`). The script filters the list by name, offers one-tap labels, says a slip
 before a form is sent and turns off the boxes of a closed slot, a removed value or an
 unticked Replace; without it every box is still a plain form control, and CSS `:has()`
 shows and hides what the boxes open.
 
-**What only a POST carries.** A hidden value leaves the service only in the answer to a POST
-to `/s/<id>/show`: the secret's page with that one field shown, or, when the request accepts
-JSON, the value and a fresh code. A GET of that path is 405. The script sends a form's code
+**What only a POST carries.** A stored hidden value leaves the service only in the answer to a
+POST to `/s/<id>/show`: the secret's page with that one field shown, or, when the request accepts
+JSON, the value and a fresh code. A refused add or edit gives back only what its own POST
+carried (below). A GET of that path is 405. The script sends a form's code
 once, then only the code an answer brings; after a failure it asks for a reload. With
 `ClipboardItem`, Copy hands the clipboard a promise of the value inside the tap; with
 `writeText` alone, it writes once the value arrives. Without a clipboard, or when it refuses,
@@ -108,8 +111,10 @@ store a control character the store cannot hold (a form feed, say; tabs and line
 are kept) in a name or a new or changed value, is refused on the form;
 a hidden value stored empty and left alone stays. A new-value slot is read
 only when its `add<N>` box comes back (the add form's first slot always is). A refused form
-comes back with its boxes ticked, its labels and its plain text as sent (a plain value the
-form did not send, as the script omits one ticked for removal, is as stored), and every new or replacement value box empty. Line ends are stored as
+comes back as it was sent: its boxes ticked, its labels and every value typed into it, hidden
+ones included, each in the box it was typed into (a plain value the form did not send, as the
+script omits one ticked for removal, is as stored); a stored hidden value is still only its
+dots, and the page keeps nothing of the form, so no later GET holds what was typed. Line ends are stored as
 LF (CRLF, then a lone CR); nothing else in a value changes. The page is stored as the
 writer of what it makes or changes; its "Added by" and delete warning follow
 the last writer and the tags: once changed on the page, a secret reads "Added by you", and
@@ -136,8 +141,9 @@ is the listener's own source restriction ([`http-surface.md`](http-surface.md)).
 **INV-VAULT-006**: No GET response contains a hidden field's value.
 
 A field is hidden unless its type is exactly `STRING` (`vault_page_casa.is_hidden`). HEAD answers as GET does, without a
-body. What it does not cover: a plain field's value is on the page by design, and a hidden
-value does leave in the answer to a checked POST (INV-VAULT-007).
+body. What it does not cover: a plain field's value is on the page by design, a hidden
+value does leave in the answer to a checked POST (INV-VAULT-007), and a refused add or edit
+gives back the hidden values its own POST carried.
 
 **INV-VAULT-007**: A state change is refused without a same-origin POST carrying an unused code issued for that path.
 

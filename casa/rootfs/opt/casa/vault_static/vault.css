@@ -123,6 +123,10 @@ main.v-form-page { padding-bottom: calc(240px + env(safe-area-inset-bottom)); }
 @media (min-width: 720px) { .v-bar { padding-inline: 24px; } main.v-main { padding-inline: 24px; padding-top: 24px; } }
 @media (prefers-reduced-motion: reduce) { .v-button:active { transform: none; } }
 .v-slot-enable:checked:focus-visible ~ .v-slot-body .v-heading label { outline: 2px solid var(--vault-accent); outline-offset: 3px; }
-.v-value-card > .v-value-row { flex-wrap: wrap; }
-.v-value-card > .v-value-row > .v-value { flex: 1 0 100%; }
-.v-value-card > .v-value-row > .v-actions { margin-left: auto; }
+/* A value card: its name and its buttons on one line, the value (dots, shown text or Empty) on the
+   line below at full width, so the buttons stay put whether the value is shown or not. */
+.v-value-head { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-height: 44px; min-width: 0; }
+.v-value-head h2 { flex: 1; min-width: 0; }
+.v-value-head .v-actions { flex-wrap: nowrap; }
+/* The dots take the height of a shown value of one line, so showing it moves nothing below. */
+.v-value-card > .v-dots { display: block; padding: 12px; line-height: 24px; }

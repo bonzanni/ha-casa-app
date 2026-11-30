@@ -110,9 +110,17 @@
     if ($('.v-feedback', block) && $('.v-feedback', block).textContent === HOLD) say(block, '');
     const shown = $('.v-revealed', block);
     if (!shown) return;
+    // a value card puts its dots back where the value was, under its heading line; a list row
+    // has none
+    if (block.classList.contains('v-value-card') && $('.v-reveal', block) && !$('.v-dots', block)) {
+      const dots = document.createElement('span');
+      dots.className = 'v-dots';
+      dots.setAttribute('aria-label', 'Hidden value');
+      dots.textContent = DOTS;
+      shown.before(dots);
+    }
     shown.textContent = '';
     shown.remove();
-    const form = $('.v-reveal', block);
     const toggle = $('[data-action="show"]', block);
     if (toggle) {
       toggle.textContent = 'Show';
@@ -120,14 +128,6 @@
     }
     const inline = $('[data-hide-inline]', block);
     if (inline) inline.remove();
-    // a value card puts its dots back; a list row has none
-    if (block.classList.contains('v-value-card') && form && !$('.v-dots', block)) {
-      const dots = document.createElement('span');
-      dots.className = 'v-dots';
-      dots.setAttribute('aria-label', 'Hidden value');
-      dots.textContent = DOTS;
-      form.before(dots);
-    }
     if ($('.v-dots', block)) $('.v-dots', block).hidden = false;
   };
 
@@ -142,8 +142,9 @@
     if ($('.v-revealed', block)) return $('.v-revealed', block);
     const shown = document.createElement('pre');
     shown.className = 'v-value v-revealed';
-    if (block.classList.contains('v-list-item')) $('.v-feedback', block).before(shown);
-    else $('.v-reveal', block).before(shown);
+    // under the value's heading line and its buttons (a list row: under the row), where the
+    // dots were, so the buttons stay where they are
+    $('.v-feedback', block).before(shown);
     // an empty value says so, as the page does
     if (value === '') {
       shown.textContent = 'Empty';
@@ -424,8 +425,8 @@
     }, 350);
   });
 
-  // The slips the page would refuse anyway, said before the values are sent: a refused form
-  // comes back without them. The page checks everything again.
+  // The slips the page would refuse anyway, said before the values are sent. The page checks
+  // everything again, and a form it refuses comes back with what was typed.
   const refuse = (form, text, target) => {
     const box = $('#form-error');
     box.textContent = '';
