@@ -310,13 +310,16 @@ async def test_registration_never_waits_on_a_saturated_default_executor(
         await busy
 
     real = transcript_runs.register
-    delay = {"s": 0.2}
+    # A tenth of the stall guard: slow for a write, and far enough inside the
+    # guard that a busy machine scheduling the thread late does not turn it
+    # into a stall.
+    delay = {"s": transcript_runs.STALL_GUARD_S / 10}
 
     def slow(*a, **k):
         _time.sleep(delay["s"])
         return real(*a, **k)
     monkeypatch.setattr(transcript_runs, "register", slow)
-    # a slow disk is not a stall: a 200 ms write still registers the run
+    # a slow disk is not a stall: a slow write still registers the run
     disk = await transcript_runs.Run.start(
         transcript_runs.DELEGATION, role="finance", directory="/d/home",
         session_id=str(uuid.uuid4()))
@@ -326,7 +329,12 @@ async def test_registration_never_waits_on_a_saturated_default_executor(
     late = await transcript_runs.Run.start(
         transcript_runs.DELEGATION, role="finance", directory="/d/home",
         session_id=str(uuid.uuid4()))
-    assert loop.time() - started < transcript_runs.STALL_GUARD_S + 0.2
+    waited = loop.time() - started
+    assert waited < transcript_runs.STALL_GUARD_S + 0.2
+    # and it was given the whole guard, half a second, before it was given up
+    # on: a shorter wait would call a merely slow write a stall
+    assert transcript_runs.STALL_GUARD_S == 0.5
+    assert waited >= transcript_runs.STALL_GUARD_S - 0.05
     assert late.run_id is None
     late.end()
     late.close()
