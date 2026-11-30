@@ -75,7 +75,7 @@ TASK_KEYS: tuple[str, ...] = (TASK_DELIVERY_KEY,)
 # is the literal ``True`` only, set by Casa when it gives a job's end to the
 # specialist that started it, from the job's recorded starter; ``_owner_pass``
 # is that turn's count (an int, 1 or more). Both travel with the origin: down
-# a hand-off, into a plugin binding and the turns rebuilt from it, and into a
+# a delegation, into a plugin binding and the turns rebuilt from it, and into a
 # job started from such a turn (:func:`carry_task_proof`).
 OPERATOR_TASK_KEY = "_operator_task"
 OWNER_PASS_KEY = "_owner_pass"
@@ -87,7 +87,7 @@ APPROVAL_KEY = "_approval"
 # A summoned turn's two markers: the group the operator summoned the
 # specialist's bot in (``{"id", "title", "type"}``) and the key of the inline
 # message bound to the turn. They belong to that one turn: a run or a turn
-# derived from it (a delegation, a hand-off, a job's narration) was not
+# derived from it (a delegation, a job's narration) was not
 # summoned and must not carry them.
 GUEST_KEYS = ("_guest_chat", "_guest_query")
 

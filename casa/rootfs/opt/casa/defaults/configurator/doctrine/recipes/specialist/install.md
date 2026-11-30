@@ -163,14 +163,16 @@ call `plugin_add` for a specialist's declared plugin — see `recipes/plugin/add
    `specialist_set_delegates`, as `recipes/delegate/wire.md` describes: before it, the new
    specialist is not live and the tool refuses it.
 9. End with your answer, e.g. "I installed Alex <version> from <repo>. Ellen and Fido can
-   ask Alex. The Judge and Gary cannot ask Alex. Should the Judge be able to ask Alex too?"
+   ask Alex. The Judge, Tina and Gary cannot ask Alex. Should the Judge be able to ask Alex
+   too?" The names there are only an example: use the agents actually installed.
    After what you installed, say who can ask the new specialist and who cannot, one line each,
    by the names the agents go by. Name every other installed agent on one of the two lines.
    Work it out from the lists as they now stand: a link works both ways, so an agent on
    either side of one can ask the other when both have a chat of their own; a resident whose
-   `delegates.yaml` lists the specialist can ask it even when the specialist has no chat. A specialist
-   without a chat of its own (or whose chat is not set up yet) asks nobody: say so in the same
-   plain words. When a link you made joins a resident to an agent that reads untrusted text
+   `delegates.yaml` lists the specialist can ask it even when the specialist has no chat. A
+   specialist without a chat of its own asks nobody, and one whose chat is not set up yet asks
+   nobody until its chat is set up: say so in the same plain words. When a link you made
+   joins a resident to an agent that reads untrusted text
    (a browsing specialist reads web pages), add one sentence: the resident will then act on
    that agent's requests with its own tools, and judges each request itself.
    End with at most ONE question, proposing the wiring step 6 left to him, all of it at once.

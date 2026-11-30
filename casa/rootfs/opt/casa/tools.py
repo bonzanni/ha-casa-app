@@ -820,7 +820,8 @@ def _end_task_input(task_id: str, *_ignored: Any) -> None:
 def _attach_task_input(task_id: str, role: str, client: Any) -> bool:
     """*client*, the live session of *role*'s run for the task *task_id*,
     takes the task's queued and later replies. A run of another agent under
-    the same id (a hand-off inside the task) attaches nothing."""
+    the same id attaches nothing: only the agent the task was opened for
+    takes them."""
     if not task_id or _TASK_INPUTS.get(task_id) != role:
         return False
     import task_input

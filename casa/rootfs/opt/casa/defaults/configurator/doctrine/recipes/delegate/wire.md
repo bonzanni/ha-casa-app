@@ -47,7 +47,8 @@ tool reloads the specialist itself, so the change is live when it returns and ne
 commit. On a refusal:
 
 - `not_a_specialist`: the slug is not an installed, live specialist. A resident's list is its
-  `delegates.yaml`; a specialist installed in this run is live only after the install's commit.
+  `delegates.yaml`; a specialist installed in this run is live only after the install's commit;
+  a disabled specialist's list cannot be changed until it is enabled again.
 - `unknown_agent`: a name is not an agent, or is the specialist itself. The message lists who
   it may name; correct the entry, or leave out one for an agent that is gone.
 - `invalid_list`: an entry lacks `agent`, `purpose` or `when`; fix it and call again.

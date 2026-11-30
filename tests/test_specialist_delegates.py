@@ -146,6 +146,8 @@ async def test_the_configurator_cannot_write_the_list_by_hand() -> None:
          "tool_input": {"file_path": f"/config/specialists/{SLUG}/delegates.yaml"}},
         None, {})
     assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
+    # the refusal names the tool that sets the list
+    assert "specialist_set_delegates" in out["hookSpecificOutput"]["permissionDecisionReason"]
 
 
 # --- the tool ---------------------------------------------------------------

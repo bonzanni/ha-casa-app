@@ -32,7 +32,10 @@
    `recipes/delegate/unwire.md` (do NOT run its commit or answer — steps 5–6 below
    do that once). Remove it from every other specialist's list step 1 found too, with
    `specialist_set_delegates` as `recipes/delegate/unwire.md` describes: that list minus the
-   removed specialist, or an empty list if it was the last entry.
+   removed specialist, or an empty list if it was the last entry. A disabled specialist's
+   list cannot be changed now (the tool answers `not_a_specialist`): leave it, and name it in
+   your answer in plain words, e.g. "Fido still has Alex on its list; that is cleaned up when
+   Fido is enabled again or its list is next set."
 4. If the result of step 2 carries `plugin_data_note` (it does whenever step 2 cascaded
    owned plugins out) — on ANY outcome, including an `ok:false` result that
    carries no `state` at all — report it to the operator verbatim with the list in

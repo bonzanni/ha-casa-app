@@ -1228,7 +1228,8 @@ def main_compaction_matcher():
 _MANAGED_ROUTE_SPECIALISTS = (
     "Specialists: use specialist_install_inspect / specialist_install_commit, "
     "specialist_upgrade, specialist_rollback, specialist_uninstall "
-    "(doctrine/recipes/specialist/)."
+    "(doctrine/recipes/specialist/); a specialist's delegates.yaml: "
+    "specialist_set_delegates."
 )
 _MANAGED_ROUTE_PLUGINS = (
     "Plugins: use plugin_add / plugin_update / plugin_assign / "

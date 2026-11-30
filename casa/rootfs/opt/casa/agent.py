@@ -4653,8 +4653,8 @@ class Agent:
 
         The surface is the specialist's, exactly as its tasks get it: the
         options come from ``tools._build_specialist_options`` (its inbox, its
-        ``start_job`` and hand-off grants, its plugins under its own profile
-        and protected-call authorization), built from THIS agent's resolved
+        ``start_job``, guest, stop-work and ``send_message`` grants, its
+        plugins under its own profile and protected-call authorization), built from THIS agent's resolved
         plugin snapshot so the binding a verify reads is the one the session
         loads. Nothing of the resident's builder applies: no compiled-bundle
         projection, no ``<delegates>`` or ``<jobs>`` block, no resident write

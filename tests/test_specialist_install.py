@@ -2755,7 +2755,12 @@ def test_the_install_answer_says_who_can_ask_the_new_specialist() -> None:
     one line each, in plain words."""
     install = _recipe("specialist/install.md")
     assert ("e.g. \"I installed Alex <version> from <repo>. Ellen and Fido can ask Alex. "
-            "The Judge and Gary cannot ask Alex.") in install
+            "The Judge, Tina and Gary cannot ask Alex.") in install
+    assert ("The names there are only an example: use the agents actually installed."
+            ) in install
+    assert "Name every other installed agent on one of the two lines." in install
+    # a chat not set up yet is a state that changes by itself, not a fact for good
+    assert ("one whose chat is not set up yet asks nobody until its chat is set up") in install
     assert ("After what you installed, say who can ask the new specialist and who cannot, "
             "one line each, by the names the agents go by.") in install
     assert "End with at most ONE question" in install
@@ -2779,3 +2784,12 @@ def test_the_uninstall_removes_the_specialist_from_every_list() -> None:
     unwire = _recipe("delegate/unwire.md")
     assert ("call `specialist_set_delegates(slug=<slug>, delegates=[...])` with every entry "
             "but the one you remove") in unwire
+    # the subroutine reader is not told to skip the specialists' lists
+    assert ("do ONLY the edit steps above (the `delegates.yaml` edit, and a specialist's "
+            "list where the calling recipe asks for it)") in unwire
+    assert "do ONLY the `delegates.yaml` edit above" not in unwire
+    # a disabled specialist's list is refused by the tool; the operator is told
+    assert ("A disabled specialist's list cannot be changed now (the tool answers "
+            "`not_a_specialist`): leave it, and name it in your answer in plain words") in uninstall
+    assert ("a disabled specialist's list cannot be changed until it is enabled again."
+            ) in _recipe("delegate/wire.md")

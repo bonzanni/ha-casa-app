@@ -23,8 +23,9 @@ reloads that specialist itself; its refusals are in `recipes/delegate/wire.md`.
 ## Finishing — depends on HOW you got here
 
 **As a SUBROUTINE of a larger recipe** (e.g. `specialist/uninstall.md` step 1
-sends you here to unwire before removing the specialist): do ONLY the
-`delegates.yaml` edit above, then RETURN to the calling recipe. Do NOT commit
+sends you here to unwire before removing the specialist): do ONLY the edit
+steps above (the `delegates.yaml` edit, and a specialist's list where the
+calling recipe asks for it), then RETURN to the calling recipe. Do NOT commit
 or answer here — the calling recipe does one commit and one answer for the
 whole operation. Ending your run here would stop the uninstall half-way.
 

@@ -252,7 +252,7 @@ GRANTS = GrantStore()
 # call to the approval's own continuation. In-process and advisory (a restart
 # loses it along with every grant); capped because a delegation that returned
 # in time never produces a notification to take its entry.
-# #1626: one hand-off may raise several cards, so each delegation keeps the
+# #1626: one delegation may raise several cards, so each delegation keeps the
 # request ids of the challenges it awaits; a card that is not shown takes back
 # only its own, and the delegation awaits approval while any is left.
 _AWAITING_APPROVAL_CAP = 256
