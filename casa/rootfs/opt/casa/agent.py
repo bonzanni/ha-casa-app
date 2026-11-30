@@ -95,7 +95,6 @@ from sdk_client_pool import (
     PoolClosing,
     PoolUnavailable,
     SdkClientPool,
-    stop_asked,
 )
 from retry import RETRY_KINDS, _env_int, retry_sdk_call
 from tokens import (
@@ -3177,10 +3176,11 @@ class Agent:
                 # the gate and before anything of the turn is made.
                 if carry_on and not self._carry_on_due(msg.channel, channel_key):
                     return None
-                # A stop asked for this turn while it waited for its session,
-                # in no pool yet: it ends here, a turn stopped before it
-                # wrote anything, with no client and nothing written.
-                if stop_asked(scope.stop_key):
+                # Stop was pressed on this turn's draft while it waited for
+                # its session, in no pool yet: it ends here, a turn stopped
+                # before it wrote anything, with no client and nothing
+                # written. The mark is read here and nowhere else.
+                if scope.stop_pressed:
                     logger.info("turn stopped where it waited for its session "
                                 "(role=%s)", self.config.role)
                     report["stopped"] = True
@@ -3402,9 +3402,6 @@ class Agent:
 
             return response_text or None
         finally:
-            # A stop that was asked for this turn and found it in no pool is
-            # not kept past the turn.
-            stop_asked(scope.stop_key)
             if carry_on:
                 # This line has run, ended early or failed: a later loss of
                 # the main's work may ask it again.

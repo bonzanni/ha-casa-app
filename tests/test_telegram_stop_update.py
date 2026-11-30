@@ -87,8 +87,9 @@ own_voice.intake = intake
 
 
 class Scope:
-    """What the context of a turn carries of its scope, for a draft."""
+    """What a draft reads and marks of the scope its turn's context carries."""
     stop_key = "k1"
+    stop_pressed = False
 
 
 def stop_update(draft_id, chat=CHAT):
@@ -157,6 +158,7 @@ async def stop(bot, draft=str, chat=CHAT, offset=0):
     del called[:]
     await deliver(ch, stop_update(draft(draft_id + offset), chat))
     return {"carried": type(draft_id).__name__, "ended": stream.ended,
+            "marked": stream.scope.stop_pressed,
             "interrupts": list(interrupts), "streams": len(ch._streams),
             "handled": handled, "offered": list(offered),
             "sent": [name for name in called if name in _TEXT_CALLS]}
@@ -192,7 +194,8 @@ async def failing_interrupt():
         sdk_client_pool.interrupt_turns = interrupt_turns
         logging.getLogger("channels.telegram").removeHandler(handler)
         await ch.stop()
-    return {"raised": raised, "ended": stream.ended, "logged": logged}
+    return {"raised": raised, "ended": stream.ended, "logged": logged,
+            "marked": stream.scope.stop_pressed}
 
 
 SCENARIOS = {
@@ -251,6 +254,7 @@ def test_stop_ends_the_stream_and_asks_by_the_drafts_stop_key(ran, bot):
     # once, with the stop key of the turn the draft was opened for, which is
     # not the turn's correlation id ("c1")
     assert got["interrupts"] == ["k1"]
+    assert got["marked"] is True                # and the press is marked on that turn's scope
     assert got["streams"] == 0
     assert got["handled"] == []                 # it is nobody's message
     assert got["sent"] == []                    # nothing is sent to the chat
@@ -272,14 +276,14 @@ def test_stop_matches_a_string_draft_id_against_an_int(ran):
 def test_stop_for_an_unknown_draft_is_ignored(ran):
     got = _scenario(ran, "stop:unknown-draft")
     assert got["ended"] is False
-    assert got["interrupts"] == []
+    assert got["interrupts"] == [] and got["marked"] is False
     assert got["streams"] == 1
 
 
 def test_stop_from_another_chat_is_ignored(ran):
     got = _scenario(ran, "stop:another-chat")
     assert got["ended"] is False
-    assert got["interrupts"] == []
+    assert got["interrupts"] == [] and got["marked"] is False
     assert got["streams"] == 1
 
 
@@ -302,6 +306,9 @@ def test_a_failing_interrupt_does_not_raise(ran):
     assert got["raised"] is None
     assert got["ended"] is True
     assert got["logged"] == ["ERROR"]
+    # the press was marked on the turn's scope before the pool was asked: a
+    # turn that still waits for its session ends there all the same
+    assert got["marked"] is True
 
 
 @pytest.mark.parametrize("reached", [1, 0])
@@ -327,7 +334,8 @@ async def test_a_press_is_logged_with_its_cid_and_the_turns_reached(
         await ch._on_stop_update(press)
 
     assert ch._streams == {}
-    # a draft opened with no turn scope asks by the correlation id
+    # a draft opened with no turn scope has nothing to mark, and asks the
+    # pool by the correlation id
     assert asked_with == ["c1"]
     assert [(r.levelname, r.getMessage()) for r in caplog.records
             if r.name == "channels.telegram"] == [
@@ -436,6 +444,7 @@ async def test_stop_reaches_a_message_that_still_waits_for_its_session(home):
 
     await _press_stop(alex)
     assert alex.ep._streams == {}
+    assert msg.context["_turn_scope"].stop_pressed is True      # marked on his turn itself
     alex.sdk.feed(result())
     await alex.finished()                           # the line's turn
     ended = asyncio.ensure_future(alex.finished())
@@ -455,12 +464,42 @@ async def test_stop_reaches_a_message_that_still_waits_for_its_session(home):
     assert len(alex.sdk.last.written) == 2
 
 
+async def test_a_stopped_message_that_waits_ends_unwritten_whatever_is_pressed_meanwhile(home):
+    """The press is marked on the turn itself. Nothing counts the presses
+    that come after it or reads a clock: his message ends unwritten when it
+    reaches its session, however many other stops were asked meanwhile."""
+    import asyncio
+
+    alex = home.alex
+    await home.bus.send(note_message(alex.identity, "Ellen left a file for you."))
+    u = await alex.sdk.wrote()
+    alex.sdk.feed(init(), echo(u), text("Noted."))
+    await alex.sdk.read()
+    msg = his("what is the total?", alex)
+    await home.bus.send(msg)
+    await until(lambda: len(alex.ep._streams) == 1
+                and session_gate._SESSION_GATES[alex.key][1] == 2)
+
+    await _press_stop(alex)
+    # a hundred other presses, none of which finds a turn in a pool
+    for n in range(100):
+        assert await sdk_client_pool.interrupt_turns(f"another-turn-{n}") == 0
+
+    alex.sdk.feed(result())
+    await alex.finished()                           # the line's turn
+    ended = asyncio.ensure_future(alex.finished())
+    await until(lambda: ended.done() or len(alex.sdk.last.written) == 2)
+    assert len(alex.sdk.last.written) == 1          # nothing of his was written
+    assert await ended is msg
+    assert said(alex.bot) == []
+
+
 async def test_a_press_for_a_draft_whose_turn_has_ended_stops_no_later_turn(home):
-    """A stop is kept by the stop key of the turn it was asked for, and a
-    press reaches the pool only for a draft the channel is writing. A turn's
-    end takes its draft off the channel, so a late press asks for nothing;
-    and every turn has a stop key of its own, so his next turn is not one a
-    stop was ever asked for."""
+    """A press is acted on only for a draft the channel is writing. A turn's
+    end takes its draft off the channel, so a late press marks nothing and
+    asks the pool nothing; and the mark is on a turn's own scope, so his next
+    turn, even under the same correlation id, is not one Stop was pressed
+    on."""
     alex = home.alex
     msg = his("hello", alex)
     await home.bus.send(msg)
@@ -471,37 +510,72 @@ async def test_a_press_for_a_draft_whose_turn_has_ended_stops_no_later_turn(home
 
     await _press_stop(alex, draft_id)
 
-    assert msg.context["_turn_scope"].stop_key not in sdk_client_pool._stops_asked
+    assert msg.context["_turn_scope"].stop_pressed is False
     later = his("and now?", alex)
-    later.context["cid"] = msg.context["cid"]       # even under the same correlation id
+    later.context["cid"] = msg.context["cid"]
     await home.bus.send(later)
     u = await alex.sdk.wrote()
     alex.sdk.feed(init(), echo(u), text("It is 42."), result())
     await alex.finished()
-    assert later.context["_turn_scope"].stop_key != msg.context["_turn_scope"].stop_key
+    assert later.context["_turn_scope"] is not msg.context["_turn_scope"]
+    assert later.context["_turn_scope"].stop_pressed is False
     assert said(alex.bot) == ["hi", "It is 42."]
 
 
-async def test_a_stop_kept_for_a_turn_does_not_outlive_it(home):
-    """A stop that found its turn in no pool, and that the turn did not take
-    (its session was connecting, past the wait for it), goes when the turn
-    ends."""
+@pytest.mark.parametrize("pressed", ["while its session connects", "while it is answered",
+                                     "after its result was read"])
+async def test_the_mark_on_a_turn_that_has_its_session_changes_nothing_later(home, pressed):
+    """The mark is read once: where a turn takes its session, before
+    anything of it is made. Set on a turn that is past that point, it is
+    never read: the turn ends as the press left it (connecting: the pool has
+    no turn in flight to stop; answering: interrupted, its words so far
+    delivered; its result already read: too late, the reply stands), and his
+    next message is answered."""
     import asyncio
 
     alex = home.alex
-    alex.sdk.connect_gate = asyncio.Event()
+    if pressed == "while its session connects":
+        alex.sdk.connect_gate = asyncio.Event()
     msg = his("hello", alex)
     await home.bus.send(msg)
-    await until(lambda: len(alex.sdk.clients) == 1 and len(alex.ep._streams) == 1)
-    stop_key = msg.context["_turn_scope"].stop_key
-    await _press_stop(alex)
-    assert stop_key in sdk_client_pool._stops_asked     # no pool ran the turn yet
-    alex.sdk.connect_gate.set()
-    u = await alex.sdk.wrote()
-    alex.sdk.feed(init(), echo(u), text("hi"), result())
+    if pressed == "while its session connects":
+        await until(lambda: len(alex.sdk.clients) == 1 and len(alex.ep._streams) == 1)
+        await _press_stop(alex)
+        alex.sdk.connect_gate.set()
+        u = await alex.sdk.wrote()
+        alex.sdk.feed(init(), echo(u), text("hi"), result())
+        reply, interrupts, stopped = "hi", 0, False
+    elif pressed == "while it is answered":
+        u = await alex.sdk.wrote()
+        alex.sdk.feed(init(), echo(u), text("so"))
+        await alex.sdk.read()
+        alex.sdk.last.on_interrupt = lambda: alex.sdk.feed(text("far"), interrupted_result())
+        await _press_stop(alex)
+        reply, interrupts, stopped = "so\n\nfar", 1, True
+    else:
+        u = await alex.sdk.wrote()
+        at_the_result, go_on = asyncio.Event(), asyncio.Event()
+        tell = alex.entry()._on_fact
+
+        async def held(frame, cost, casa):
+            if type(frame).__name__ == "ResultMessage":
+                at_the_result.set()
+                await go_on.wait()
+            await tell(frame, cost, casa)
+        alex.entry()._on_fact = held
+        alex.sdk.feed(init(), echo(u), text("hi"), result())
+        await asyncio.wait_for(at_the_result.wait(), 5.0)
+        await _press_stop(alex)
+        go_on.set()
+        reply, interrupts, stopped = "hi", 0, False
     await alex.finished()
-    assert stop_key not in sdk_client_pool._stops_asked
-    assert said(alex.bot) == ["hi"]
+
+    assert msg.context["_turn_scope"].stop_pressed is True
+    assert alex.sdk.last.interrupts == interrupts and alex.entry().stopped is stopped
+    assert said(alex.bot) == [reply]
+    assert len(alex.sdk.last.written) == 1
+    await his_turn(home, alex, "and now?", says="It is 42.")
+    assert said(alex.bot) == [reply, "It is 42."]
 
 
 # --- two turns under one correlation id ------------------------------------------------------
@@ -516,7 +590,8 @@ def _two_under_one_id(side):
     return first, second
 
 
-async def test_stop_on_the_second_of_two_waiting_turns_under_one_id_ends_the_second(home):
+@pytest.mark.parametrize("pressed", ["the first", "the second"])
+async def test_stop_on_one_of_two_waiting_turns_under_one_id_ends_that_one(home, pressed):
     alex = home.alex
     await home.bus.send(note_message(alex.identity, "Ellen left a file for you."))
     u = await alex.sdk.wrote()
@@ -533,18 +608,22 @@ async def test_stop_on_the_second_of_two_waiting_turns_under_one_id_ends_the_sec
     await until(lambda: len(alex.ep._streams) == 2
                 and session_gate._SESSION_GATES[alex.key][1] == 3)
     [second_draft] = [draft for draft in alex.ep._streams if draft != first_draft]
+    stopped, other = (first, second) if pressed == "the first" else (second, first)
 
-    await _press_stop(alex, second_draft)
+    await _press_stop(alex, first_draft if stopped is first else second_draft)
+    # the press is marked on the scope of the turn whose draft it was
+    assert stopped.context["_turn_scope"].stop_pressed is True
+    assert other.context["_turn_scope"].stop_pressed is False
     alex.sdk.feed(result())
-    assert await alex.finished() is not first       # the line's turn
+    assert await alex.finished() not in (first, second)     # the line's turn
 
-    # the first is written and answered; the second ends where it waited
+    # the other one is written and answered; the stopped one ends where it waited
     u = await alex.sdk.wrote()
-    assert alex.sdk.prompt().endswith("the first report")
-    alex.sdk.feed(init(), echo(u), text("The first is done."), result())
+    assert alex.sdk.prompt().endswith(str(other.content))
+    alex.sdk.feed(init(), echo(u), text("That one is done."), result())
     ended = [await alex.finished(), await alex.finished()]      # in either order
     assert first in ended and second in ended
-    assert said(alex.bot) == ["The first is done."]
+    assert said(alex.bot) == ["That one is done."]
     assert len(alex.sdk.last.written) == 2
 
 
@@ -563,6 +642,8 @@ async def test_stop_on_a_waiting_turn_leaves_the_running_one_under_the_same_id(h
 
     await _press_stop(alex, waiting_draft)
     await settle()
+    assert waiting.context["_turn_scope"].stop_pressed is True
+    assert running.context["_turn_scope"].stop_pressed is False
 
     # the reply under way goes on to its end, and the waiting one is never written
     assert alex.sdk.last.interrupts == 0 and alex.entry().stopped is False

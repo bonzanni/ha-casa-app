@@ -36,16 +36,19 @@ class DraftTooLong(Exception):
 
 class DraftStream:
     def __init__(self, *, send: Callable[[Any], Awaitable[float | None]],
-                 cid: str | None, stop_key: str | None = None,
+                 cid: str | None, scope: Any = None,
                  on_end: Callable[[], None] = lambda: None,
                  interval: float = 0.6, keepalive: float = 10.0,
                  idle_limit: float = 600.0,
                  clock: Callable[[], float] = time.monotonic,
                  sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> None:
         self.cid = cid
-        #: what a Stop pressed on this draft finds its turn by: the turn's
-        #: own stop key, or its correlation id when it has none
-        self.stop_key = stop_key or cid
+        #: the scope of the turn this draft was opened for, when it was
+        #: opened for one: a Stop pressed on the draft is marked on it
+        self.scope = scope
+        #: what a Stop pressed on this draft finds its turn by in a pool:
+        #: that scope's stop key, or the correlation id with no scope
+        self.stop_key = getattr(scope, "stop_key", None) or cid
         self.ended = False
         self._send = send
         self._on_end = on_end

@@ -404,12 +404,11 @@ async def test_pool_turn_result_reports_stopped(mk_pool):
     assert client.disconnects == 0
 
 
-# --- a stop asked for a turn that no pool holds yet ------------------------------------------
+# --- which turn a stop is for ----------------------------------------------------------------
 #
 # A turn is found by its stop key: the one it was started with, or its
-# correlation id when it was given none. A message that waits for its session
-# is in no pool: a stop asked for it is kept, by that key, until its turn asks
-# whether it was.
+# correlation id when it was given none. The pool looks among the turns in
+# flight and keeps nothing: a turn that is in no pool yet is not its to stop.
 
 async def test_a_turn_started_with_a_stop_key_is_found_by_it_alone(mk_pool):
     """Two turns under one correlation id, each with a stop key of its own."""
@@ -432,92 +431,18 @@ async def test_a_turn_started_with_a_stop_key_is_found_by_it_alone(mk_pool):
     assert (await asyncio.wait_for(turn_one, timeout=1)).stopped is False
 
 
-@pytest.fixture
-def stops(monkeypatch):
-    """No stop is kept; the clock they are kept by is the test's to move."""
-    import sdk_client_pool
+async def test_a_stop_that_finds_no_turn_is_kept_nowhere(mk_pool):
+    """Asked before the turn it names is in a pool, a stop does nothing to
+    that turn when it gets there: the pool holds no stop for later."""
+    from sdk_client_pool import interrupt_turns
 
-    clock = [1000.0]
-    monkeypatch.setattr(sdk_client_pool, "_stops_asked", {})
-    monkeypatch.setattr(sdk_client_pool, "_monotonic", lambda: clock[0])
-    return clock
-
-
-async def test_a_stop_that_finds_no_turn_is_kept_and_answered_once(stops):
-    from sdk_client_pool import interrupt_turns, stop_asked
-
-    assert await interrupt_turns("k-waiting") == 0      # it returns what it did before
-
-    assert stop_asked("k-other") is False
-    assert stop_asked("k-waiting") is True
-    assert stop_asked("k-waiting") is False             # the answer took it out
-
-
-async def test_no_stop_is_kept_without_a_key(stops):
-    import sdk_client_pool
-    from sdk_client_pool import interrupt_turns, stop_asked
-
+    assert await interrupt_turns("k-early") == 0
     for no_key in ("", "-"):
         assert await interrupt_turns(no_key) == 0
-        assert stop_asked(no_key) is False
-    assert sdk_client_pool._stops_asked == {}
 
-
-async def test_a_stop_that_found_its_turn_is_not_kept(mk_pool, stops):
-    import sdk_client_pool
-    from sdk_client_pool import interrupt_turns, stop_asked
-
-    # found and stopped
-    client, late = StoppableClient(), StoppableClient()
-    pool = mk_pool(client, late)
-    turn = await _start_pool_turn(pool, client, "telegram-1", "stop-a")
-    assert await interrupt_turns("stop-a") == 1
-    await asyncio.wait_for(turn, timeout=1)
-    assert stop_asked("stop-a") is False
-
-    # found, and refused because its result had already come: 0 turns were
-    # asked to stop, and the stop is still not kept
-    late.script = [[_mk_assistant("done"), _mk_result("sid-1")]]
-    at_result, release = asyncio.Event(), asyncio.Event()
-
-    async def on_message(message):
-        if isinstance(message, _SDKResultMessage):
-            at_result.set()
-            await release.wait()
-
-    turn = asyncio.create_task(pool.turn(
-        channel_key="telegram-1", channel="telegram", prompt="next", origin={},
-        cid="stop-b", build_options=_build_options, on_message=on_message))
-    await asyncio.wait_for(at_result.wait(), timeout=1)
-    assert await interrupt_turns("stop-b") == 0
-    release.set()
-    await asyncio.wait_for(turn, timeout=1)
-    assert sdk_client_pool._stops_asked == {}
-
-
-async def test_a_kept_stop_is_dropped_when_it_is_old(stops):
-    import sdk_client_pool
-    from sdk_client_pool import interrupt_turns, stop_asked
-
-    assert sdk_client_pool.STOPS_ASKED_MAX_AGE_S == 1800.0
-    await interrupt_turns("k-old")
-    stops[0] += 1799.0
-    await interrupt_turns("k-new")
-    stops[0] += 2.0                                     # 1801 s and 2 s
-
-    assert stop_asked("k-old") is False
-    assert stop_asked("k-new") is True
-    assert sdk_client_pool._stops_asked == {}           # asking took the old one out too
-
-
-async def test_no_more_stops_are_kept_than_the_cap(stops):
-    import sdk_client_pool
-    from sdk_client_pool import interrupt_turns, stop_asked
-
-    assert sdk_client_pool.STOPS_ASKED_CAP == 64
-    for n in range(66):
-        await interrupt_turns(f"k-{n}")
-
-    assert len(sdk_client_pool._stops_asked) == 64
-    # the two asked first made room
-    assert [stop_asked(f"k-{n}") for n in (0, 1, 2, 65)] == [False, False, True, True]
+    client = StoppableClient()
+    pool = mk_pool(client)
+    turn = await _start_pool_turn(pool, client, "telegram-1", "c1", stop_key="k-early")
+    assert pool._entries["telegram-1"].stopped is False and client.interrupts == 0
+    client.feed(_mk_result("sid-1"))
+    assert (await asyncio.wait_for(turn, timeout=1)).stopped is False

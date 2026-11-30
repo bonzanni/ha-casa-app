@@ -539,6 +539,11 @@ class TurnScope:
     # Nothing but Stop reads it.
     stop_key: str = field(default_factory=lambda: secrets.token_hex(8),
                           compare=False)
+    # Stop was pressed on this turn's draft: set by the channel at the
+    # press, on the scope the draft was opened for. Read once, where the
+    # turn takes its session and before anything of it is made: a turn
+    # that was still waiting then ends there, unwritten.
+    stop_pressed: bool = field(default=False, compare=False)
 
     # -- minting ------------------------------------------------------------
 

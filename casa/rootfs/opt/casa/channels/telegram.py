@@ -5846,17 +5846,16 @@ class TelegramChannel(Channel):
         # (captured once — the context is fixed for this callback's turn).
         _lease_cid = context.get("cid")
         _lease_cid = _lease_cid if isinstance(_lease_cid, str) and _lease_cid else None
-        # What a Stop on this draft finds its turn by: the stop key of the
-        # turn's scope, which the context of a turn carries.
-        stop_key = getattr(context.get("_turn_scope"), "stop_key", None)
         draft_id = secrets.randbelow(2**31 - 2) + 1
         key = str(draft_id)
 
         async def _send(text: Any) -> float | None:
             return await self._send_draft(target_chat, draft_id, text)
 
+        # The draft keeps the scope of the turn it is opened for, which the
+        # context of a turn carries: a Stop pressed on it is marked there.
         stream = self._new_draft_stream(
-            send=_send, cid=_lease_cid, stop_key=stop_key,
+            send=_send, cid=_lease_cid, scope=context.get("_turn_scope"),
             on_end=lambda: self._streams.pop(key, None))
         self._streams[key] = (target_chat, stream)
         # The draft is there from the start of the turn, empty, so Stop can
@@ -5919,10 +5918,13 @@ class TelegramChannel(Channel):
             int(target_chat), draft_id, text, can_stop=True, keep_on_stop=True)
 
     async def _on_stop_update(self, update: Any, _context: Any = None) -> None:
-        """Stop was pressed on a draft: end that draft's stream and ask the
-        turn it was opened for to stop, by the stop key the draft carries.
-        The turn then ends as it always does, and what it wrote so far is
-        delivered as an ordinary message.
+        """Stop was pressed on a draft: end that draft's stream, mark the
+        press on the scope of the turn the draft was opened for, and ask the
+        pool to stop that turn if it is in flight there, by the stop key the
+        draft carries. A turn in flight then ends as it always does, and
+        what it wrote so far is delivered as an ordinary message; a turn
+        that still waits for its session reads the mark when it gets there.
+        A draft opened for no scope has nothing to mark.
 
         The library has no field for this update; its payload — the chat and
         the draft's id, which arrives as text — is among the update's
@@ -5940,6 +5942,8 @@ class TelegramChannel(Channel):
         stream = entry[1]
         try:
             stream.end()
+            if stream.scope is not None:
+                stream.scope.stop_pressed = True
             asked = await sdk_client_pool.interrupt_turns(stream.stop_key)
             # 0 is a press that reached no turn.
             logger.info("Stop pressed on a draft (cid=%s): turns interrupted=%d",

@@ -63,8 +63,8 @@ one. Those replies arrive whole.
 handler group of its own (`TelegramChannel._on_stop_update`) reads it from the update's
 unparsed fields. The draft id is matched as text, whichever form it arrives in, against the
 drafts the channel is writing now. Every turn has a stop key of its own, a random token made
-with its scope (`TurnScope.stop_key`): the draft opened for the turn carries it and the pool
-runs the turn under it, so a Stop is for the turn whose draft was pressed, also when several
+with its scope (`TurnScope.stop_key`): the draft opened for the turn keeps that scope and the
+pool runs the turn under its key, so a Stop is for the turn whose draft was pressed, also when several
 turns share one correlation id (the reports of two jobs started from one request). The
 matched stream is ended and `sdk_client_pool.interrupt_turns` asks the pooled turn in flight
 under the draft's stop key to stop. Nothing is cancelled: the CLI ends the turn with the text written so
@@ -74,9 +74,11 @@ no confirmation line. An approval card, a background job or a browsing request t
 already started keeps running, each with its own way to end; a synchronous delegation in
 flight ends because the SDK cancels the parent's tool call and the delegation's own cancel
 path cancels the child. A message that still waits for its session, behind another turn of
-the same conversation, is in no pool: the stop is kept by that turn's stop key
-(`sdk_client_pool.stop_asked`), and when the turn reaches the session it ends there
-(`Agent._process`), with nothing written, no client and no reply, reporting `stopped`. In a
+the same conversation, is in no pool, and the pool keeps nothing for it. The press is marked
+on the scope of the turn the draft was opened for (`TurnScope.stop_pressed`), whether or not
+the pool finds a turn. A turn reads its mark once, when it takes its session and before
+anything of it is made (`Agent._process`): one that was still waiting ends there, with
+nothing written, no client and no reply, reporting `stopped`, however long it waited. In a
 role's main the stop reaches only the turn Casa is running there,
 and Casa relies on the pinned CLI ending, at an interrupt, every helper alive in the session:
 the agent is then told, with a line of Casa's, which of them the Stop ended
@@ -99,17 +101,17 @@ for one message is split into several by the ordinary send, as any reply is.
 The live drafts are keyed by draft id, each with its target chat; an entry lives from the
 callback being made until its stream ends, so a press on a finished draft finds nothing. A
 press that is acted on leaves one log line with the correlation id and the number of turns
-interrupted, 0 when it reached none. A failure while stopping is logged and leaves the turn
-running.
+interrupted, 0 when it reached none. A failure while asking the pool is logged and leaves a
+turn in flight running; the press is marked on the turn's scope before the pool is asked.
 
 What it does not cover: a turn `interrupt_turns` cannot reach — the press ends the draft and
 the reply arrives whole when the turn finishes. `interrupt_turns` reaches a turn on a client a pool holds: one in its map,
 or one an invalidation or the pool's own close has taken out of the map and is waiting on. It
 does not reach a turn that runs outside the pool, nor one whose client a reset of its
 conversation (`SdkClientPool.close_key`) or an eviction took out of the map while the turn
-ran, nor one whose session is still connecting. A stop kept for a turn that waits stops it
-only within `STOPS_ASKED_MAX_AGE_S` (30 minutes) of the press; at most `STOPS_ASKED_CAP` (64)
-are kept, and none past the end of the turn it was asked for.
+ran, nor one whose session is still connecting: that turn has read its mark already. A draft
+opened with no turn scope in its context has nothing to mark, and only asks the pool, by its
+correlation id.
 
 **INV-TURN-016**: A turn whose winning attempt was stopped through `interrupt_turns` delivers what it wrote as its reply; when it wrote nothing it ends in silence — never Casa's line for a silence after consumed retries — and records no verdict on the health of the session it resumed.
 

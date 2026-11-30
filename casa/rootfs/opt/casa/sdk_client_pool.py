@@ -2126,33 +2126,6 @@ class SdkClientPool:
             )
 
 
-#: The stops asked for a turn that no pool held: the turn's stop key, and
-#: when the stop was asked. At most :data:`STOPS_ASKED_CAP` are kept, the
-#: one asked first making room, and one older than
-#: :data:`STOPS_ASKED_MAX_AGE_S` stops nothing.
-STOPS_ASKED_CAP = 64
-STOPS_ASKED_MAX_AGE_S = 1800.0
-_stops_asked: dict[str, float] = {}
-_monotonic = time.monotonic
-
-
-def _keep_stop(stop_key: str) -> None:
-    """Keep the stop asked for the turn *stop_key* names, the newest last,
-    and drop the oldest beyond the cap."""
-    _stops_asked.pop(stop_key, None)
-    _stops_asked[stop_key] = _monotonic()
-    while len(_stops_asked) > STOPS_ASKED_CAP:
-        del _stops_asked[next(iter(_stops_asked))]
-
-
-def stop_asked(stop_key: str) -> bool:
-    """Was a stop asked for the turn *stop_key* names while no pool held it,
-    and not longer ago than :data:`STOPS_ASKED_MAX_AGE_S`? Answered once: the
-    stop is taken out, whatever the answer."""
-    at = _stops_asked.pop(stop_key, None)
-    return at is not None and _monotonic() - at <= STOPS_ASKED_MAX_AGE_S
-
-
 async def interrupt_turns(stop_key: str) -> int:
     """Interrupt every pooled turn in flight under ``stop_key``, in any
     agent's pool; return how many were asked to stop.
@@ -2170,10 +2143,9 @@ async def interrupt_turns(stop_key: str) -> int:
     once and then waits for the turn it is running, and that turn is stopped
     like any other.
 
-    When no pooled turn is in flight under ``stop_key``, the stop is kept for
-    the turn that has it: a message still waiting for its session is in no
-    pool yet, and its turn asks :func:`stop_asked` when it reaches the
-    session."""
+    Nothing is kept: a turn that is in no pool yet (a message still waiting
+    for its session) is not found here, and whoever asks marks the stop on
+    that turn itself (``TurnScope.stop_pressed``)."""
     if not stop_key or stop_key == "-":
         return 0
     # Keyed by entry, so one that is found in both places is asked once.
@@ -2182,8 +2154,6 @@ async def interrupt_turns(stop_key: str) -> int:
         for entry in (*pool._entries.values(), *pool._draining):
             if entry.state == "in_turn" and entry.turn_stop_key == stop_key:
                 running[entry] = None
-    if not running:
-        _keep_stop(stop_key)
     asked = 0
     for entry in running:
         if await entry.interrupt_turn():

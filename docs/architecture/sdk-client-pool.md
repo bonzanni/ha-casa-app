@@ -106,11 +106,9 @@ module-level `interrupt_turns(stop_key)` asks every pooled turn in flight under
 that key, in any agent's pool — on a client in the pool's map, or on one an
 invalidation or the pool's close has taken out of the map and is waiting on; an empty key or
 the `-` placeholder matches nothing, and a turn that built its own client outside the pool is
-out of its reach, as is one whose client a reset or an eviction took out of the map. A stop
-that finds no pooled turn under its key is kept for the turn that has it, within two bounds
-(`STOPS_ASKED_CAP`, `STOPS_ASKED_MAX_AGE_S`), and `stop_asked(stop_key)` answers for it once: a
-turn asks when it reaches its session, and drops what is left when it ends. Who
-calls it, and what a stopped turn delivers, is
+out of its reach, as is one whose client a reset or an eviction took out of the map. It
+keeps nothing: a stop for a turn that is in no pool yet is marked on that turn's scope by
+whoever asks. Who calls it, and what a stopped turn delivers, is
 [`telegram-reply-drafts.md`](telegram-reply-drafts.md). In a role's main a stop reaches only
 the turn Casa is running there, and a turn the SDK starts by itself that ends in an error
 result leaves the client as it is ([`role-trees.md`](role-trees.md)).

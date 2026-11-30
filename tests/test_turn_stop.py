@@ -830,10 +830,11 @@ async def test_stop_reaches_a_message_that_waits_behind_an_earlier_one(
     turns = bus.queues[target]
     dispatch = asyncio.create_task(bus.run_agent_loop(target))
     try:
-        await bus.send(message("c-first"))
+        first, second = message("c-first"), message("c-second")
+        await bus.send(first)
         await until(lambda: clients and clients[0].in_flight.is_set())
         assert agent._pool._entries[_KEY].is_main is False
-        await bus.send(message("c-second"))
+        await bus.send(second)
         await until(lambda: len(ch._streams) == 2
                     and session_gate._SESSION_GATES[_KEY][1] == 2)
 
@@ -845,6 +846,9 @@ async def test_stop_reaches_a_message_that_waits_behind_an_earlier_one(
                 "chat": {"id": int(chat), "type": "private"},
                 "draft_id": draft_id}}))
         assert clients[0].interrupts == 0           # the earlier reply goes on
+        # the press is marked on the second message's own turn
+        assert second.context["_turn_scope"].stop_pressed is True
+        assert first.context["_turn_scope"].stop_pressed is False
 
         release.set()
         await asyncio.wait_for(turns.join(), timeout=5)
