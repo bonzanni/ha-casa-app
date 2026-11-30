@@ -110,7 +110,7 @@
 
 - doc: manifest.d/architecture-browser-core.yaml
   kind: meta
-  summary: Manifest shard — the plugin operator-call, continuation and Stop documents and the retired specialist hand-off document, born in their own shard because the S and plugin-M-R shards stand near the index ceiling.
+  summary: Manifest shard — the plugin operator-call, continuation and Stop documents, born in their own shard because the S and plugin-M-R shards stand near the index ceiling.
 
 - doc: manifest.d/architecture-t-z.yaml
   kind: meta
