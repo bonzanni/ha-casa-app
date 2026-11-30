@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-25
+last_reviewed: 2026-11-30
 ---
 
 # Turn faults: retry, cancellation and classified errors
@@ -129,7 +129,9 @@ that failed *and* no registration has landed since this attempt's snapshot: each
 registration stamps a process-local generation the decision captures, so even a concurrent
 turn that successfully re-resumed the *same* id keeps its registration (and its save-time
 retention). The retry resumes whatever survives — and the turn re-enters the normal fresh
-retry policy — up to the standard attempt limit, not a single extra try.
+retry policy — up to the standard attempt limit, not a single extra try. A line asking a
+role's main to carry on is the exception: it is not retried, and ends with the stored session
+left as it is (INV-TREE-006 in [`role-trees.md`](role-trees.md)).
 
 **The pool cannot serve the turn.** It raises, and the turn creates its own client for this
 turn only. The two failures compose: a stale session id hit on that per-turn fallback
