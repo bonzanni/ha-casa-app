@@ -104,6 +104,10 @@ _VALUE_MISSING = "Enter a value."
 _NEW_WITHOUT_VALUE = "Enter a value, or remove this value card."
 _REPLACED_WITH_NOTHING = "Enter a value or turn off Replace."
 _NAME_UNSTORABLE = "The name holds a character that cannot be saved, such as a form feed."
+# A form holding a null character is not read: a page cannot give one back in a box (a browser
+# reads it there as U+FFFD), so a refused form would come back changed without saying so.
+_NULL_CHARACTER = ("This form holds a null character, which cannot be saved. Go back, remove it "
+                   "and try again.")
 _VALUE_UNSTORABLE = ("A value holds a character that cannot be saved, such as a form feed. "
                      "Remove it and try again.")
 
@@ -656,7 +660,8 @@ class Page:
 
         In this order: the origin (the `Origin` header, or without one an
         explicit `Sec-Fetch-Site: same-origin`), the body's type and size,
-        the form (read strictly, each name at most once), and last the code,
+        the form (read strictly, with no null character, each name at most
+        once), and last the code,
         so a request refused earlier leaves its code unspent. Whether every
         name is one the form rendered depends on the item, and is checked
         by each route once the code is spent.
@@ -680,6 +685,8 @@ class Page:
                              max_num_fields=MAX_PAIRS, encoding="utf-8", errors="strict")
         except (UnicodeDecodeError, ValueError):
             return self._refusal(prefix, 400, "This form could not be read."), {}
+        if any("\x00" in text for name, values in pairs.items() for text in (name, *values)):
+            return self._refusal(prefix, 400, _NULL_CHARACTER), {}
         if any(len(values) > 1 for values in pairs.values()):
             return self._not_rendered(prefix), {}  # which one was meant is unknown
         form = {name: values[0] for name, values in pairs.items()}

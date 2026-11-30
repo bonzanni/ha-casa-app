@@ -1832,7 +1832,7 @@ def test_a_value_shown_in_a_pre_keeps_its_first_newline(store, value):
     assert f'<pre class="v-value v-revealed">\n{value}</pre>' in shown
 
 
-@pytest.mark.parametrize("char", ["\f", "\x00", "\x1b", "￾"], ids=["ff", "nul", "esc", "fffe"])
+@pytest.mark.parametrize("char", ["\f", "\x1b", "￾"], ids=["ff", "esc", "fffe"])
 def test_text_the_store_cannot_hold_is_refused_on_the_form(store, char):
     page = Page(store)
     one = _three(store)
@@ -1859,6 +1859,30 @@ def test_text_the_store_cannot_hold_is_refused_on_the_form(store, char):
     # The same forms without the character save.
     assert post(page, "/add", {**form_of(page, "/add"), "name": "scanpage", "label0": "a",
                                "value0": "v"}).status == 303
+
+
+def test_a_null_character_refuses_the_form_before_its_code_is_spent(store):
+    """A page cannot give a null character back: a browser reads it in a returned box as
+    U+FFFD, which a second Save would store. So a form holding one is not read at all, its code
+    stays good, and the person is told to remove the character."""
+    page = Page(store)
+    one = _three(store)
+    before = snapshot(store)
+    for path, form, clean in (
+            ("/add", {"name": "scan", "label0": "a", "value0": "ab\x00cd"}, {"value0": "abcd"}),
+            ("/add", {"name": "sc\x00an", "label0": "a", "value0": "v"}, {"name": "scan2"}),
+            (f"/s/{one.id}/edit", {"replace1": "1", "value1": "ab\x00cd"}, {"value1": "abcd"}),
+            (f"/s/{one.id}/edit", {"value0": "plain\x00"}, {"value0": "plain-b"})):
+        sent = {**form_of(page, path), **form}
+        response = post(page, path, sent)
+        assert response.status == 400, (path, form)
+        assert vault_page._NULL_CHARACTER in text(response), (path, form)
+        assert "\x00" not in text(response) and "\ufffd" not in text(response)
+        assert snapshot(store) == before
+        # the code was not spent: the same form without the character goes through
+        assert post(page, path, {**sent, **clean}).status == 303, (path, form)
+        before = snapshot(store)
+    assert [f.value for f in store.get(one.id).fields] == ["plain-b", "abcd", "secret-c"]
 
 
 def test_an_existing_secret_with_many_fields_saves_its_own_edit_form(store):

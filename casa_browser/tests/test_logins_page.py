@@ -567,6 +567,20 @@ async def test_a_refused_save_keeps_what_was_typed_and_nothing_stored(vault, pag
         assert replacement not in text(get(page, path)), path
 
 
+async def test_a_null_character_in_a_password_refuses_the_form_and_keeps_its_code(vault, page,
+                                                                                 told):
+    """A null character cannot come back in a box unchanged (a browser shows it as U+FFFD), so
+    the form is refused unread, nothing is stored, and the same form without it saves."""
+    form = {**form_of(page, "/add"), "name": "Bank", "value0": A, "value1": "me",
+            "value2": "pass\x00word"}
+    response = post(page, "/add", form)
+    assert response.status == 400 and vault_page._NULL_CHARACTER in text(response)
+    assert "pass" not in text(response)
+    assert vault.store.list() == [] and told.changed == []
+    assert post(page, "/add", {**form, "value2": "password"}).status == 303
+    assert values(await vault.get(vault.store.list()[0].id))["password"] == "password"
+
+
 async def test_cancel_is_in_the_top_bar_and_a_card_s_buttons_on_its_heading_line(vault, page):
     login = await vault.create_login("Bank", "me", PASSWORD, [A])
     for path, cancel in (("/add", f"{PREFIX}/logins/"),

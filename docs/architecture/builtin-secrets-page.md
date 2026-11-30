@@ -97,7 +97,8 @@ pushes out only older Show codes.
 checked before anything is read or written, in this order (INV-VAULT-007): the `Origin`
 header must equal the scheme and host the proxy forwarded, or, with no `Origin`,
 `Sec-Fetch-Site` must be `same-origin`; the body must be a URL-encoded form of at
-most 256 KiB that parses; and it must carry a code the page issued for that very path, unused
+most 256 KiB that parses and holds no null character (a page cannot give one back in a box: a
+browser reads it there as U+FFFD), refused with 400 before its code is spent; and it must carry a code the page issued for that very path, unused
 and under an hour old. Codes live in memory, so a restart voids every open form, and a code
 presented once is spent whether or not it was good there. A refusal is a page that says
 nothing was changed and links back. A save also carries a stamp, a keyed digest of
