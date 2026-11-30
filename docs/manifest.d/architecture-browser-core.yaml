@@ -1,10 +1,5 @@
-# Manifest shard: the plugin operator-call, continuation and Stop documents, and the
-# retired specialist hand-off document (born in their own shard: the S and plugin-M-R shards stand near the index
-# ceiling).
-- doc: architecture/specialist-handoff.md
-  summary: "Retired: agents ask each other through their main sessions (role-trees.md)."
-  when_changing: nothing; this retired document is deleted in a docs-only change
-
+# Manifest shard: the plugin operator-call, continuation and Stop documents (born in their
+# own shard: the S and plugin-M-R shards stand near the index ceiling).
 - doc: architecture/plugin-operator-calls.md
   summary: What a plugin's own code asks Casa during one of its declared callsCasa calls — whom the call serves (its binding), run admission and a request's state, a continuation for a run, a delivered slot's outcome, and the check of one browsing action — and whom a delegated run serves, the requester chain, the operator's words and the operator-task proof.
   when_changing: a plugin's callsCasa declaration, its call record or how a request finds it by its tool_use_id, the requester, run-admission, run-admission-status, continue or delivery-status broker routes, the binding store, the status card posted when runs are admitted, how run admission admits and keeps the operator's words, which helper posts are sent without a notification, or the action-judgement route, its rulebooks or the words kept per spec digest, the requester chain, the operator's words or the operator-task proof on a delegated origin, or the caller a delegated run names
