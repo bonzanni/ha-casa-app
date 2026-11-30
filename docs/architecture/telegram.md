@@ -259,14 +259,18 @@ surrogate came from; and the polling pool, which carries no Casa-authored text.
 
 **At DEBUG, the same request class writes one line per message it posts or edits and per
 tap it answers.** The line (`_log_bot_api_call`, logger `channels.telegram`) names the Bot
-API method, the status, the bot's public id, the chat, the message id and, when the call
-carries an inline keyboard, each button's callback data, in order (`callback_data=[]` for
-an edit that clears the keyboard); a tap's answer names the query id and the toast. It
-never names the text, a caption or a button's label: the client library's own debug
-records, which carry them, are capped at INFO by `install_logging`. The line is how a test
-harness finds a card it is to tap without the text being in the log. Pinned by
+API method, the status, the bot's public id, the chat, the message id (an inline message,
+such as a guest summons' reply, by its `inline_message_id`) and, when the call carries an
+inline keyboard, each button's callback data, in order (`callback_data=[]` for an edit that
+clears the keyboard). A tap's answer names the query id, and the toast only when it is one of
+Casa's outcome words (`_LOGGED_TOASTS`: `✔`, `expired`, `already answered` and the like);
+other answers name a persona or an agent and are logged without it. It never names the
+text, a caption or a button's label: the client library's own debug records, which carry
+them, are capped at INFO by `install_logging`. The line is how a test harness finds a card
+it is to tap without the text being in the log. Pinned by
 `tests/test_telegram_bot_api_debug_line.py` against the real client library, with a marker
-in the text, the labels and Telegram's reply that must not reach the log.
+in the text, a caption, the labels, Telegram's reply and a non-outcome toast that must not
+reach the log.
 
 **A plain DM message retires the questions this conversation asked, and only those.** The
 order in the DM path is fixed and each step is there for a measured reason: `/new` is
