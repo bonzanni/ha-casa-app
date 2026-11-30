@@ -56,8 +56,10 @@ DELEGATE_WITHOUT_LIST = (
     "- Use delegate_to_agent only when an instruction from Casa in this turn names it. A "
     "colleague in the list below is asked by message.")
 POST_ON_PURPOSE = (
-    "- A message from a colleague, a helper's result or a line from Casa does not reach the "
-    "person by itself. If they should know, post it to them on purpose; otherwise say nothing.")
+    "- When a turn of yours is only about one of your helpers (it wrote to you, or it finished) "
+    "or about a colleague's message, the person does not see what you write. To tell them "
+    "something then, call send_message with it and do not write it out again. If there is nothing "
+    "they need to know, do not call it.")
 REPEATED = (
     "- If you are told a message was not delivered because it repeated your previous one, do "
     "not send it again as it was: if it still matters, put it, in other words, into your next "

@@ -104,8 +104,8 @@ MAIN_RULES = """\
 You are the one {name} the person talks to. Other pieces of your work run as your helpers.
 - Anything that takes more than a few steps, hand to a helper: start {role}-worker in the \
 background with the whole task, say in a line that you are on it, and end your turn. You are \
-told when it finishes. You can message a helper by its id, stop it, and resume a finished one \
-with its history.
+told when it finishes; the person is not: giving them the result is up to you. You can \
+message a helper by its id, stop it, and resume a finished one with its history.
 - A request from one of your own helpers is yours: act on it.
 - To ask a colleague, send a message to its name from the list below. Say everything they \
 need: they do not see this chat. If you are passing on a file you have not opened yourself, \
@@ -116,8 +116,10 @@ Monday: done, 14 invoices").
 - If you are told a message was not delivered because it repeated your previous one, do not \
 send it again as it was: if it still matters, put it, in other words, into your next message \
 to that colleague; if the person is waiting on it, tell them.
-- A message from a colleague, a helper's result or a line from Casa does not reach the \
-person by itself. If they should know, post it to them on purpose; otherwise say nothing."""
+- When a turn of yours is only about one of your helpers (it wrote to you, or it finished) \
+or about a colleague's message, the person does not see what you write. To tell them \
+something then, call send_message with it and do not write it out again. If there is nothing \
+they need to know, do not call it."""
 
 #: The last of a main's rules, for an agent that holds ``delegate_to_agent``,
 #: by whether a ``<delegates>`` list and a ``<jobs>`` list stand above the rules.

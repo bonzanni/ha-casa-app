@@ -60,7 +60,9 @@ are never colleagues; a resident still reaches the ones on its list by `delegate
 **A main is told its rules and its colleagues; a helper is told its own.** After the role's
 own prompt a main reads `role_tree.MAIN_RULES` — hand longer work to a helper and end the
 turn; a helper's request is its own; ask a colleague by message, saying everything it needs;
-no courtesy replies; nothing reaches the person unless the agent posts it on purpose — then,
+no courtesy replies; what it writes in a turn that is only about one of its helpers (a
+message from it, or its finishing) or about a colleague's message is not shown to the person,
+so it tells him with `send_message` — then,
 for an agent that holds `delegate_to_agent`, when to use it (`DELEGATE_RULE`), then the
 `<colleagues>` block: one line per colleague, `- <session name> (<display name>): <purpose>`,
 or `may ask you about <purpose>` for one that only lists it (`role_tree.colleagues_block`).
