@@ -57,7 +57,7 @@
     INV-TURN-016: [tests/test_turn_stop.py::test_stop_with_text_delivers_the_text_once, tests/test_turn_stop.py::test_stop_on_an_empty_retry_attempt_is_silence_not_an_error, tests/test_turn_stop.py::test_stop_on_an_empty_retry_attempt_is_no_health_strike]
 
 - doc: architecture/telegram-keyboards.md
-  summary: The Telegram channel's interactive keyboards — a tap authorised against the request it answers, a request resolved once, a settled question's buttons dropped with its text, and a typed reply retiring the questions its conversation asked.
+  summary: Telegram's interactive keyboards — a tap authorised against the request it answers, a request resolved once, a settled question's buttons dropped with its text, and a typed reply retiring the questions its conversation asked.
   when_changing: callback namespaces or callback data, who may resolve a request, the verdict broker's claim and commit, a settled question's keyboard edit, red buttons, or the typed-answer retirement of a DM question
   covers:
     - casa/rootfs/opt/casa/channels/telegram.py::_parse_callback_data

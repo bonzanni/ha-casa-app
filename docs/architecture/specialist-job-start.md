@@ -71,13 +71,12 @@ no open chat `start_job` is refused ([`own-voice.md`](own-voice.md)). The job's 
 that its host started it itself (`self_host`, `background_jobs.initial_job_state`).
 
 **The specialist hears its job's end first** (`job_owner_turn`). A job its host started on
-itself for someone else — its `role` is not the host, so the start came from a delegated or
-handed-off turn, not from the specialist's own chat — and that completed is handed, before
+itself for someone else — its `role` is not the host, so the start came from a delegated
+turn, not from the specialist's own chat — and that completed is handed, before
 anyone is told, to that specialist in a delegated turn of its own, under its own lane
 (`plugin_continuations._lane_turn`, bounded by the same ten minutes as a continuation) and with
 no engagement bound. The turn's task (`OWNER_TASK`) carries the job's title and result, says
-the requester has not been told yet, and asks it to check what is still open, hand a gap to a
-colleague in one batch, and say plainly what could not be done. Its origin
+the requester has not been told yet, and asks it to check what is still open and say plainly what could not be done. Its origin
 (`owner_origin`) is rebuilt as a turn of whoever asked the specialist, in the same chat and
 route, with nothing of the message that started the job; it carries Casa's operator-task proof
 only when the job's recorded starter is `operator`, and the count of such turns along the task
@@ -87,7 +86,7 @@ only when the job's recorded starter is `operator`, and the count of such turns 
 - an answer replaces the job's result in the notice to the requester, owed and acknowledged as
   any notice is (INV-ENG-018);
 - a closing message that is exactly `<silent/>` declares that more work will come back to the
-  specialist (a next job, a colleague still working): nothing is sent and the owed telling is
+  specialist (a next job): nothing is sent and the owed telling is
   acknowledged;
 - a turn that could not start (its role no longer loaded, its lane busy past the bound), raised,
   did not complete, or was cancelled sends the job's own result followed by

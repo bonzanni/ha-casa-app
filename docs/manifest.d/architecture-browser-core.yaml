@@ -2,7 +2,7 @@
 # retired specialist hand-off document (born in their own shard: the S and plugin-M-R shards stand near the index
 # ceiling).
 - doc: architecture/specialist-handoff.md
-  summary: "Retired: specialists ask each other through their main sessions (role-trees.md); the requester chain, the operator's words and the operator-task proof are in plugin-operator-calls.md, the ceiling a paused call leaves out in configurator.md."
+  summary: "Retired: agents ask each other through their main sessions (role-trees.md)."
   when_changing: nothing; this retired document is deleted in a docs-only change
 
 - doc: architecture/plugin-operator-calls.md

@@ -277,6 +277,8 @@ async def test_the_engagement_is_bound_again_after_a_turn_that_fails(roles, monk
 def test_the_fallback_line_and_the_task_say_what_they_must():
     assert FOLLOW_UP_FAILED_LINE == "(The follow-up on this result did not run.)"
     assert "close with exactly <silent/> and nothing else" in job_owner_turn.OWNER_TASK
+    # The turn is a delegated run: it has no tool that reaches another agent.
+    assert "colleague" not in job_owner_turn.OWNER_TASK
     assert MAX_OWNER_PASSES == 5
 
 

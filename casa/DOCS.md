@@ -161,7 +161,7 @@ just its name inside `/data/memory/exports/`.
 
 1. **Startup**: The app validates your OAuth token, copies default agent configs (if first boot), and starts nginx + the Casa core process.
 2. **Message flow**: Incoming messages (Telegram, webhook, voice) are routed through an async message bus to the appropriate agent based on the originating channel.
-3. **Agent processing**: Each agent builds a system prompt (personality + memory context), queries the Claude Agent SDK, stores the conversation in memory, and sends the response back through the originating channel. In a private Telegram chat you watch the reply to a message you send being written, word by word, with Telegram's **Stop** button under it; the finished reply then arrives as an ordinary message. The bubble and its Stop are there from the moment the agent starts working, empty until the first word, so you can stop a turn before it has written anything; nothing then arrives. Stop ends the reply and keeps what was already written, and the agent remembers it. It stops only the reply: an approval card, a background job or a browsing request the agent had already started keeps running; to stop a job or a browsing request, ask the agent. A reply in a group arrives whole, and so do scheduled messages, reminders and an agent's greeting. When an agent answers out of order, or answers one part of a longer message, it can send its answer as a reply to your message, quoting the part it answers. Dates and times an agent writes in its chat messages are tappable; the words stay the agent's own.
+3. **Agent processing**: Each agent builds a system prompt (personality + memory context), queries the Claude Agent SDK, stores the conversation in memory, and sends the response back through the originating channel. In a private Telegram chat you watch the reply to a message you send being written, word by word, with Telegram's **Stop** button under it; the finished reply then arrives as an ordinary message. The bubble and its Stop are there from the moment the agent starts working, empty until the first word, so you can stop a turn before it has written anything; nothing then arrives. Stop ends the reply and keeps what was already written, and the agent remembers it. It stops only the reply: an approval card, a background job or a browsing request the agent had already started keeps running; to stop a job or a browsing request, ask the agent. The agent's own helpers are the exception (see *Agents asking each other*): stopping a reply the agent is writing also ends every helper it has running, and the agent is told which ones, so it can start again what is still wanted. A reply in a group arrives whole, and so do scheduled messages, reminders and an agent's greeting. When an agent answers out of order, or answers one part of a longer message, it can send its answer as a reply to your message, quoting the part it answers. Dates and times an agent writes in its chat messages are tappable; the words stay the agent's own.
 4. **Home Assistant integration**: Agents interact with HA via the official HA MCP server, allowing them to control devices, read states, and create automations.
 5. **Per-agent triggers**: Each agent declares scheduled triggers (cron, interval or a one-off date) in its own `agents/<role>/triggers.yaml`. The TriggerRegistry registers them at boot, and fires them via the agent's normal turn loop.
 6. **Reminders**: Ellen can set her own reminders, which are ordinary triggers written to her `triggers.yaml` — so they survive restarts and updates. One-off reminders remove themselves after firing, and any reminder whose time fell while Casa was down is delivered on the next sweep rather than lost.
@@ -493,7 +493,7 @@ Casa's own cards keep using the specialist's name.
   its browsing, ask it there, as you would ask the assistant. Its messages
   there carry no name: the chat is the specialist. In the same way the
   assistant's own plugins post in her chat with no name on them.
-- **Work the assistant hands over** also appears there: a silent "Ellen
+- **Work the assistant delegates** also appears there: a silent "Ellen
   asked:" when it starts, with her request as she wrote it, in full, in a quote
   (work Casa itself starts, such as a plugin's setup after an update,
   shows no such message), then the specialist's closing message when it ends,
@@ -506,6 +506,9 @@ Casa's own cards keep using the specialist's name.
   reply to the task's messages while it works, your words reach it, and the
   assistant is told what you wrote and that the specialist already has it.
   The specialist's own conversation learns in one line that it did this work.
+  From your own chat with her, the assistant asks a specialist that has a
+  chat by message instead, which shows nothing there (see *Agents asking each
+  other*, below).
 - **The assistant's chat** keeps your conversation with her, the offer cards,
   and her own plugins' posts. A button on a specialist's card from before its
   chat existed answers "This card belongs to Alex's chat now — open it there."
@@ -545,6 +548,63 @@ tokens if they change. To change it:
 5. Ask the new assistant to give each specialist a new handle (above), then
    delete the old bots, the assistant's old bot included, in BotFather.
 
+### Agents asking each other (v0.389.0)
+
+In your own private chat with an agent (the assistant, or a specialist with a
+chat of its own), the agent can do several things at once and still answer
+you.
+
+**Helpers.** Work that takes more than a few steps the agent can hand to a
+helper: a background copy of itself that gets that one task and nothing of
+your conversation, and works with the agent's tools, except Casa's own that
+talk to you or change Casa, while the agent stays free for you. A helper never
+talks to you. What its tools show you (a link, a file,
+a card, an approval to tap) arrives in the agent's chat, and the agent is told.
+When the helper is done the agent hears the result and tells you what you need
+to know. A helper that needs your answer in words says so to the agent, which
+asks you. There is no button per helper: to stop one, tell the agent. Stopping
+a reply the agent is writing ends every helper it has running, and `/new` ends
+them too and tells you which it stopped ("I've stopped: …."). Casa does not
+limit how many helpers an agent starts.
+
+**Colleagues.** Agents that have a chat with you ask each other by message.
+When the assistant needs the finance specialist, she writes to its
+conversation with you, the same one you talk to in its chat, and its answer
+comes back to her as a message; neither waits for the other. Nothing of the
+exchange is posted in either chat by itself: an agent shows you something only
+when it decides you should see it. An agent whose chat you have not opened yet
+cannot be asked this way; the agent that tried is told so, and can ask you to
+open it.
+
+**Who can ask whom** is set by lists. The assistant's list is her
+`delegates.yaml`; a specialist's own list is kept beside its install. One
+entry joins two agents in both directions: with the finance specialist on the
+assistant's list, she can write to it and it can write to her. When you install
+a specialist, the Configurator's answer says who can ask it and who cannot. To
+change that, ask the assistant ("let Fido ask Alex", "Alex should no longer
+ask Fido"). A specialist without a chat of its own is still reached only
+through a delegation, and asks nobody.
+
+**While the agent is busy.** If you write while the agent is reading a
+colleague's message or a helper's result, your message waits until that is
+done, however long it takes; **Stop** under its reply takes your message
+back.
+
+**After a restart.** Casa keeps no list of helpers, and a restart ends them.
+Once Casa is up, each agent with a conversation to return to is asked once,
+without anything being posted, to see what did not finish and carry on with
+what is still wanted. The same happens when an agent's process is lost while
+it had work running.
+
+All of this applies only to your own conversation with an agent, as the
+configured operator (`telegram_chat_id`): its private chat, and your own
+questions to it in another chat (see *Guests*, below). For a guest, in a group
+the agent is a member of, on voice, in scheduled tasks and for webhooks an
+agent has neither helpers nor colleagues, and with no `telegram_chat_id` set
+no chat has them. Casa counts the messages agents
+send each other in its log, per day
+(`peer_messages day=… total=… from=… to=…`), and does not limit them.
+
 ### Guests: asking a specialist in a group (v0.370.0)
 
 A specialist with its own chat can be asked in a chat its bot is not a member
@@ -562,7 +622,10 @@ conversation as in its own chat, so it remembers, and you can carry on in
 either place. Only its text answer is shown in the group: cards, buttons,
 questions and files still come to your chat with the specialist. When it needs
 to ask you something, the group's message says "I've asked you something in
-our chat." and it asks you there.
+our chat." and it asks you there. When the turn that answered you also took in
+a colleague's message or a helper's result (see *Agents asking each other*),
+the answer goes to your chat with the specialist and the group's message says
+"I've answered in our chat."
 
 **Letting everyone in a group ask.** In that group, tell the specialist so:
 "@… you can answer everyone here" (or "stop answering everyone here"). The
@@ -661,8 +724,8 @@ to your chat, the assistant does not repeat it.
 
 When the assistant passed the request on and the specialist started the job,
 the specialist hears the job's result first (v0.366.0). It checks what is still
-open, can finish the work itself — asking another specialist for what it cannot
-do, then starting the next job if needed — and only then is the assistant told,
+open, can finish the work itself — starting the next job if needed — and only
+then is the assistant told,
 with the specialist's answer in place of the bare result. If that follow-up
 cannot run, you still get the job's result, with a line saying the follow-up did
 not run. A job started in the specialist's own chat ends as before. While a
@@ -701,12 +764,9 @@ bounded by two app options:
   is reached, further delegation attempts are denied as "busy" until a slot
   frees up. A given calling scope (one voice session or chat) may also only
   have one active delegation to the same specialist at a time — that
-  per-scope cap is fixed at 1 and is not configurable. When a specialist
-  hands part of its work to another specialist, the hand-off runs inside
-  the delegation that started it: a chain of hand-offs counts once against
-  the fleet-wide cap, while the per-scope rule still applies to each
-  specialist in it. A hand-off a specialist makes from its own chat has no
-  delegation above it and counts as one.
+  per-scope cap is fixed at 1 and is not configurable. A message between
+  two agents' chats and an agent's helpers (see *Agents asking each other*)
+  are not delegations and do not count.
 - `specialist_cost_alert_threshold` (default `5.0`, in USD) — once a
   specialist's cumulative delegated spend passes this figure, every further
   delegation to it logs an operator-visible warning (spend is not blocked,

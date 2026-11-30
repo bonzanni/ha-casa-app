@@ -3,7 +3,7 @@
 # Loaded with the root docs/manifest.yaml by scripts/verify_docs.py; same entry format.
 
 - doc: architecture/role-trees.md
-  summary: A role's main session — an agent's pooled Telegram chat with the configured operator — with its background helpers and its colleagues' mains; the one check on a message's recipient, the one rule for a helper's call, the reader of a main's stream, Casa's own lines, a main's lifetime and the carry-on after a loss or a start.
+  summary: A role's main session (an agent's Telegram chat with the configured operator), its helpers and its colleagues — who may write to whom, a helper's call rule, the reader of a main's stream, Casa's own lines, a main's lifetime and the carry-on.
   when_changing: which sessions are a role's main or what their options carry, who may write to whom, the tree hook or a helper's call rule, the record a helper's call runs under, what a main or a helper is told, the reader of a main's stream or a turn Casa starts there, Casa's lines into a main, waking a colleague, the pool's exemption or compaction for a main with work in flight, Stop or /new in a main, or asking a main to carry on
   covers:
     - casa/rootfs/opt/casa/role_tree.py
