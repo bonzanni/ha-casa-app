@@ -28,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import collections
 import contextvars
+import json
 import logging
 import os
 import re
@@ -322,8 +323,57 @@ class _SurrogateSafeRequest(HTTPXRequest):
     ) -> tuple[int, bytes]:
         if request_data is not None:
             request_data = _NormalisedRequestData(request_data)
-        return await super().do_request(
+        code, payload = await super().do_request(
             url, method, request_data=request_data, **timeouts)
+        if request_data is not None and logger.isEnabledFor(logging.DEBUG):
+            _log_bot_api_call(url, request_data, code, payload)
+        return code, payload
+
+
+# The bot's public id: the digits before the token's colon in the request URL.
+_BOT_ID_IN_URL = re.compile(r"/bot(\d+):")
+
+
+def _log_bot_api_call(url: str, request_data: Any, code: int, payload: bytes) -> None:
+    """At DEBUG, one line per Bot API call that posts or edits a message or
+    answers a button tap, naming what a reader needs to find it again and
+    nothing a person wrote: the method, the status, the bot (its public id,
+    the token's prefix), the chat, the message id and, when the call carries
+    an inline keyboard, each button's callback data. A tap's answer names the
+    query and Casa's toast. The message text,
+    captions and button labels are never logged: the client library's own
+    debug records, which carry them, are capped at INFO (``log_cid``)."""
+    try:
+        endpoint = url.rsplit("/", 1)[-1]
+        bot = _BOT_ID_IN_URL.search(url)
+        bot_id = bot.group(1) if bot else "-"
+        params = request_data.json_parameters
+        if endpoint == "answerCallbackQuery":
+            logger.debug("bot api answerCallbackQuery status=%d bot=%s query=%s toast=%s",
+                         code, bot_id, params.get("callback_query_id"),
+                         json.dumps(params.get("text"), ensure_ascii=False))
+            return
+        result = json.loads(payload).get("result") if code == 200 else None
+        messages = result if isinstance(result, list) else [result]
+        ids = [m["message_id"] for m in messages
+               if isinstance(m, dict) and "message_id" in m]
+        markup = json.loads(params["reply_markup"]) if "reply_markup" in params else None
+        if not ids and markup is None:
+            return                      # a chat action, a draft, a deletion …
+        line = "bot api %s status=%d bot=%s chat=%s message_id=%s"
+        args: list = [endpoint, code, bot_id, params.get("chat_id", "-"),
+                      ",".join(map(str, ids)) or params.get("message_id", "-")]
+        # An inline keyboard, or the empty markup that clears one (the library
+        # serialises ``InlineKeyboardMarkup([])`` as ``{}``).
+        if isinstance(markup, dict) and ("inline_keyboard" in markup or not markup):
+            line += " callback_data=%s"
+            args.append(json.dumps(
+                [b["callback_data"] for row in markup.get("inline_keyboard", ()) for b in row
+                 if isinstance(b, dict) and "callback_data" in b],
+                ensure_ascii=False, separators=(",", ":")))
+        logger.debug(line, *args)
+    except Exception:  # noqa: BLE001 — a debug line never fails a send
+        logger.debug("bot api call not logged: %s", url.rsplit("/", 1)[-1])
 
 
 # ---------------------------------------------------------------------------
