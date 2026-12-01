@@ -95,8 +95,7 @@ route) keeps the channel-keyed behaviour.
 
 Inheritance at creation is only half the rule, because a job is *steerable*. It is steered
 only in the direct chat: a reply quoting one of its posts goes into it when the sender is the
-authenticated operator who started it, in that chat (INV-BGJOB-012,
-[`background-job-direct-chat.md`](background-job-direct-chat.md)), and a tap on its buttons is
+authenticated operator who started it, in that chat ([`background-job-direct-chat.md`](background-job-direct-chat.md)), and a tap on its buttons is
 resolved for that operator alone. So the job keeps reading at the clearance of
 the turn that started it, and its session, which holds what it read there, takes direction
 only from the operator who started it.

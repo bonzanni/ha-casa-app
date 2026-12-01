@@ -17,8 +17,6 @@
     - casa/rootfs/opt/casa/channels/telegram.py::_SurrogateSafeRequest
     - casa/rootfs/opt/casa/channels/telegram.py::_log_bot_api_call
     - casa/rootfs/opt/casa/casa_core.py::_make_telegram_update_handler
-    - casa/rootfs/opt/casa/channels/telegram.py::_InboundReservation
-    - casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel.engagement_inbound_reservation
     - casa/rootfs/opt/casa/channels/telegram.py::_text_filter
     - casa/rootfs/opt/casa/result_broker.py::PostRecord
     - casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel._record_post
@@ -27,7 +25,6 @@
     - tests/test_telegram_update_handler.py
     - tests/test_reply_note.py
     - tests/test_ellen_chat_replies.py
-    - tests/test_c1_continuation_admission.py
     - tests/test_telegram_new_reset.py
     - tests/test_telegram_supervisor.py
     - tests/test_telegram_delivery_outcome.py
@@ -152,7 +149,7 @@
   defines_invariants: [INV-TURN-005, INV-TURN-007, INV-TURN-008, INV-TURN-017]
   invariant_tests:
     INV-TURN-005: [tests/test_retry.py::test_cancelled_error_propagates_immediately, tests/test_retry.py::test_may_retry_false_raises_the_fault_at_once, tests/test_retry.py]
-    INV-TURN-007: [tests/test_agent_api_error_message.py::test_refusal_text_is_never_delivered_as_persona_text, tests/test_agent_api_error_message.py::test_api_error_text_is_never_delivered_as_persona_text, tests/test_agent_api_error_message.py::test_refusal_is_not_retried, tests/test_agent_api_error_message.py::test_result_stop_reason_refusal_is_the_second_carrier, tests/test_agent_api_error_message.py::test_subagent_api_error_suppresses_text_without_failing_the_turn, tests/test_agent_api_error_message.py::test_a_refused_turn_does_not_leave_its_session_resumable, tests/test_in_casa_driver.py::TestInCasaApiFaultCarriesItsKind::test_refusal_raises_with_the_refusal_kind, tests/test_in_casa_driver.py::TestInCasaApiFaultCarriesItsKind::test_fault_after_output_truncation_still_raises, tests/test_in_casa_driver.py::TestInCasaApiFaultCarriesItsKind::test_sub_agent_scoped_fault_does_not_end_the_turn]
+    INV-TURN-007: [tests/test_agent_api_error_message.py::test_refusal_text_is_never_delivered_as_persona_text, tests/test_agent_api_error_message.py::test_api_error_text_is_never_delivered_as_persona_text, tests/test_agent_api_error_message.py::test_refusal_is_not_retried, tests/test_agent_api_error_message.py::test_result_stop_reason_refusal_is_the_second_carrier, tests/test_agent_api_error_message.py::test_subagent_api_error_suppresses_text_without_failing_the_turn, tests/test_agent_api_error_message.py::test_a_refused_turn_does_not_leave_its_session_resumable]
     INV-TURN-008: [tests/test_agent_process.py::TestIssue650RedCases::test_trusted_retry_then_silent_final_emits_exactly_one_delivery, tests/test_agent_process.py::TestIssue650RedCases::test_two_trusted_sdk_retry_exhaustions_start_fresh, tests/test_agent_process.py::TestIssue650RedCases::test_untrusted_sdk_retry_exhaustions_keep_resuming, tests/test_agent_process.py::TestIssue650RedCases::test_trusted_silence_without_retries_stays_silent, tests/test_resume_fault_streak.py::TestAgentStrikeShapes::test_mixed_retry_kinds_still_strike_and_escape, tests/test_resume_fault_streak.py::TestGateOrderedNotes::test_concurrent_asks_cannot_overshoot_the_limit]
     INV-TURN-017: [tests/test_turn_fault_after_tool.py::test_a_fault_after_a_tool_call_is_not_rerun_and_keeps_its_session, tests/test_turn_fault_after_tool.py::test_a_cli_exit_after_a_tool_call_is_not_rerun_fresh]
 - doc: architecture/turn-limits.md

@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -242,28 +241,6 @@ async def test_a_sync_delegations_returned_text_carries_the_echo_after_the_answe
     assert payload["status"] == "ok"
     assert payload["text"] == "invoice drafted\n\nFinance posted to your chat (2 pages)." + "\n" + tools_mod.POST_ECHO_SILENCE_NOTE
     assert fresh_ledger.drain(payload["delegation_id"]) == []
-
-
-@pytest.mark.asyncio
-async def test_a_finished_engagements_notice_carries_the_echo_after_its_text(tmp_path, fresh_ledger):
-    from engagement_registry import EngagementRegistry
-    from tools import _finalize_engagement, init_tools
-    reg = EngagementRegistry(tombstone_path=str(tmp_path / "e.json"))
-    rec = await reg.create(
-        kind="specialist", role_or_type="finance", driver="in_casa",
-        task="t", origin={"role": "assistant", "channel": "telegram", "chat_id": 42})
-    bus = MagicMock()
-    bus.notify = AsyncMock()
-    init_tools(channel_manager=None, bus=bus, specialist_registry=MagicMock(),
-               mcp_registry=MagicMock(), trigger_registry=MagicMock(),
-               engagement_registry=reg)
-    fresh_ledger.record(rec.id, _event(pages=None, media_kind="document"))
-    await _finalize_engagement(rec, outcome="completed", text="all good",
-                               next_steps=[], driver=None)
-    assert bus.notify.await_count == 1
-    complete = bus.notify.await_args.args[0].content
-    assert complete.text == "all good\n\nFinance posted a document to your chat." + "\n" + tools_mod.POST_ECHO_SILENCE_NOTE
-    assert fresh_ledger.drain(rec.id) == []
 
 
 @pytest.mark.asyncio

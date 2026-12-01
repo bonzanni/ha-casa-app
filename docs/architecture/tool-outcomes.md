@@ -115,15 +115,15 @@ strict persist reports retryable.
 **An `in_casa` completion's own acknowledgement can be lost.** A winning in_casa
 `emit_completion` tears down the client hosting the tool call itself, and the control
 transport can close before the tool result is written; the durable finalization side
-effects still complete, detached (INV-ENG-010 in
+effects still complete, detached (in
 [`engagement-finalization.md`](engagement-finalization.md)).
 The pre-terminal refusals above all precede the teardown and always return their results.
 
 **A launch ends before it answers.** The job-launch tools answer `pending` once the job's
 session is open and its brief is queued; the job's first turn runs after that, in the
-session's reader (INV-ENG-021, [`engagement-launch-detach.md`](engagement-launch-detach.md)).
+session's reader ([`engagement-launch-detach.md`](engagement-launch-detach.md)).
 A launch that fails before that answer with a named fault returns that fault's kind to the
-calling turn; one cancelled after its record exists records `launch_cancelled` and tells the engager over the bus, since no envelope carries it (INV-ENG-030, same document). From the answer on, nothing is reported to the
+calling turn; one cancelled after its record exists records `launch_cancelled` and tells the engager over the bus, since no envelope carries it (same document). From the answer on, nothing is reported to the
 launching call: a first turn that ends with nothing visible is a turn end the job's
 turn-end handler nudges or parks, and a session that ends is resumed once
 ([`background-job-session.md`](background-job-session.md)).
@@ -185,11 +185,9 @@ that distinction is the contract.
 
 **Source**
 - `casa/rootfs/opt/casa/tool_result.py::_result`
-- `casa/rootfs/opt/casa/tools.py::emit_completion`
 
 **Tests**
 - `tests/test_internal_handlers.py`
-- `tests/test_emit_completion_tool.py`
 
 **Related**
 - [`architecture/tools-interface.md`](../architecture/tools-interface.md)

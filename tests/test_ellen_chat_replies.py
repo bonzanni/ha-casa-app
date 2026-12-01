@@ -20,11 +20,8 @@ from unittest.mock import AsyncMock
 import pytest
 
 import result_broker as rb
-from channels.tg_address import TgAddress
-from task_model import Requester
-from task_posts import TaskRef
 from test_own_chat_routing import (  # noqa: F401 — ``world`` is a fixture
-    CASA_BOT, OPERATOR, _arm, _endpoint, _file, _handle, _job, _land, _text, _turns, world)
+    CASA_BOT, OPERATOR, _arm, _endpoint, _file, _handle, _land, _text, _turns, world)
 
 pytestmark = pytest.mark.asyncio
 
@@ -62,16 +59,6 @@ def _from_operator(update):
     return update
 
 
-def _ended_job(ch, world, mid):
-    rec = types.SimpleNamespace(
-        id="e-2", role_or_type="finance", status="completed", task="t",
-        started_at=1000.0, completed_at=1060.0,
-        origin={"user_id": OPERATOR, "chat_id": str(OPERATOR), "job": {"title": "Q3 check"}})
-    ch._engagement_registry = types.SimpleNamespace(get=lambda i: rec if i == "e-2" else None)
-    world.index.ended[TgAddress(ch.bot_id, OPERATOR, mid)] = TaskRef(
-        "job", "e-2", "finance", Requester(RESIDENT, {}))
-
-
 def _her_own_message(ch, world):
     return _from_bot(_text("and the other one?", reply_to=31, quoted_text="Done."))
 
@@ -101,11 +88,6 @@ def _an_ended_delegations_post(ch, world):
     return _text("and now?", reply_to=640)
 
 
-def _an_ended_jobs_post(ch, world):
-    _ended_job(ch, world, 501)
-    return _text("and now?", reply_to=501)
-
-
 ELLENS = {
     "her own message": (_her_own_message, "one of your earlier messages"),
     "a Casa card": (_a_casa_card, "one of your earlier messages"),
@@ -115,7 +97,6 @@ ELLENS = {
     "the operator's own message": (_the_operators_own_message, "their own earlier message"),
     "an ended delegation's post": (_an_ended_delegations_post,
                                    "a message from Finance's earlier task, which has ended"),
-    "an ended job's post": (_an_ended_jobs_post, "a message from Finance's background job"),
 }
 
 
@@ -124,7 +105,6 @@ async def test_a_reply_to_anything_but_a_live_tasks_post_is_the_residents_turn(
         world, delegates, case):
     build, who = ELLENS[case]
     ch, bus = _endpoint("casa")
-    ch.deliver_operator_reply = AsyncMock(return_value=True)
     update = build(ch, world)
     words = update.message.text
     await _handle(ch, update)
@@ -133,7 +113,7 @@ async def test_a_reply_to_anything_but_a_live_tasks_post_is_the_residents_turn(
     assert f"a reply to {who}" in turn.context["_reply_note"]
     for role in delegates:
         assert _turns(bus, role) == []
-    assert world.inputs.calls == [] and ch.deliver_operator_reply.await_count == 0
+    assert world.inputs.calls == []
     assert ch._turn_tasks == set()                 # no other turn was started for it
 
 
@@ -143,16 +123,6 @@ async def test_a_reply_to_a_live_delegations_post_goes_into_the_delegation(world
     _land(ch, 640, "d-1", "finance")
     await _handle(ch, _text("the second one", reply_to=640))
     assert world.inputs.calls == [("d-1", "[replying to «Pair 17?»]\nthe second one")]
-    assert _turns(bus, RESIDENT) == []
-
-
-async def test_a_reply_to_a_live_jobs_post_goes_into_the_job(world, delegates):
-    ch, bus = _endpoint("casa")
-    rec = _job(ch, world, "finance", 501)
-    ch.deliver_operator_reply = AsyncMock(return_value=True)
-    await _handle(ch, _text("use the second account", reply_to=501))
-    args, _kw = ch.deliver_operator_reply.await_args
-    assert args == (rec, "use the second account")
     assert _turns(bus, RESIDENT) == []
 
 

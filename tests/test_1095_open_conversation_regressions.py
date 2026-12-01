@@ -1,42 +1,55 @@
-"""#1095 — what the warning and the removal close must NOT change.
+"""#1095 — what the open-conversation warning must NOT change.
 
-Regression tests in the change's diff (not red cases). The first, second and
-fourth are green at the base too; the scope test also asserts that the close
-ran, and the two lock tests pin the new close itself (labelled pins), so those
-three need the change. Each names the mutant of the #1095 code it kills
-(measured by hand; the run's mutation table lists the results):
+Regression tests in the change's diff (not red cases), each naming the mutant
+of the #1095 code it kills:
 
 - with no open conversations, every commit point behaves as before (mutant:
   always warn);
-- an uninstall that does not commit closes nothing (mutant: the close moved
-  before the sequencer);
-- only the removed specialist's specialist-kind conversations are closed —
-  never an executor's (the configurator's own), another specialist's, or a
-  plugin job's (mutant: the kind filter dropped);
 - the sequencer-ran kept arm keeps its "active" text (mutant: the not-active
   telling written into the shared envelope);
-- the close runs inline under the locks its callers hold — the plugin-tools
-  mutation lock at the uninstall, the reload read lock with a writer queued at
-  the teardown — and completes without waiting on them (mutant: the close
-  spawns a task that takes one of those locks and awaits it).
+- the continuations of a confirmed uninstall carry its acknowledgement, and an
+  acknowledgement must name one of the specialist's own engagements.
 """
 from __future__ import annotations
 
-import asyncio
 import json
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from test_pin_1095_removal_close import _open, funnel, reg  # noqa: F401 — fixtures
 from test_pin_1095_warn_then_act import rollback  # noqa: F401 — fixture
 from test_plugin_erase_flow import _spec, flow, sflow  # noqa: F401 — fixtures
-from test_reload_disabled_specialist_scopes import ROLE, harness  # noqa: F401 — fixture
 
-import tools as _tools_at_import
 
-# The real transaction runner, captured before any fixture swaps it out.
-_REAL_RUN = _tools_at_import._run_bundle_transaction
+@pytest.fixture
+def reg(tmp_path, monkeypatch):
+    import tools as tools_mod
+    from engagement_registry import EngagementRegistry
+    r = EngagementRegistry(tombstone_path=str(tmp_path / "engagements.json"))
+    monkeypatch.setattr(tools_mod, "_engagement_registry", r)
+    return r
+
+
+@pytest.fixture
+def funnel(monkeypatch):
+    """Casa's channel and bus, counted. `chat_id` is the operator's, so the
+    erase gate still finds an operator identity on the same channel."""
+    import tools as tools_mod
+    tch = MagicMock(name="telegram")
+    tch.chat_id = "42"
+    cm = SimpleNamespace(get=lambda name: tch if name == "telegram" else None)
+    bus = MagicMock(name="bus")
+    bus.notify = AsyncMock()
+    monkeypatch.setattr(tools_mod, "_channel_manager", cm, raising=False)
+    monkeypatch.setattr(tools_mod, "_bus", bus, raising=False)
+    return SimpleNamespace(tch=tch, bus=bus)
+
+
+async def _open(reg, *, slug="fin", task="Review household budget"):
+    origin = {"channel": "telegram", "chat_id": "42", "user_id": 42, "role": "assistant"}
+    return await reg.create(kind="specialist", role_or_type=slug, driver="in_casa",
+                            task=task, origin=origin)
 
 
 def _out(r) -> dict:
@@ -54,39 +67,6 @@ async def test_no_open_conversations_means_no_warning(reg, sflow, funnel, rollba
     assert "closed_conversations" not in out
 
 
-async def test_an_uninstall_that_does_not_commit_closes_nothing(reg, sflow, funnel, monkeypatch):
-    sflow.specs = []
-    a = await _open(reg)
-
-    async def failed_seq(slug, **kw):
-        return {"ok": False, "kind": "reload_failed", "reloaded": [], "verify": {}}
-    monkeypatch.setattr(sflow.tm, "_bundle_reload_and_verify", failed_seq)
-
-    async def seq_failure(txn, seq, *, slug):
-        return {"ok": False, "kind": seq["kind"], "rolled_back": True}
-    monkeypatch.setattr(sflow.tm, "_bundle_seq_failure", seq_failure)
-    out = _out(await sflow.tm.specialist_uninstall.handler(
-        {"slug": "fin", "acknowledged_conversations": [a.id]}))
-    assert out.get("ok") is False and out.get("rolled_back") is True, out
-    assert reg.get(a.id).status == "active"
-    assert funnel.bus.notify.await_count == 0
-
-
-async def test_only_the_removed_specialists_conversations_close(reg, sflow, funnel):
-    sflow.specs = []
-    a = await _open(reg)
-    configurator = await _open(reg, slug="fin", kind="executor",
-                               task="the configurator itself")
-    other = await _open(reg, slug="travel")
-    plugin_job = await _open(reg, slug="fin", kind="plugin")
-    out = _out(await sflow.tm.specialist_uninstall.handler(
-        {"slug": "fin", "acknowledged_conversations": [a.id]}))
-    assert out.get("ok") is True, out
-    assert reg.get(a.id).status == "cancelled"
-    assert [reg.get(i).status for i in (configurator.id, other.id, plugin_job.id)] == [
-        "active", "active", "active"]
-
-
 async def test_the_sequencer_ran_kept_arm_keeps_its_active_text(monkeypatch):
     import tools as tools_mod
 
@@ -99,56 +79,6 @@ async def test_the_sequencer_ran_kept_arm_keeps_its_active_text(monkeypatch):
     assert env["kept_new_version"] is True
     assert "active and stays active" in env["outcome"]
     assert "not active yet" not in env["outcome"]
-
-
-async def test_the_uninstall_close_runs_inside_the_mutation_lock_without_waiting_on_it(
-        reg, sflow, funnel, monkeypatch):
-    """The real bundle transaction: its child task holds `_PLUGIN_TOOLS_LOCK`
-    while the close runs. Bounded so a close that waits on that lock fails
-    here by timeout instead of hanging the suite."""
-    import tools as tools_mod
-    sflow.specs = []
-    monkeypatch.setattr(tools_mod, "_run_bundle_transaction", _REAL_RUN)
-    seen: list = []
-    real_close = tools_mod.close_specialist_engagements
-
-    async def close(slug, **kw):
-        seen.append(tools_mod._PLUGIN_TOOLS_LOCK.locked())
-        return await real_close(slug, **kw)
-    monkeypatch.setattr(tools_mod, "close_specialist_engagements", close)
-    a = await _open(reg)
-    out = _out(await asyncio.wait_for(tools_mod.specialist_uninstall.handler(
-        {"slug": "fin", "acknowledged_conversations": [a.id]}), 5))
-    assert out.get("ok") is True, out
-    assert seen == [True]
-    assert reg.get(a.id).status == "cancelled"
-
-
-async def test_the_teardown_close_completes_under_the_reader_with_a_writer_queued(
-        reg, funnel, harness, monkeypatch):
-    """The four teardown callers hold the reload read lock. The lock is FIFO:
-    a reader requested now would queue behind the writer queued here, which
-    waits for the held reader — so a close that awaited anything taking the
-    reload lock would never finish. It must finish."""
-    import reload as reload_mod
-    monkeypatch.setattr(reload_mod, "_INCOMPLETE_RETIREMENTS", set())
-    monkeypatch.setattr(reload_mod, "_GLOBAL_RW", reload_mod._RWLock())
-    rw = reload_mod._global_rw()
-    a = await _open(reg, slug=ROLE)
-    await rw.acquire_read()
-    writer = asyncio.get_running_loop().create_task(rw.acquire_write())
-    await asyncio.sleep(0)
-    try:
-        actions: list = []
-        await asyncio.wait_for(
-            reload_mod._teardown_disabled_specialist(actions, harness.runtime, ROLE), 5)
-        assert reg.get(a.id).status == "cancelled"
-        assert not writer.done()
-    finally:
-        await rw.release_read()
-        await asyncio.wait_for(writer, 5)
-        await rw.release_write()
-
 
 
 async def test_a_confirmed_uninstalls_continuations_carry_its_acknowledgement(
@@ -186,7 +116,7 @@ async def test_a_confirmed_uninstalls_continuations_carry_its_acknowledgement(
     assert kwargs.get("acknowledged_conversations") == [a.id], keep
     out = _out(await tm.specialist_uninstall.handler(kwargs))
     assert out.get("ok") is True, out
-    assert sflow.uninstalled == [True] and reg.get(a.id).status == "cancelled"
+    assert sflow.uninstalled == [True]
     delivered.clear()
     await tm._deliver_erasure_outcome(
         "specialist_uninstall", "fin",
@@ -215,42 +145,3 @@ async def test_an_acknowledgement_must_name_one_of_the_specialists_engagements(
     assert out.get("ok") is True and rollback.calls == 1, out
     assert [row["engagement_id"] for row in out.get("opened_after_confirmation", [])] == [b.id]
 
-
-async def test_boot_does_not_resume_a_job_whose_disabled_close_failed(reg, monkeypatch):
-    """Diff review r2 (terra S2): the boot pass returns what it could not close,
-    and the job resume that follows it skips exactly those."""
-    import inspect
-    import background_jobs
-    import casa_core
-    import reload as reload_mod
-    import tools as tools_mod
-    monkeypatch.setattr(reload_mod, "_INCOMPLETE_RETIREMENTS", set())
-    stuck = await _open(reg, slug="travel", job={"title": "Fares"})
-    fine = await _open(reg, slug="fin", job={"title": "Budget"})
-
-    async def failing(engagement, **kw):
-        return tools_mod.FinalizeResult.PERSIST_FAILED
-    monkeypatch.setattr(tools_mod, "_finalize_engagement", failing)
-
-    async def notify(cm, text):
-        return None
-    monkeypatch.setattr(casa_core, "operator_notify", notify)
-
-    class _Specs:
-        def is_disabled(self, role):
-            return role == "travel"
-    left = await casa_core._close_disabled_specialist_engagements(reg, _Specs())
-    assert left == {stuck.id}
-    assert "travel" in reload_mod._INCOMPLETE_RETIREMENTS
-    resumed: list = []
-
-    class _Runner:
-        async def resume_at_boot(self, rec):
-            resumed.append(rec.id)
-    monkeypatch.setattr(background_jobs, "_runner", _Runner())
-
-    await casa_core._resume_background_jobs(reg, object(), skip=left)
-    assert resumed == [fine.id]
-    src = inspect.getsource(casa_core.main)
-    assert src.count("await _resume_background_jobs(engagement_registry, tg_transport, "
-                     "skip=left_open, only=boot_job_ids)") == 1

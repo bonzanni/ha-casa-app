@@ -1,8 +1,7 @@
 """S8 plugin access profiles — every options builder enforces the plan.
 
 A session BUILT after a profiled assignment permits exactly the profile's
-tools: the resident builder, the specialist builder (sync delegation,
-specialist-hosted job, resume) and the resident-hosted plugin-job builder all
+tools: the resident builder and the specialist builder (sync delegation) both
 inject the profile guard matcher beside the settings guard and apply the
 list hygiene; an unprofiled build is byte-identical to today's. The
 v0.335.2 cross-session denials and settings stay in place (INV-MCP-016).
@@ -138,63 +137,9 @@ async def test_resident_builder_enforces_the_live_profile(tmp_path, profiled):
     (_assert_profiled if profiled else _assert_unprofiled)(opts)
 
 
-def _job_rec():
-    return SimpleNamespace(
-        id="eng-1", role_or_type="assistant", kind="plugin",
-        origin={"plugin_job": {"plugin": "gmail", "model": "sonnet"},
-                "job": {"turns_per_batch": 5}},
-    )
-
-
-@pytest.mark.parametrize("profiled", [True, False])
-def test_plugin_job_builder_enforces_the_live_profile(tmp_path, monkeypatch, profiled):
-    import tools as tools_mod
-    _live(tmp_path, "resident:assistant", profiled=profiled)
-    monkeypatch.setattr(tools_mod, "_mcp_registry", None, raising=False)
-    monkeypatch.setattr(tools_mod, "_channel_manager", None, raising=False)
-    monkeypatch.setattr(tools_mod._PLUGIN_JOB_ROOT.__class__, "mkdir",
-                        lambda self, *a, **k: None, raising=False)
-    monkeypatch.setattr(tools_mod, "_PLUGIN_JOB_ROOT", tmp_path / "eng")
-    res = resolve_for("resident:assistant")
-    opts = tools_mod._build_plugin_job_options(_job_rec(), res)
-    (_assert_profiled if profiled else _assert_unprofiled)(opts)
-    assert {"Agent", "Task", "AskUserQuestion"} <= set(opts.disallowed_tools)
-    if not profiled:
-        assert opts.allowed_tools[:3] == ["Skill", "ToolSearch", SERVER]
-
-
-def test_recorded_artifact_row_restores_the_effective_profile(tmp_path):
-    import tools as tools_mod
-    art = mk_artifact(tmp_path / "store", "gmail", "abcd", mcp_servers={"gmail": {}})
-    row = {"name": "gmail", "artifact_id": "abcd", "path": str(art),
-           "manifest_name": "gmail", "profile": "read"}
-    res = tools_mod._resolution_from_recorded([row])
-    assert res.plugins[0].profile == "read"
-    old = dict(row)
-    del old["profile"]
-    assert tools_mod._resolution_from_recorded([old]).plugins[0].profile is None
-
-
 def test_plan_effective_profiles_is_what_a_record_persists(tmp_path):
     from plugin_grants import profile_plan
     _live(tmp_path, "specialist:finance")
     plan = profile_plan(resolve_for("specialist:finance"), target="specialist:finance")
     assert plan.effective_profiles() == {"gmail": "read"}
 
-
-def test_builders_report_the_plan_they_applied(tmp_path, monkeypatch):
-    """The plan a builder enforced is what its caller persists — handed back
-    through `plan_out`, never re-read after the build (diff round 1, Astra A)."""
-    import tools as tools_mod
-    _live(tmp_path, "specialist:finance")
-    monkeypatch.setattr(tools_mod, "_mcp_registry", None, raising=False)
-    monkeypatch.setattr(tools_mod, "_agent_registry", None, raising=False)
-    sink = []
-    tools_mod._build_specialist_options(_spec_cfg(), plan_out=sink)
-    assert [p.effective_profiles() for p in sink] == [{"gmail": "read"}]
-    _live(tmp_path / "job", "resident:assistant")
-    monkeypatch.setattr(tools_mod, "_channel_manager", None, raising=False)
-    monkeypatch.setattr(tools_mod, "_PLUGIN_JOB_ROOT", tmp_path / "eng")
-    sink = []
-    tools_mod._build_plugin_job_options(_job_rec(), resolve_for("resident:assistant"), plan_out=sink)
-    assert [p.effective_profiles() for p in sink] == [{"gmail": "read"}]

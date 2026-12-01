@@ -19,7 +19,6 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
-import pytest_asyncio
 
 # Ensure the Casa package root is importable.
 _casa_root = str(Path(__file__).resolve().parent.parent / "casa" / "rootfs" / "opt" / "casa")
@@ -445,32 +444,15 @@ def fake_telegram_bot():
     return _FakeTelegramBot()
 
 
-@pytest_asyncio.fixture
-async def engagement_fixture(tmp_path):
-    from engagement_registry import EngagementRegistry
-
-    reg = EngagementRegistry(tombstone_path=str(tmp_path / "e.json"))
-    rec = await reg.create(
-        kind="specialist", role_or_type="finance", driver="in_casa",
-        task="t", origin={"role": "assistant"},
-    )
-
-    class _Fx:
-        registry = reg
-        active_record = rec
-
-    return _Fx()
-
-
 @pytest.fixture(autouse=True)
 def _agent_active_singletons_restored():
     """#818, generalised for #911 (defect B): snapshot EVERY ``active_*`` name
     on the ``agent`` module at each test's setup and restore THE SNAPSHOT at its
     teardown — restoring names the test deleted and removing names it added.
 
-    ``agent.py`` declares three of them ("written by ``casa_core.main`` so tool
-    handlers can reach them without circular imports": ``active_engagement_driver``,
-    ``active_runtime``, ``active_session_registry``); ``casa_core.main`` used to write a sixth,
+    ``agent.py`` declares two of them ("written by ``casa_core.main`` so tool
+    handlers can reach them without circular imports": ``active_runtime``,
+    ``active_session_registry``); ``casa_core.main`` used to write a sixth,
     ``active_observer``, that ``agent.py`` never declared. Every consumer
     resolves them at CALL time with ``getattr(agent_mod, "<name>", None)``
     and gates each use on ``hasattr`` — a
@@ -618,21 +600,11 @@ def _approval_card_model_unreachable(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _isolate_job_inbox(tmp_path, monkeypatch):
-    """Point a background job's operator-message journal (``job_inbox``) and
-    its scratchpad files (``background_jobs.JOB_PAD_ROOT``) at a per-test tmp
-    dir, and give every test a fresh job guard state and pad store: without
-    this a test that hands a message to a job or builds a job's session would
-    write under the real ``/data`` (unwritable outside the container), and one
-    test's in-memory state would leak into the next."""
-    import background_jobs
-    import job_inbox
+def _fresh_pad_store(monkeypatch):
+    """Give every test a fresh scratchpad store, so one test's pads never leak
+    into the next."""
     import scratchpad
-    monkeypatch.setattr(job_inbox, "INBOX_ROOT", tmp_path / "job-inbox")
-    monkeypatch.setattr(background_jobs, "JOB_PAD_ROOT", tmp_path / "job-pads")
     monkeypatch.setattr(scratchpad, "PADS", scratchpad.PadStore())
-    monkeypatch.setattr(background_jobs, "_states", {})
-    monkeypatch.setattr(background_jobs, "_runner", None)
 
 
 @pytest.fixture(autouse=True)

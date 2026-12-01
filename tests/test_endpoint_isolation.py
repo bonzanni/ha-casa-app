@@ -10,10 +10,9 @@ instances over fake bots, both serving operator 100, fed the same update ids,
 chat, message ids and album ids.
 
 Each test asserts what a bot sent, what a turn received, or which record a
-reply reached; never a key. The registry and the task-post index are small
-stand-ins keyed by the full address, as their own modules key them; the
-endpoint's part — which address it builds and which bot it names — is what
-is pinned here.
+reply reached; never a key. The task-post index is a small stand-in keyed by
+the full address, as its own module keys it; the endpoint's part — which
+address it builds and which bot it names — is what is pinned here.
 
 It also pins one endpoint's identity lifecycle: before its first ``getMe`` it
 has no bot id and behaves as an unready channel always has; the id ``getMe``
@@ -89,41 +88,6 @@ class _Bus:
         return "accepted"
 
 
-class _Registry:
-    """The engagement registry's post indexes, keyed by full address."""
-
-    def __init__(self) -> None:
-        self.records: dict = {}
-        self.live: dict = {}
-        self.ended: dict = {}
-        self.filed: list = []
-
-    def get(self, eid):
-        return self.records.get(eid)
-
-    def job_post_owner(self, address: TgAddress):
-        return self.live.get(address)
-
-    def ended_job_post_owner(self, address: TgAddress):
-        return self.ended.get(address)
-
-    def record_job_post(self, eid, address: TgAddress, *, keyboard=None) -> bool:
-        self.filed.append((eid, address, keyboard))
-        self.live[address] = self.records[eid]
-        return True
-
-    def counts_as_live(self, eid) -> bool:
-        return self.records.get(eid) is not None
-
-
-class _Driver:
-    def __init__(self) -> None:
-        self.submitted: list = []
-
-    def submit_operator(self, rec, text, *, tg_message=None, notice=None):
-        self.submitted.append((rec.id, text, tg_message, notice))
-
-
 def _endpoint(bot_id: int, bus: _Bus, *, known: "int | None" = None):
     from channels.telegram import TelegramChannel
     bot = _fake_bot(bot_id)
@@ -147,7 +111,6 @@ def _isolated(monkeypatch):
     monkeypatch.setattr(scheduled_asks, "cancel_non_scheduled_for_chat",
                         lambda bot, chat, reason: lanes.append((bot, chat)) or 0)
     monkeypatch.setattr(delegated_memory, "capture_post_line", lambda **kw: None)
-    monkeypatch.setattr(delegated_memory, "capture_job_reply", lambda **kw: None)
     return lanes
 
 
@@ -234,22 +197,6 @@ async def _scheduled(ep, h):
     return _turns(h.bus)[-1].context
 
 
-async def _job_reply(ep, h):
-    """A reply into a job: the job's memory key and its notice name the bot
-    that received the message."""
-    driver = _Driver()
-    reg = _Registry()
-    rec = NS(id="e" * 32, origin={"user_id": OPERATOR, "chat_id": OPERATOR},
-             status="active", role_or_type="finance")
-    reg.records[rec.id] = rec
-    ep._engagement_registry, ep._engagement_driver = reg, driver
-    assert await ep.deliver_operator_reply(rec, "go", chat_id=OPERATOR, message_id=9)
-    (_eid, _text, tg_message, notice), = driver.submitted
-    assert tg_message == TgAddress(ep.bot_id, OPERATOR, 9)
-    assert notice == {"address": [ep.bot_id, OPERATOR, 9], "answer": False}
-    return {"_tg_bot": tg_message.bot_id}
-
-
 async def _summoned(ep, h):
     """The operator's summons of this bot in a group: an own-chat turn routed
     to the bot the summons arrived on."""
@@ -285,7 +232,7 @@ async def _guest_summoned(ep, h):
 
 
 _BUILDERS = {"dm": _dm, "caption": _caption, "button": _button,
-             "scheduled_ask": _scheduled, "job_reply": _job_reply, "summoned": _summoned,
+             "scheduled_ask": _scheduled, "summoned": _summoned,
              "guest_summoned": _guest_summoned}
 
 
@@ -335,59 +282,6 @@ async def test_a_turn_on_222_is_answered_through_222_only(pair):
 # ---------------------------------------------------------------------------
 # equal message ids on two bots are two different messages
 # ---------------------------------------------------------------------------
-
-
-def _job(eid: str = "j" * 32, *, status: str = "active"):
-    # the job was born delivering to the operator's chat on bot 111
-    return NS(id=eid, origin={"user_id": OPERATOR, "chat_id": OPERATOR,
-                              "job": {"title": "Accounting check"}},
-              status=status, role_or_type="finance", completed_at=None,
-              delivery=TgAddress(CASA_BOT, OPERATOR), ui_posts=[], questions={})
-
-
-def _indexed(monkeypatch, reg: _Registry) -> None:
-    """The task-post index answers from *reg*'s job posts, as the real index
-    answers from the engagement registry."""
-    from task_posts_double import install
-    install(monkeypatch).regs.append(reg)
-
-
-async def test_a_reply_on_222_to_message_5_never_reaches_111s_live_job(pair, monkeypatch):
-    reg, driver = _Registry(), _Driver()
-    _indexed(monkeypatch, reg)
-    rec = _job()
-    reg.records[rec.id] = rec
-    for ep in (pair.casa, pair.finance):
-        ep._engagement_registry, ep._engagement_driver = reg, driver
-    # The job's question landed on bot 111 as message 1000 there.
-    mid = await pair.casa.post_job_question(
-        rec, "q1", admitted("Which account?"), ["A"], ["A"])
-    assert reg.filed == [(rec.id, TgAddress(CASA_BOT, OPERATOR, mid), "question")]
-
-    await pair.finance._handle(_text_update(
-        "B, please", message_id=40, reply_to=_quoted(mid, FINANCE_BOT)), None)
-    assert driver.submitted == []
-    assert [m.target for m in _turns(pair.bus)] == ["finance"]
-
-    await pair.casa._handle(_text_update(
-        "A, please", message_id=41, reply_to=_quoted(mid, CASA_BOT)), None)
-    assert [(eid, msg.bot_id) for eid, _t, msg, _n in driver.submitted] == [
-        (rec.id, CASA_BOT)]
-
-
-async def test_a_reply_on_222_to_message_5_is_not_named_as_111s_ended_job(pair, monkeypatch):
-    reg = _Registry()
-    _indexed(monkeypatch, reg)
-    rec = _job(status="completed")
-    reg.records[rec.id] = rec
-    reg.ended[TgAddress(CASA_BOT, OPERATOR, 5)] = rec
-    for ep in (pair.casa, pair.finance):
-        ep._engagement_registry = reg
-
-    on_222 = await _dm_reply(pair.finance, pair, 5, FINANCE_BOT)
-    on_111 = await _dm_reply(pair.casa, pair, 5, CASA_BOT)
-    assert "background job" not in on_222
-    assert "background job «Accounting check»" in on_111
 
 
 async def _dm_reply(ep, h, mid: int, poster: int) -> str:
@@ -508,39 +402,6 @@ async def test_a_tap_on_111_looks_only_in_111s_lanes(pair):
     update = _tap("v1|resident_ask|rid-3|0")
     await pair.casa._on_inline_callback(update, None)
     update.callback_query.answer.assert_awaited_once_with("expired")
-
-
-# ---------------------------------------------------------------------------
-# Keyboards are edited only through the bot that posted them
-# ---------------------------------------------------------------------------
-
-
-async def test_an_ended_jobs_keyboards_are_retired_through_their_own_bots(pair):
-    from engagement_registry import JOB_POST_PARKED, JOB_POST_QUESTION
-    rec = _job(status="completed")
-    posts = [(TgAddress(CASA_BOT, OPERATOR, 7), JOB_POST_PARKED),
-             [FINANCE_BOT, OPERATOR, 7, JOB_POST_QUESTION]]
-    await pair.casa._retire_job_posts(rec, posts)
-    await pair.finance._retire_job_posts(rec, posts)
-    # each bot edits only its own post, and posts nothing
-    for ep in (pair.casa, pair.finance):
-        assert [n for n, _ in calls(ep)] == ["edit_message_reply_markup"]
-        (_, kw), = calls(ep)
-        assert (kw["chat_id"], kw["message_id"]) == (OPERATOR, 7)
-
-
-async def test_a_lost_message_notice_is_never_sent_through_another_bot(pair):
-    from channels.telegram import _notice_dict, _notice_target_from, _NoticeTarget
-    rec = _job()
-    entry = {"notice": _notice_dict(_NoticeTarget(
-        address=TgAddress(CASA_BOT, OPERATOR, 9)))}
-    assert _notice_target_from(entry["notice"]).address == TgAddress(
-        CASA_BOT, OPERATOR, 9)
-    await pair.finance.tell_journal_lost(rec, entry)
-    assert calls(pair.finance) == []
-    await pair.casa.tell_journal_lost(rec, entry)
-    (name, kw), = calls(pair.casa)
-    assert name == "send_message" and kw["reply_parameters"].message_id == 9
 
 
 # ---------------------------------------------------------------------------

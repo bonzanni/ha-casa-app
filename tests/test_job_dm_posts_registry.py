@@ -5,8 +5,7 @@ message: posts are filed on the record (uncapped while it lives), indexed,
 persisted, rebuilt at load and dropped by the write that settles the terminal
 transition — and a record whose strict terminal write is still pending counts
 as live. Also here: the random question ids, the keyboard posts kept past the
-end until taken once, the strict quiet-run promotion, and the owed-telling
-decision made inside the terminal transition.
+end until taken once, and the strict quiet-run promotion.
 
 REAL ``EngagementRegistry`` on a tmp tombstone; writes are held or failed by
 replacing the instance's ``_write_tombstone`` (the to_thread body), never by
@@ -33,11 +32,14 @@ def A(mid: int, *, chat: int = 100, bot: int = 111) -> TgAddress:
 
 
 def _job(quiet: bool = False) -> dict:
-    import background_jobs as jobs
-    decl = jobs.JobDecl("sample:work", "sample", "work", "sample:work",
-                        "Process rows", None, quiet_when_scheduled=quiet)
-    return jobs.initial_job_state(
-        decl, started_by="scheduled" if quiet else "operator")
+    """A job's stored state, as its launch wrote it on the record."""
+    state = {"name": "sample:work", "title": "Process rows",
+             "skill": "sample:work", "brief_uuid": "b" * 32, "context": "",
+             "last_summary": None,
+             "started_by": "scheduled" if quiet else "operator"}
+    if quiet:
+        state["quiet"] = True
+    return state
 
 
 async def _job_record(tmp_path, *, quiet: bool = False, job: bool = True):
@@ -396,28 +398,6 @@ class TestQuietPromotion:
         assert await reg.promote_from_quiet(rec.id) is False
         assert rec.origin["job"]["quiet"] is True
 
-    async def test_promotion_after_a_pending_completion_commits_is_refused_and_owes_nothing(
-            self, tmp_path):
-        """A quiet run completing while the operator interacts: the
-        promotion waits for the pending write; the completion committed, so
-        nothing is promoted and the end stays told to no one."""
-        import tools
-        reg, rec = await _job_record(tmp_path, quiet=True)
-        held = _HeldWrite(reg)
-        transition = asyncio.ensure_future(reg.try_transition_terminal(
-            rec.id, "completed", strict=True,
-            owes_terminal_notification=lambda r: not tools._told_nowhere(
-                r.origin, "completed")))
-        await _wait_started(held)
-        promotion = asyncio.ensure_future(reg.promote_from_quiet(rec.id))
-        await asyncio.sleep(0.01)
-        assert not promotion.done()
-        held.release.set()
-        assert await transition is True
-        assert await promotion is False
-        held.restore()
-        assert rec.origin["job"]["quiet"] is True
-        assert rec.terminal_notification_pending is False
 
     async def test_promotion_after_a_pending_completion_rolls_back_succeeds(
             self, tmp_path):
@@ -437,27 +417,6 @@ class TestQuietPromotion:
         held.restore()
         assert rec.status == "active"
         assert rec.origin["job"]["quiet"] is False
-
-
-class TestOwedDecisionInsideTheTransition:
-    async def test_the_decision_reads_the_stamp_the_transition_commits(self, tmp_path):
-        import tools
-        reg, rec = await _job_record(tmp_path, quiet=True)
-        assert await reg.promote_from_quiet(rec.id) is True
-        assert await reg.try_transition_terminal(
-            rec.id, "completed", strict=True,
-            owes_terminal_notification=lambda r: not tools._told_nowhere(
-                r.origin, "completed"))
-        assert rec.terminal_notification_pending is True
-
-    async def test_a_quiet_completion_owes_nothing(self, tmp_path):
-        import tools
-        reg, rec = await _job_record(tmp_path, quiet=True)
-        assert await reg.try_transition_terminal(
-            rec.id, "completed", strict=True,
-            owes_terminal_notification=lambda r: not tools._told_nowhere(
-                r.origin, "completed"))
-        assert rec.terminal_notification_pending is False
 
 
 class TestTaskFields:

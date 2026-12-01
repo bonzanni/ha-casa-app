@@ -192,6 +192,6 @@ async def test_a_tasks_read_check_is_consulted_live_after_the_prefixes_deny(tmp_
     assert out != {}
     # the builder's grants: a check bound to the task only when a task is named
     cfg = SimpleNamespace(role="nobody", kind="specialist")
-    assert agent_inbox.delegated_build_grants(cfg, engagement=True) == agent_inbox.Grants((), (), None)
-    bound = agent_inbox.delegated_build_grants(cfg, engagement=True, task_id="t-1")
+    assert agent_inbox.delegated_build_grants(cfg) == agent_inbox.Grants((), (), None)
+    bound = agent_inbox.delegated_build_grants(cfg, task_id="t-1")
     assert (bound.prefixes, bound.tools) == ((), ()) and bound.read_check(target) is False

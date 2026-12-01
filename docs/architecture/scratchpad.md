@@ -216,8 +216,6 @@ the send. A `read` or `search` reply carries one fixed sentence saying so; nothi
 marked, and a page can still talk the model into storing and later obeying something. A delegated
 agent can copy pad text into its result, which already reaches the assistant by design.
 
-**INV-PAD-010**: A background job's pad is keyed by its engagement id and opened by every job session build, seeded with a brief only by a launch and only when neither memory nor its file holds one; every change is written atomically, as a JSON list of its lines, to `/data/job-pads/<id>.pad` (0600); a build with no pad in memory loads that file; idle expiry never drops it; and it is deleted, file included, on every path that ends the job and at boot for an id that is unknown or durably ended.
-
 Enforced by `PadStore.bind`, the write-through in `PadStore.respond`, `PadStore.from_plugin` and
 `PadStore.put`, `PadStore.expire`, `PadStore.discard` with its `path`,
 `background_jobs.job_session_options`, `tools._settle_job_journal` and
@@ -228,8 +226,6 @@ writes it; a launch cancelled while its options build runs in a worker thread ca
 thread write the brief after the job's discard, and the next boot removes that file; and a Casa
 death between a job's end and its discard leaves the file to that boot too.
 
-**INV-PAD-011**: After a compaction, a job session's `SessionStart` text carries, after the job header, its pad's page-text sentence, its shape and its `## brief` section cut at 4,000 characters, when the pad holds anything.
-
 Enforced by `scratchpad.reinject_text`, which reads memory only, and by
 `background_jobs.compaction_hook_matcher`, which appends it.
 
@@ -237,7 +233,7 @@ Enforced by `scratchpad.reinject_text`, which reads memory only, and by
 
 **A restart empties every pad that is not a job's.** Pads are memory and each start is a new
 process, while bindings and transcripts survive, so a delegated conversation can resume with no
-pad; a job's pad is loaded from its file (INV-PAD-010). The tool then answers `No pad for
+pad; a job's pad is loaded from its file. The tool then answers `No pad for
 this conversation`, naming the start time, and the model rebuilds from its source. A pad's words are
 in the session's transcript like any other tool output, kept with it
 ([`persistent-state.md`](persistent-state.md)).
@@ -268,17 +264,11 @@ enumerate it.
 - `casa/rootfs/opt/casa/tools.py::_run_delegated_agent`
 - `casa/rootfs/opt/casa/plugin_bindings.py::BindingStore.holds_session`
 - `casa/rootfs/opt/casa/operator_calls.py::build_pad_handler`
-- `casa/rootfs/opt/casa/background_jobs.py::job_pad_path`
-- `casa/rootfs/opt/casa/background_jobs.py::job_session_options`
-- `casa/rootfs/opt/casa/background_jobs.py::compaction_hook_matcher`
-- `casa/rootfs/opt/casa/tools.py::_settle_job_journal`
-- `casa/rootfs/opt/casa/casa_core.py::_settle_ended_job_state`
 
 **Tests**
 - `tests/test_scratchpad.py`
 - `tests/test_scratchpad_lifetime.py`
 - `tests/test_scratchpad_route.py`
-- `tests/test_job_scratchpad.py`
 - `tests/test_specialist_session.py`
 
 **Related**

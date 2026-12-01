@@ -456,8 +456,6 @@ TELEGRAM_CHANNEL_BRANCHES: dict[tuple[str, str, int], str] = {
         "n/a: a scheduled turn's origin; a guest run is never scheduled",
     ("tools.py", "send_media", 1):
         "n/a: a media send's origin; a guest run has no Casa tools",
-    ("tools.py", "_job_origin_refusal", 1):
-        "n/a: a job's origin; a guest run has no Casa tools",
 }
 
 

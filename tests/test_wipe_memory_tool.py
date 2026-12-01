@@ -388,4 +388,3 @@ class TestRegistration:
         import tools
         assert any(t.name == "wipe_memory" for t in tools.CASA_TOOLS)
         assert "wipe_memory" not in tools.SPECIALIST_CASA_TOOL_ALLOWLIST
-        assert WIPE_TOOL not in tools.SPECIALIST_CASA_GRANTS

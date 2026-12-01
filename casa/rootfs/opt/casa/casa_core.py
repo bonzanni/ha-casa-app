@@ -1951,324 +1951,6 @@ def _recovery_delivery_ack(job_registry, job):
     return _ack
 
 
-def _short_engagement_id(rec) -> str:
-    """A log-safe short id for a record that came off disk.
-
-    `rec.id` is a string by convention only: a hand-edited or corrupt tombstone
-    row can carry an integer, and `rec.id[:8]` then raises `TypeError`. That
-    matters most in the one place it must never raise — the replay owner's own
-    per-record GUARD, whose whole job is to keep one bad row from stopping a
-    boot. A guard that raises while reporting a failure is not a guard.
-    """
-    rid = getattr(rec, "id", None)
-    return rid[:8] if isinstance(rid, str) else repr(rid)[:16]
-
-
-def _engagement_delivery_ack(registry, engagement_id: str):
-    """#766: the delivery acknowledgement a replayed engagement outcome carries.
-
-    A FACTORY, not an inline closure over the loop variable. A closure written
-    in the loop body binds the LAST record, so delivering the first notice
-    acknowledges the last one and every other outcome is discarded unread —
-    reproduced in review, and invisible to any assertion that counts callbacks
-    rather than naming the id each one cleared.
-
-    Deliberately no exception handling here, exactly as
-    ``_recovery_delivery_ack`` has none: the agent's acknowledgement seam owns
-    that, and its rule is that a failed acknowledgement leaves the marker set so
-    the announcement is repeated at the next boot.
-    """
-    async def _ack() -> None:
-        await registry.ack_terminal_notification(engagement_id)
-    return _ack
-
-
-async def _close_disabled_specialist_engagements(engagement_registry: Any,
-                                                specialist_registry: Any) -> set:
-    """#1095 boot pass: close the open conversations of every specialist the
-    registry loaded and reads DISABLED. A specialist that failed to load is not
-    disabled (``is_disabled`` excludes load failures) and keeps its
-    conversations. A failed close is told to the operator by the close helper
-    and remembered for the next ``agents`` sweep. Returns the ids of the
-    disabled specialists' conversations it could not close, so the background-
-    job resume that follows leaves them alone. Never raises."""
-    import reload as reload_mod
-    import tools as tools_mod
-    left_open: set = set()
-    try:
-        roles = sorted({r.role_or_type for r in engagement_registry.active_and_idle()
-                        if r.kind == "specialist"})
-    except Exception:  # noqa: BLE001 — boot continues
-        logger.exception("boot: listing open specialist engagements failed")
-        return left_open
-    for role in roles:
-        try:
-            if specialist_registry.is_disabled(role) is not True:
-                continue
-            rows = await tools_mod.close_disabled_specialist_engagements(role)
-            failed = {r["engagement_id"] for r in rows if r["outcome"] == "close_failed"}
-            if failed:
-                left_open |= failed
-                reload_mod._note_retirement_outcome(role, ["close_engagements"])
-            logger.info("boot: closed %d open conversation(s) of disabled specialist %s",
-                        sum(r["outcome"] == "closed" for r in rows), role)
-        except Exception:  # noqa: BLE001 — boot continues
-            logger.exception("boot: closing disabled specialist %s's conversations failed",
-                             role)
-            left_open |= {r.id for r in engagement_registry.active_and_idle()
-                          if r.kind == "specialist" and r.role_or_type == role}
-    return left_open
-
-
-def _start_job_runner(job_runner, engagement_driver) -> None:
-    """Put the job runner to work once its driver exists: attach the driver,
-    install the runner as the process's, and start its silent watch — one
-    task for the process, which tells the operator, once per episode, about
-    a job whose open turn has shown no activity for an hour. The graceful
-    stop (``_shutdown_cleanup``) cancels the watch."""
-    import background_jobs
-    job_runner.driver = engagement_driver
-    background_jobs.configure(job_runner)
-    job_runner.start_watch()
-
-
-async def _resume_background_jobs(registry, channel, skip=frozenset(),
-                                  only=None) -> None:
-    """Resume open in-casa jobs once channels and residents are running: each
-    through the job runner's boot path (the resume line, the resume, the
-    message journal reconciled against the session transcript, then the
-    brief or the restart line and every message the session never read).
-    *skip*: engagements the boot close of a disabled specialist could not
-    close (#1095) — a disabled specialist's job is never resumed; the next
-    ``agents`` sweep retries closing it. *only*: the jobs that were open when
-    Casa stopped, taken right after the registry loaded — a job launched
-    after the channels started is its launch's, never resumed here.
-
-    It first settles what jobs that ended left behind
-    (:func:`_settle_ended_job_state`), even when there is no channel or job
-    runner to resume with."""
-    import background_jobs
-
-    runner = background_jobs._runner
-    await _settle_ended_job_state(registry, getattr(runner, "driver", None))
-    if channel is None or runner is None:
-        return
-    for rec in registry.active_and_idle():
-        if only is not None and rec.id not in only:
-            continue
-        if rec.id in skip:
-            logger.warning("not resuming job %s: its specialist is disabled and "
-                           "closing it failed", rec.id[:8])
-            continue
-        if rec.origin.get("job"):
-            try:
-                await runner.resume_at_boot(rec)
-            except Exception:  # noqa: BLE001 — one job must not stop the boot
-                logger.warning("resuming background job %s failed", rec.id[:8],
-                               exc_info=True)
-
-
-# How long the boot waits for one record's terminal write to settle.
-_SETTLED_STATE_TIMEOUT_S = 10.0
-
-
-async def _settle_ended_job_state(registry, driver) -> None:
-    """What a job that ended while Casa died leaves behind, settled at boot.
-
-    Its message journal: settled now, so each message its transcript lacks
-    is told as lost once; without a driver the file waits for a later boot.
-    Its scratchpad file: removed. A journal or a pad whose record is gone
-    altogether is removed too; a live job's is kept.
-
-    "Ended" is the durable status (``settled_status``), which waits
-    out a pending terminal write: one that rolls back leaves the job live,
-    its journal unsettled and its pad in place."""
-    import background_jobs
-    import job_inbox
-    import scratchpad
-    import tools
-
-    async def ended(eid: str) -> bool:
-        try:
-            status = await asyncio.wait_for(
-                registry.settled_status(eid), _SETTLED_STATE_TIMEOUT_S)
-        except asyncio.TimeoutError:  # undecided: kept for a later boot
-            logger.warning("boot: the state of job %s did not settle in %.0fs",
-                           eid[:8], _SETTLED_STATE_TIMEOUT_S)
-            return False
-        return status in ("completed", "cancelled", "error")
-
-    for eid in job_inbox.journaled_ids():
-        rec = registry.get(eid)
-        if rec is None:
-            logger.warning("job inbox for unknown engagement %s removed",
-                           eid[:8])
-            job_inbox.discard(eid)
-        elif await ended(eid):
-            await tools._settle_job_journal(rec, driver)
-    try:
-        pads = sorted(p.stem for p in background_jobs.JOB_PAD_ROOT.glob("*.pad"))
-    except OSError as exc:
-        logger.warning("job pads %s not listable: %s", background_jobs.JOB_PAD_ROOT, exc)
-        pads = []
-    for eid in pads:
-        if registry.get(eid) is None:
-            logger.warning("job pad for unknown engagement %s removed", eid[:8])
-        elif not await ended(eid):
-            continue
-        scratchpad.PADS.discard(eid, path=background_jobs.job_pad_path(eid))
-
-
-async def _notify_recovered_engagement_outcomes(
-    registry,
-    bus,
-    *,
-    assistant_role: str,
-) -> None:
-    """#766: announce every engagement outcome that still owes its engager one.
-
-    Before this there was NO boot replay of an engagement outcome at all. So a
-    completed or cancelled engagement could be
-    durably terminal on disk while the party that asked for the work was never
-    told, permanently, across restarts, with no log line on the commonest arm
-    (``MessageBus.send_checked`` returns ``"no_target"`` for an unregistered
-    role and ``send`` discards it).
-
-    What a replay may say is bounded by what the tombstone actually keeps. The
-    record carries NO completion text or next_steps — no such fields
-    exist on it — so this reports the FACT of the outcome and says plainly that
-    the report itself is gone. ``result_available=False`` carries that on the
-    success arm; the non-ok arms carry an explicit message, because their
-    rendering interpolates one and the live path feeds it from the non-durable
-    text, which would otherwise render "Delegation failed (cancelled): " with
-    nothing after the colon. Fabricating narration from ``task`` or from a
-    stale ``summary_message_id`` would be the #688 mistake.
-
-    Addressed from the record's own PERSISTED origin, filtered by
-    ``_persistable_origin`` — role, channel, chat_id, cid and the original user
-    text all survive — so the notice reaches the resident that asked, on the
-    channel it asked from.
-
-    Boot does not wait for any of it: a resident turn can take minutes, so this
-    returns as soon as the last message is enqueued. And enqueueing is not
-    telling — the obligation is cleared by ``on_delivery`` alone, so a message
-    this boot never delivers is replayed by the next one.
-
-    #1093: it walks what the PREVIOUS process left owed — the records owed
-    when this process loaded the registry, still owed as each is reached —
-    never what is owed when it runs. An engagement that ends in this process
-    before the walk was told live, and replaying it too told it twice, the
-    second copy claiming an outcome reached before a restart.
-    """
-    for rec in registry.records_owed_at_load():
-        try:
-            await _replay_one_engagement_outcome(
-                registry, bus, rec, assistant_role=assistant_role)
-        except asyncio.CancelledError:
-            raise
-        except Exception:  # noqa: BLE001 — one bad row must not block boot
-            # The guard covers the WHOLE per-record body, not only the send:
-            # this owner is awaited UNGUARDED from `main`, and a payload built
-            # out of a tombstone row is exactly where an unexpected type
-            # surfaces. No exception text is logged — a connector failure can
-            # include payload or credential material — and the durable bit
-            # retains enough state for the next boot to retry.
-            logger.error(
-                "Engagement outcome replay failed: id=%s — retained",
-                _short_engagement_id(rec),
-            )
-
-
-async def _replay_one_engagement_outcome(
-    registry, bus, rec, *, assistant_role: str,
-) -> None:
-    """#766: announce ONE owed engagement outcome. Raises; the caller retains."""
-    from specialist_registry import DelegationComplete
-
-    if not isinstance(rec.id, str) or not rec.id:
-        # Every downstream consumer treats the id as a string — the ack keys
-        # off it, the notice carries it, and the logs slice it. A row that does
-        # not have one cannot be announced or acknowledged coherently.
-        logger.error(
-            "Engagement row owes an outcome but has no usable id (%s) — "
-            "retained, not announced", _short_engagement_id(rec),
-        )
-        return
-
-    origin = dict(getattr(rec, "origin", None) or {})
-
-    # The obligation is only ever armed WITH a terminal status, so a row
-    # carrying it over a live status is a corrupt or hand-edited tombstone —
-    # and boot rewrites `active` to `idle` at load, so `idle` is the shape it
-    # would take. Announcing it would tell the engager that an engagement which
-    # is still resumable ended in an error, and the delivery would then
-    # discharge the obligation. Fail CLOSED: retain it and say so.
-    if rec.status not in ("completed", "cancelled", "error"):
-        logger.error(
-            "Engagement %s owes an outcome but is not terminal (status=%r) — "
-            "retained, not announced", _short_engagement_id(rec), rec.status,
-        )
-        return
-
-    # `origin` came off disk as JSON, so `role` is only a string by convention.
-    # An unhashable value — a list, say — raises out of the membership test
-    # below, and this owner is awaited unguarded from `main`.
-    _role = origin.get("role")
-    target_role = _role if isinstance(_role, str) and _role else assistant_role
-    if target_role not in bus.queues:
-        logger.error(
-            "Engagement %s owes its outcome to unknown role %r — retained for "
-            "retry", rec.id[:8], target_role,
-        )
-        return
-
-    succeeded = rec.status == "completed"
-    if succeeded:
-        message = ""
-    elif rec.status == "cancelled":
-        message = ("The engagement was cancelled, and this recovery notice "
-                   "does not carry its report.")
-    else:
-        _err = origin.get("error_message")
-        message = (_err if isinstance(_err, str) and _err
-                   else "The engagement ended in an error.")
-    synthetic = DelegationComplete(
-        delegation_id=rec.id,
-        agent=rec.role_or_type,
-        status="ok" if succeeded else "error",
-        # The EXACT outcome. Reporting a cancellation as a generic failure
-        # misstates what happened to the engager's work.
-        kind="" if succeeded else rec.status,
-        message=message,
-        # Nothing was retained on the record to carry, on any arm.
-        result_available=False,
-        origin=origin,
-        elapsed_s=0.0,
-        # #1087: this is a boot replay, so it says so, with the time the
-        # record went terminal — the synthesizer renders the same outcome
-        # statement and recorded time as for a delegation replay (#1084). The
-        # value is passed as persisted: the synthesizer renders anything that
-        # is not a usable time as unknown, and nothing here can raise on it.
-        # Only this producer sets them; the shared envelope below and every
-        # live engagement notice leave both at their defaults.
-        replayed_after_restart=True,
-        terminal_at=rec.completed_at,
-    )
-    # §2.A: the ONE bus envelope for an engagement outcome (routing only;
-    # this payload — no text, result_available=False, elapsed 0, and the
-    # replay mark above — is the replay's own).
-    import tools as _tools_mod
-    await _tools_mod.send_engagement_outcome(
-        bus, complete=synthetic, origin=origin,
-        ack=_engagement_delivery_ack(registry, rec.id),
-        source=rec.role_or_type, fallback_role=assistant_role)
-
-    logger.warning(
-        "Engagement outcome recovered: id=%s status=%s — NOTIFICATION posted",
-        rec.id[:8], rec.status,
-    )
-
-
 async def _notify_recovered_delegations(
     recovered_jobs,
     job_registry,
@@ -2799,7 +2481,7 @@ async def main() -> None:
     # #283: the agent-spawn occupancy limiter, constructed BEFORE the
     # registry so load() can restore one token per live marked record
     # (design r3, Sol: registry load used to precede limiter construction —
-    # restoration would silently no-op). Shared with tools via init_tools.
+    # restoration would silently no-op).
     from specialist_limits import AgentSpawnLimiter
     from tools import _AGENT_SPAWN_CAP
     agent_spawn_limiter = AgentSpawnLimiter(max_spawns=_AGENT_SPAWN_CAP)
@@ -2808,12 +2490,6 @@ async def main() -> None:
         agent_spawn_limiter=agent_spawn_limiter,
     )
     await engagement_registry.load()
-    # The jobs that were open when Casa stopped, taken before anything can
-    # launch a new one: only these are resumed at boot. A job launched once
-    # the channels and agents are up belongs to its launch, not to boot.
-    boot_job_ids = frozenset(
-        r.id for r in engagement_registry.active_and_idle()
-        if (r.origin or {}).get("job"))
 
     # Scheduler + trigger registry constructed here so the get_schedule
     # tool can see the registry via init_tools. The per-role
@@ -2981,7 +2657,6 @@ async def main() -> None:
         runtime=runtime,
         specialist_limiter=specialist_limiter,
         specialist_telemetry=specialist_telemetry,
-        agent_spawn_limiter=agent_spawn_limiter,  # #283 — same instance load() restored into
         voice_job_route_cap=ROUTE_CAP,
     )
     mcp_registry.register_sdk_factory(
@@ -3224,63 +2899,7 @@ async def main() -> None:
 
     bus.register("telegram", _telegram_outbound)
 
-    # Engagement infrastructure: InCasaDriver
-    from drivers.in_casa_driver import InCasaDriver
-
-    # Task 6 (spec §4.6): observe interactive specialist ResultMessages so
-    # their cost/usage reaches SpecialistTelemetry too (ephemeral sync/async
-    # delegations are captured in tools._run_delegated_agent). Only
-    # kind="specialist" engagements feed specialist telemetry; executor
-    # engagements are out of scope for this counter.
-    def _specialist_result_observer(engagement, result_msg, cost_usd) -> None:
-        if getattr(engagement, "kind", "") != "specialist":
-            return
-        from tokens import extract_usage
-        specialist_telemetry.record_cost(
-            engagement.role_or_type,
-            cost_usd=cost_usd,
-            usage=extract_usage(result_msg),
-        )
-
-    # The job runner: what Casa does around a job's session — the turn-end
-    # guard (continue, nudge once, park), the one automatic resume after a
-    # session death, and the boot resume.
-    import background_jobs
-    job_runner = background_jobs.JobRunner(
-        registry=engagement_registry, channel=tg_transport)
-
-    engagement_driver = InCasaDriver(
-        persist_session_id=engagement_registry.persist_session_id,
-        # S8: the profile a rebuilt session enforces is persisted before it opens.
-        persist_plugin_profiles=engagement_registry.update_plugin_profiles,
-        result_observer=_specialist_result_observer,
-        # The live record: the driver re-reads it before registering a
-        # client and before every write.
-        record_lookup=engagement_registry.get,
-        # #690: the in_casa half of INV-ENG-009. The registry's SYNCHRONOUS
-        # admission decision, called immediately before every write into a
-        # job's session. Injected so the driver stays importable without a
-        # registry.
-        begin_turn_delivery=engagement_registry.begin_turn_delivery,
-        # A working job is active to the stale reap and the idle sweep.
-        stamp_activity=engagement_registry.note_activity,
-        # The per-engagement lifecycle lock every resume owner takes (the
-        # delivery worker, recovery, boot resume): one owner per job.
-        lifecycle_lock=(telegram_channel.engagement_lifecycle_lock
-                        if telegram_channel is not None else None),
-        on_turn_end=job_runner.turn_ended,
-        on_session_lost=job_runner.session_lost,
-        on_operator_written=background_jobs.note_operator_input,
-        # A job whose launch is still in flight is the launch's: its
-        # delivery worker writes nothing until the launcher's finally.
-        launch_in_flight=engagement_registry.launch_in_flight,
-    )
-    _start_job_runner(job_runner, engagement_driver)
-
-    # Expose on the agent module so tools.emit_completion / cancel_engagement
-    # can find it without circular imports.
     import agent as agent_mod
-    agent_mod.active_engagement_driver = engagement_driver
 
     async def _memory_spool_notice(text: str) -> None:
         await operator_notify(channel_manager, text)
@@ -3323,21 +2942,7 @@ async def main() -> None:
         _sa_task.add_done_callback(_SCHEDULED_ASK_TASKS.discard)
 
     if telegram_channel is not None:
-        telegram_channel._engagement_registry = engagement_registry
-        telegram_channel._engagement_driver = engagement_driver
         telegram_channel._session_registry = session_registry
-
-        async def _finalize_cancel(rec, reason="user"):
-            # F2 (whole-branch r2): PROPAGATE _finalize_engagement's bool so the
-            # terminal command path can gate the answered-reservation re-anchor
-            # suppression on a successful strict terminal transition.
-            from tools import _finalize_engagement
-            return await _finalize_engagement(
-                rec, outcome="cancelled", text=f"Cancelled by {reason}.",
-                next_steps=[],
-                driver=engagement_driver,
-            )
-        telegram_channel._finalize_cancel = _finalize_cancel
 
     # 10b. Voice channel
     voice_sse_enabled = os.environ.get(
@@ -3870,30 +3475,6 @@ async def main() -> None:
         notify=lambda text: operator_notify(channel_manager, text),
         delete=_delete_step_line if tg_transport is not None else None)
 
-    # 13b'. #766: and every ENGAGEMENT outcome that still owes its engager a
-    # telling. Beside the delegation replay for the same reason it sits here:
-    # the obligation is discharged by a resident actually delivering its turn,
-    # so the notice has to be enqueued where a resident can run and deliver —
-    # after start_all() above and after the agent loops were started. Both
-    # existing terminal-record boot walks run far earlier, before either.
-    await _notify_recovered_engagement_outcomes(
-        engagement_registry, bus, assistant_role=assistant_role,
-    )
-    # 13b''. #1095 (INV-CFG-013): a specialist disabled while Casa was down
-    # never passed a reload's retirement, so its open conversations are closed
-    # here — after the channels started (a closure armed in this process is
-    # told live, never replayed: INV-ENG-018) and before background jobs
-    # resume (a disabled specialist's job must not be resumed).
-    left_open = await _close_disabled_specialist_engagements(
-        engagement_registry, specialist_registry)
-    # An ended job whose keyboards in the direct chat were not retired before
-    # the restart (the edits run on a task of their own) has them retired now.
-    if tg_transport is not None:
-        try:
-            tg_transport.retire_ended_job_keyboards()
-        except Exception:  # noqa: BLE001 — never fatal at boot
-            logger.warning("retiring ended jobs' keyboards failed", exc_info=True)
-    await _resume_background_jobs(engagement_registry, tg_transport, skip=left_open, only=boot_job_ids)  # noqa: E501
 
     # 13c. Surface any default-sync overwrites to the operator, once Casa's
     # Telegram endpoint is up (see notify_config_sync).
@@ -3928,28 +3509,6 @@ async def main() -> None:
     # raising RuntimeError on every fire (silent regression from v0.13.0).
     # Pass the coroutine functions directly with kwargs.
     session_sweeper.start()
-    # D-4 (v0.69.0): reap stale engagements FIRST, then run the idle pass —
-    # a record past the reap TTL is cancelled outright and must not also be
-    # suspended in the same daily run.
-    async def _engagement_daily_sweep() -> None:
-        # reap resolves the per-record driver itself; no driver arg here.
-        from tools import reap_stale_engagements
-        try:
-            reaped = await reap_stale_engagements()
-            if reaped:
-                logger.info("engagement sweep: reaped %d stale engagement(s)", reaped)
-        except Exception:  # noqa: BLE001 — reap failure must not starve the idle pass
-            logger.warning("engagement reap failed", exc_info=True)
-        await engagement_registry.sweep_idle_and_suspend(driver=engagement_driver)
-
-    scheduler.add_job(
-        _engagement_daily_sweep,
-        trigger="cron",
-        id="engagement_idle_sweep",
-        hour=8, minute=0,
-        replace_existing=True,
-        misfire_grace_time=3600,
-    )
     # A:§3.3 — authorization-grant TTL sweep, hourly. GrantStore has no
     # private loop of its own (unlike session_sweeper.py); this job is
     # its only reap seam.
@@ -4287,7 +3846,6 @@ async def main() -> None:
     job_registry.begin_shutdown()
     await _shutdown_cleanup(
         job_registry=job_registry,
-        engagement_registry=engagement_registry,
         scheduler=scheduler,
         session_sweeper=session_sweeper,
         runtime=runtime,
@@ -4302,7 +3860,6 @@ async def main() -> None:
 async def _shutdown_cleanup(
     *,
     job_registry: Any,
-    engagement_registry: Any,
     scheduler: Any,
     session_sweeper: Any,
     runtime: Any,
@@ -4321,18 +3878,8 @@ async def _shutdown_cleanup(
     rested on a sequence nothing ran. It is now a production coroutine a red
     case can drive end to end.
 
-    The statement ORDER is unchanged from the block it replaces, with exactly
-    one addition: the engagement-launch step, at the top, beside the job
-    ledger's own declaration.
+    The statement ORDER is unchanged from the block it replaces.
     """
-    # #698: the ENGAGEMENT ledger's twin of the line above, and in the same
-    # place for the same reason. It records `casa_shutdown` against every
-    # in-flight launch BEFORE cancelling it — cause carried, never inferred
-    # from the shape of a cancellation — then waits for those launches and
-    # their death reports. Here, at the top, because everything a dying launch
-    # needs is still up: Telegram, the bus, the drivers and the registry. Left
-    # to `asyncio.run`'s final sweep instead, the launch is cancelled with no
-    # cause and its reporter is killed mid-notice.
     # #882: declare the graceful stop to the turn path BEFORE anything can
     # await — synchronously, so no turn can be admitted in the window between
     # entering this coroutine and the declaration. From here a turn the pool
@@ -4356,7 +3903,6 @@ async def _shutdown_cleanup(
         logger.warning("phone stop not declared", exc_info=True)
 
     import tools as _tools_mod
-    await _tools_mod.stop_engagement_launches(engagement_registry)
 
     # #767 (INV-JOB-011), first of two: settle every delegation whose verdict
     # had already landed when the stop began — write its terminal and enqueue
@@ -4370,8 +3916,6 @@ async def _shutdown_cleanup(
     # cancelled first — the driver sweep re-finds their runs after the boot.
     import plugin_continuations
     plugin_continuations.stop_sweep()              # slice 5k: no sweep pass after the stop
-    import background_jobs
-    background_jobs.stop_watch()                    # no silent-job walk after the stop
     await plugin_continuations.CONTINUATIONS.drain()
     import plugin_stop
     await plugin_stop.drain()                       # a stop call still tearing down its stdio

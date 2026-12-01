@@ -1041,13 +1041,6 @@ _OK_HEAD_1084 = (
     "[System notification: your delegation to finance "
     "(id job-1) has returned with status=ok]\n\n"
 )
-_UNCOMMITTED_1084 = (
-    "[System notification: the launch turn of your engagement with finance "
-    "(id job-1) ended, and its outcome could not be recorded]\n\n"
-    "The engagement is still open and can be resumed; it did not fail. Tell "
-    "the user that the first turn ended without a recorded outcome and that "
-    "the job is still open — do NOT say the work failed or ended.\n"
-)
 
 
 def _live_1084(shape):
@@ -1152,20 +1145,6 @@ async def test_boot_replay_statement_on_each_terminal_arm(shape):
         assert replay_body.count("post-restart re-announcement") == 1
 
 
-# #1084 regression guard (green at the base; no receipt): the launch-outcome
-# arm is not terminal and renders its own prompt whatever the marker says.
-@pytest.mark.parametrize("marker", [False, True], ids=["live", "replay"])
-async def test_the_uncommitted_launch_arm_ignores_the_replay_marker(marker):
-    from specialist_registry import DelegationComplete
-    complete = DelegationComplete(
-        delegation_id="job-1", agent="finance", status="error",
-        kind="launch_outcome_uncommitted", message="m",
-        origin={"user_text": "q"}, replayed_after_restart=marker,
-    )
-    complete.terminal_at = 7200.0
-    assert _synth_1084(complete) == _UNCOMMITTED_1084 + _TAIL_926_GENERIC
-
-
 # RC-A2 — the producer carries the row's recorded terminal time, and a replay
 # statement discloses it (with an age read once from the synthesis clock); the
 # retained answer's single inserted block absorbs it; a live prompt never.
@@ -1257,7 +1236,6 @@ async def test_replay_statement_discloses_recorded_time(
     assert live_body == live
     assert live_body.count("Casa recorded") == 0
     assert live_body.count("age is unknown") == 0
-
 
 
 # RC-C — the recovery log names the row's kind. The orphan marker is written

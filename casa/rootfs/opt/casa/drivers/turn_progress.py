@@ -47,7 +47,7 @@ _NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 _HIDDEN_BUILTINS = frozenset({"Read", "Glob", "Grep", "Write", "Edit"})
 _HIDDEN_CASA = frozenset({
     "plugin_list", "persona_list", "specialist_install_inspect",
-    "persona_install_inspect", "get_item_fields", "emit_completion",
+    "persona_install_inspect", "get_item_fields",
     "trigger_ack_revoke", "callback_ack_revoke", "event_ack_revoke",
     "persona_ack_revoke", "consent_reprompt",
 })

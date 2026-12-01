@@ -102,11 +102,9 @@ copy of it.
 
 **Source**
 - `casa/rootfs/opt/casa/tools.py::_ordinary_change_gate`
-- `casa/rootfs/opt/casa/tools.py::close_specialist_engagements`
 
 **Tests**
 - `tests/test_pin_1095_warn_then_act.py`
-- `tests/test_pin_1095_removal_close.py`
 - `tests/test_1095_open_conversation_regressions.py`
 
 **Related**

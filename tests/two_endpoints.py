@@ -143,27 +143,6 @@ class FakeEndpoint:
         self.last_on_token = on_token
         return on_token
 
-    # -- job records -----------------------------------------------------
-    async def react(self, chat_id: int, message_id: int) -> bool:
-        self._record("react", chat_id, message_id)
-        return self._ready
-
-    async def post_job_start_line(self, rec: Any) -> "int | None":
-        self._record("post_job_start_line", rec)
-        return self._mid() if self._ready else None
-
-    async def post_job_parked(self, rec: Any, text: str) -> "int | None":
-        self._record("post_job_parked", rec, text)
-        return self._mid() if self._ready else None
-
-    async def post_job_question(self, rec: Any, qid: str, body: Any,
-                                options: list, captions: list) -> "int | None":
-        self._record("post_job_question", rec, qid, body, options, captions)
-        return self._mid() if self._ready else None
-
-    async def _retire_job_posts(self, rec: Any, posts: list) -> None:
-        self._record("retire_job_posts", rec, list(posts))
-
     # -- lifecycle -------------------------------------------------------
     async def start(self) -> None:
         self._record("start")

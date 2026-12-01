@@ -645,30 +645,6 @@ class TestTerminalGuards:
             )
         assert registry.active_and_idle() == []
 
-    async def test_sweep_does_not_resurrect_concurrently_finalized(self, registry):
-        """#326: the idle sweep awaits driver.cancel(); a finalizer that commits
-        a terminal status during that await must not be flipped back to idle."""
-        rec = await registry.create(
-            kind="executor", role_or_type="configurator", driver="in_casa",
-            task="t", origin={},
-        )
-        now = time.time()
-        rec.last_user_turn_ts = now - 90000  # > _SESSION_SUSPEND_IDLE_S
-
-        class Driver:
-            def is_alive(self, r):
-                return True
-
-            def get_session_id(self, r):
-                return "sid-1"
-
-            async def cancel(self, r):
-                # Concurrent finalizer wins while the sweep awaits us.
-                assert await registry.try_transition_terminal(rec.id, "cancelled")
-
-        await registry.sweep_idle_and_suspend(driver=Driver(), now_override=now)
-        assert registry.get(rec.id).status == "cancelled"
-
 
 class TestCreateCancellationSafety:
     async def test_create_cancelled_mid_persist_leaves_no_ghost(

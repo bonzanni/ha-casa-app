@@ -5,9 +5,9 @@ callback follows the operation its sign-in link belongs to.
 Driven through the real seams: the plugin admission hook and the result hook
 (``result_broker``) under a real grant identity derived from the turn's
 origin, run admission's card (``run_admission``), the Stop line
-(``plugin_stop``), a job's parking line (``background_jobs``), a continuation
-(``plugin_continuations``) rebuilt from a binding that survives a reload, and
-the callback ingress (``callback_episodes``) over a real spool. The two bots
+(``plugin_stop``), a continuation (``plugin_continuations``) rebuilt from a
+binding that survives a reload, and the callback ingress (``callback_episodes``)
+over a real spool. The two bots
 are the two-endpoint harness: Casa's (111, the resident's chat) and Alex's
 own (222). The own-chat state is ``own_voice.require_open_chat``'s, replaced
 here by a table with its documented answers."""
@@ -21,7 +21,6 @@ import pytest
 
 import agent as agent_mod
 import agent_lane
-import background_jobs
 import callback_attempts
 import callback_episodes as ce
 import callback_owner
@@ -510,23 +509,6 @@ async def test_a_run_status_card_never_notifies(world, monkeypatch, turn):
     assert (name, chat) == ("deliver_run_card", OPERATOR)
     assert world.alex.options == [("deliver_run_card", {"silent": True})]
     assert sends(world.casa) == []
-
-
-# -- job lines ---------------------------------------------------------------------------------
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("delivery,where", [(ALEX_CHAT, "alex"), (None, None)])
-async def test_a_jobs_parking_line_goes_to_its_delivery_or_nowhere(world, delivery, where):
-    rec = SimpleNamespace(id="e" * 32, origin={"_tg_bot": CASA_BOT, "chat_id": OPERATOR},
-                          delivery=delivery)
-    runner = background_jobs.JobRunner(registry=None, channel=world.transport)
-    await runner._post_parked(rec, "«Q3» stopped without finishing.")
-    posted = {"alex": sends(world.alex), "casa": sends(world.casa)}
-    assert posted["casa"] == []
-    if where is None:
-        assert posted["alex"] == []
-    else:
-        assert [c[0] for c in posted["alex"]] == ["post_job_parked"]
 
 
 # -- continuations: delivery kept, result to the requester -------------------------------------

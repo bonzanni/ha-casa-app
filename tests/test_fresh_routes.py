@@ -28,7 +28,7 @@ import yaml
 from aiohttp import WSMsgType, web
 
 import tools as tools_mod
-from channels.tg_address import CASA, AddressError, RouteMissing, TgAddress
+from channels.tg_address import CASA, AddressError, RouteMissing
 from memory import capture, occurrence
 from two_endpoints import (
     CASA_BOT, FINANCE_BOT, OPERATOR, FakeEndpoint, build_two_endpoints,
@@ -36,9 +36,7 @@ from two_endpoints import (
 from telegram_channel_double import MemoryBotIdStore, make_transport
 
 # fixtures shared with the memory suites
-from test_memory_capture import (  # noqa: F401 — pytest fixtures
-    _engagement_client, _rows_when, captured_events, mem,
-)
+from test_memory_capture import captured_events, mem  # noqa: F401 — pytest fixtures
 from test_voice_context_sanitize import voice_app  # noqa: F401 — pytest fixture
 
 pytestmark = pytest.mark.asyncio
@@ -95,41 +93,6 @@ async def test_equal_chat_and_message_on_two_bots_are_two_events(mem):
             occurrence.message_key("telegram", bot, CHAT, 7), text))
     rows = await captured_events(mem)
     assert sorted(r["text"] for r in rows) == ["to Ellen", "to Finance"]
-
-
-async def test_a_job_reply_is_keyed_by_the_bot_that_received_it(mem):
-    """Through a job reply: the endpoint hands ``submit_operator`` the
-    address it received the message at; the engagement's own route (here
-    ``CASA``, a turn born before Casa's bot was verified) is not used."""
-    from drivers.in_casa_driver import InCasaDriver
-    from engagement_registry import EngagementRecord
-    from turn_scripted_session import attach_session
-
-    drv = InCasaDriver()
-    rec = EngagementRecord(
-        id="f" * 32, kind="specialist", role_or_type="finance",
-        driver="in_casa", status="active", started_at=0.0,
-        last_user_turn_ts=0.0, completed_at=None,
-        sdk_session_id=None, task="t",
-        origin={"channel": "telegram", "_origin_route": "telegram",
-                "_origin_clearance": "private", "_tg_bot": CASA})
-    attach_session(drv, rec, _engagement_client())
-    try:
-        drv.submit_operator(rec, "on Ellen's bot",
-                            tg_message=TgAddress(CASA_BOT, CHAT, 55))
-        drv.submit_operator(rec, "on Finance's bot",
-                            tg_message=TgAddress(FINANCE_BOT, CHAT, 55))
-        rows = await _rows_when(mem, 6)
-    finally:
-        await drv.cancel(rec)
-    operator = {r["text"]: r["source_key"] for r in rows
-                if r["speaker_kind"] == "operator"}
-    assert operator == {
-        "on Ellen's bot": occurrence.engagement_key(
-            "telegram", CASA_BOT, rec.id, "55"),
-        "on Finance's bot": occurrence.engagement_key(
-            "telegram", FINANCE_BOT, rec.id, "55"),
-    }
 
 
 class _Endpoint:

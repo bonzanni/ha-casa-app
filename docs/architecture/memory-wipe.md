@@ -127,10 +127,10 @@ tool fence refuses its tool calls (`casa/rootfs/opt/casa/tools.py::_engagement_r
 What the operator sees depends on what the job was doing:
 
 - **Working**: at boot the resume is refused, and the job ends as an error, "could not be resumed after a restart",
-  with its last reported progress, if any (`background_jobs.py::JobRunner.resume_at_boot`).
+  with its last reported progress, if any.
 - **Waiting for the operator with nothing journaled**: boot leaves it alone, as it leaves
   any such job. Their next message is accepted, the resume it needs is refused, and the job
-  ends as an error, "its session ended unexpectedly" (`JobRunner.session_lost`).
+  ends as an error, "its session ended unexpectedly".
 
 The step reads `/data/engagements.json` strictly and never repairs it — a file it cannot
 read or parse, or one holding a malformed row, is left byte for byte as it is and nothing is
@@ -168,8 +168,6 @@ byte-identical. What it does not cover: a kept item may still mention something 
 copies outside Casa (a Home Assistant backup, a downloaded export) are untouched. A
 transcript root an engagement replaced with a symlink is not followed.
 
-**INV-MEM-046**: The wipe marks every open engagement record `context_rebuild_pending`, and the driver never resumes a marked record — a job open at the wipe ends as an error, at boot, or at the operator's next message when it was waiting for them with nothing journaled.
-
 Pinned through the real step over a record file, then the real registry, driver and job
 runner wired as boot wires them, with no session opened for the job on either path. What
 it does not cover: a record file the step cannot read strictly is left unmarked (above).
@@ -206,7 +204,6 @@ content does so inside the `maintenance.json` guard, or the scan fails.
 
 **Source**
 - `casa/rootfs/opt/casa/memory/maintenance.py`
-- `casa/rootfs/opt/casa/drivers/in_casa_driver.py::InCasaDriver.resume`
 - `casa/rootfs/opt/casa/tools.py::_engagement_rebuild_fence`
 - `casa/rootfs/opt/casa/supervisor_restart.py`
 - `casa/rootfs/opt/casa/tools.py::wipe_memory`

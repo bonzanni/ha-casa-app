@@ -180,8 +180,6 @@ the shared note.
 - `casa/rootfs/opt/casa/memory_tools.py::open_memory`
 - `casa/rootfs/opt/casa/memory_tools.py::correct_memory`
 - `casa/rootfs/opt/casa/memory_tools.py::_read_memory`
-- `casa/rootfs/opt/casa/tools.py::_engager_context`
-- `casa/rootfs/opt/casa/tools.py::query_engager`
 - `casa/rootfs/opt/casa/timekeeping.py::resolve_period`
 
 **Tests**
@@ -191,7 +189,6 @@ the shared note.
 - `tests/test_memory_open.py`
 - `tests/test_correct_memory_tool.py`
 - `tests/test_memory_tools_busy.py`
-- `tests/test_query_engager_tiers.py`
 
 **Related**
 - [`architecture/memory-serving.md`](../architecture/memory-serving.md)

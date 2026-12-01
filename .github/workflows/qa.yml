@@ -84,10 +84,6 @@ jobs:
         run: bash test-local/e2e/test_bundled_specialist_install.sh
       - name: E2E - scheduling
         run: bash test-local/e2e/test_scheduling.sh
-      - name: Engagement E-block
-        run: |
-          pip install "$(grep -i '^aiohttp==' casa/requirements.txt)"
-          bash test-local/e2e/test_engagement_E.sh
       - name: Delegation E-block
         run: bash test-local/e2e/test_delegation_E.sh
       - name: HA delegation

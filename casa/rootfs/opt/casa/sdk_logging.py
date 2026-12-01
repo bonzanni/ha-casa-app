@@ -1,9 +1,8 @@
 """SDK message-loop logging primitives (Phase 4b — Bug 3 + Bug 4).
 
 One module owns every per-message log shape and the stderr-callback
-factory. All consumers (the in_casa driver's session reader,
-agent._attempt_sdk_turn,
-tools.delegate_to_agent + _synthesize_answer) call into here so the
+factory. All consumers (agent._attempt_sdk_turn,
+tools.delegate_to_agent) call into here so the
 log shape is identical and tested in one place.
 
 Loggers:
@@ -280,9 +279,8 @@ def with_stderr_callback(
 ) -> ClaudeAgentOptions:
     """Return a copy of options with our stderr callback if not already set.
 
-    Caller provides engagement_id where available (in_casa start /
-    resume / query_engager) and None otherwise (assistant DM,
-    delegate_to_agent specialist invocation). Caller-provided
+    Caller provides engagement_id where available and None otherwise
+    (assistant DM, delegate_to_agent specialist invocation). Caller-provided
     ``stderr=`` callbacks (vanishingly rare in Casa code today) are
     preserved — we never overwrite.
 

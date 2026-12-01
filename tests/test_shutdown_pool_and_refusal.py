@@ -169,27 +169,22 @@ async def _shutdown(runtime, *, bound: float = 0.05, bus=None,
         bus = MagicMock(begin_shutdown=MagicMock(),
                         agent_loop_tasks=MagicMock(return_value=[]),
                         fail_pending=MagicMock())
-    engagement_registry = MagicMock()
-    engagement_registry.begin_launch_shutdown = MagicMock(return_value=0)
-    engagement_registry.drain_launches = AsyncMock()
     tools.init_tools(
         channel_manager=cm, bus=bus, specialist_registry=MagicMock(),
         mcp_registry=MagicMock(), trigger_registry=MagicMock(),
-        engagement_registry=engagement_registry)
+        engagement_registry=MagicMock())
     real_asyncio = casa_core.asyncio
     casa_core.asyncio = _FastWaitForAsyncio(bound)
     try:
         # #1400: a real facade goes through the production close.
         close_facade = (casa_core._close_butler_ha_facade if ha_facade is not None
                         else AsyncMock())
-        with patch.object(tools, "stop_engagement_launches", AsyncMock()), \
-             patch.object(tools, "drain_delegation_settlements", AsyncMock()), \
+        with patch.object(tools, "drain_delegation_settlements", AsyncMock()), \
              patch.object(casa_core, "_close_butler_ha_facade", close_facade), \
              patch.object(casa_core, "_drain_broker_before_channel_shutdown",
                           AsyncMock()):
             await casa_core._shutdown_cleanup(
                 job_registry=MagicMock(close=job_registry_close or AsyncMock()),
-                engagement_registry=engagement_registry,
                 scheduler=MagicMock(shutdown=MagicMock()),
                 session_sweeper=MagicMock(stop=AsyncMock()),
                 runtime=runtime,

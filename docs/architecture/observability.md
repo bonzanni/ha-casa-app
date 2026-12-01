@@ -99,8 +99,6 @@ redaction guarantee, and subprocess output never passes through it at all. Withi
 pipeline, redaction recognises patterns, registered exact values and credential-named
 keys — an unregistered, pattern-less secret under a benign key still passes.
 
-**INV-OBS-005**: Every in_casa engagement turn logs under a cid minted as the turn opens — the session reader's lines for that turn's frames, and its SDK read-task (tool-callback) lines while it is the session's running turn — and, as it opens, one INFO line under that cid ties it to the engagement id and the engaging cid.
-
 What it does not cover: a line from work that outlives its turn — a tool call the CLI
 abandoned, still finishing after the next turn started — carries whichever turn is running
 then; lines the job's delivery worker, its turn-end handler or its session-loss path log carry
@@ -154,12 +152,10 @@ it without changing what it means, and other things depend on the current behavi
 - `casa/rootfs/opt/casa/log_redact.py::redact`
 - `casa/rootfs/opt/casa/log_redact.py::redact_extras`
 - `casa/rootfs/opt/casa/casa_core.py::healthz`
-- `casa/rootfs/opt/casa/drivers/in_casa_driver.py::_EngagementTurn`
 
 **Tests**
 - `tests/test_log_redact.py`
 - `tests/test_log_cid.py`
-- `tests/test_job_turn_identity.py`
 
 **Related**
 - [`architecture/http-surface.md`](../architecture/http-surface.md)

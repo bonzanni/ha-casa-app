@@ -103,22 +103,6 @@ def test_a_delegated_inbox_specialist_gets_the_framework_server_exposing_both_to
     assert cfg.mcp_server_names == []                                # the config itself is untouched
 
 
-def test_an_engagement_build_offers_no_inbox_tools_and_no_inbox_read(tmp_path, bound, inbox_root):
-    """the coordinator's ruling R-D1 (a): only a specialist's delegated turns get its inbox;
-    its jobs and engagements (the builds that carry the launch grants) are offered neither
-    tool nor the read path, and the #541 ceiling is unchanged."""
-    inbox = _wire("finance", inbox_root)
-    res = ResolutionResult(registry_valid=True, plugins=[_plugin(tmp_path, "plain")])
-    opts = tools_mod._build_specialist_options(_specialist_cfg("finance"), resolution=res,
-                                               extra_casa_tools=tools_mod.SPECIALIST_CASA_GRANTS)
-    assert LIST_T not in opts.allowed_tools and SHARE_T not in opts.allowed_tools
-    cb = _path_scope(opts.hooks)
-    import asyncio
-    assert not asyncio.run(_read(cb, inbox.ready_dir + "/x.pdf"))
-    assert {"list_inbound_files", "share_inbound_file"}.isdisjoint(tools_mod._SPECIALIST_DISPATCH_CEILING)
-
-
-
 def test_a_delegated_resident_keeps_its_read_path_but_takes_no_inbox_tools(tmp_path, bound, inbox_root):
     """Diff round 3, Astra (third round on this grant — generalised): the delegated builder
     also builds a RESIDENT delegated by another resident; only a specialist's

@@ -81,7 +81,6 @@ test-tier2: test-tier1
 	cd $(ROOT) && bash test-local/e2e/test_external_surface.sh
 	cd $(ROOT) && bash test-local/e2e/test_specialist_delegation.sh
 	cd $(ROOT) && bash test-local/e2e/test_scheduling.sh
-	cd $(ROOT) && bash test-local/e2e/test_engagement_E.sh
 
 # `build` is a prerequisite here for the same reason it is on tier1 (#942):
 # without it tier3's image came only from the harness's own build_image, which

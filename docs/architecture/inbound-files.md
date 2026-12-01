@@ -148,8 +148,7 @@ live task's post, or arriving after a `📎` tap on a live task's card, goes int
 any bot — stored in the executor's inbox and readable by that task alone
 (`agent_inbox.grant_task_file`, INV-OWN-005, [`own-voice.md`](own-voice.md)). Everything else
 is the chat's default agent's, exactly as an unaddressed file is: a file replying to a
-specialist's post that belongs to no live task, a file replying to an ended task's post
-(INV-BGJOB-024), and a file arriving under an arming whose card belongs to no live task or that
+specialist's post that belongs to no live task, a file replying to an ended task's post, and a file arriving under an arming whose card belongs to no live task or that
 has expired. The arming arms the next file, whichever way that file goes: it is spent before
 the reply check, so no later file follows it
 ([`stored-call-buttons.md`](stored-call-buttons.md)). The files of one album go where its first
@@ -204,7 +203,7 @@ outcome is unknown rather than that nothing was kept. Display metadata is writte
 publication and is best-effort: a missing display name falls back to Casa's name and is never
 a failure.
 
-**INV-FILE-006**: A non-text message in the operator's chat goes into a live task when it replies to one of that task's posts or arrives while this operator's `📎` arming of that task's card is live (INV-OWN-005); every other non-text message — a reply to a specialist's post that belongs to no live task, a reply to an ended task's post (INV-BGJOB-024), one arriving under an arming that names no live task or has expired — takes the chat's default agent's path, byte for byte the path an unaddressed file takes, which starts a turn only for a stored file's caption (INV-FILE-004).
+**INV-FILE-006**: A non-text message in the operator's chat goes into a live task when it replies to one of that task's posts or arrives while this operator's `📎` arming of that task's card is live (INV-OWN-005); every other non-text message — a reply to a specialist's post that belongs to no live task, a reply to an ended task's post, one arriving under an arming that names no live task or has expired — takes the chat's default agent's path, byte for byte the path an unaddressed file takes, which starts a turn only for a stored file's caption (INV-FILE-004).
 
 The address is resolved before the classification refusal, synchronously, and an arming is
 consumed there whatever follows; for a file without a caption the default agent's path is

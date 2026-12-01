@@ -209,30 +209,6 @@ async def test_a_restricted_webhook_turn_reads_public_only(mem, turn):
     assert [h["text"] for h in out["hits"]] == ["the garage opens at seven"]
 
 
-async def test_query_engager_unknown_carries_guidance(mem, monkeypatch):
-    """INV-MEM-010: the engager query's synthesizer gets the engager's view
-    and a search; with nothing readable it is UNKNOWN, worded as not proof
-    of absence."""
-    from engagement_registry import EngagementRecord
-    rec = EngagementRecord(
-        id="e" * 32, kind="specialist", role_or_type="finance",
-        driver="in_casa", status="active", started_at=0.0,
-        last_user_turn_ts=0.0, completed_at=None,
-        sdk_session_id=None, task="a task", origin={"channel": "telegram",
-                                     "_origin_route": "telegram",
-                                     "_origin_clearance": "friends"})
-    store_event(mem, "the invoice total is private", tier="private")
-    token = tools.engagement_var.set(rec)
-    monkeypatch.setattr(tools, "_bus", None)
-    try:
-        out = payload(await tools.query_engager.handler(
-            {"question": "what is the invoice total?", "max_tokens": 100}))
-    finally:
-        tools.engagement_var.reset(token)
-    assert out["status"] == "unknown"
-    assert "NOT proof of absence" in out["message"]
-
-
 @pytest.mark.parametrize("stamped,seen", [
     ("public", ["the salary review is on friday"]),
     ("private", ["the salary is private", "the salary review is on friday"]),

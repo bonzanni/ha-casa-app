@@ -64,7 +64,7 @@ does not reach them.** One keeps the personality and the plugin versions it star
 and reads the specialist's current settings when it resumes. So a persona apply, an upgrade,
 a rollback or an uninstall warns before it changes a specialist that has any (INV-SPEC-022),
 and removing a specialist closes the ones still open — after an uninstall commits and its
-reload removes the specialist, and when a reload or a boot reads it disabled (INV-CFG-013) —
+reload removes the specialist, and when a reload or a boot reads it disabled —
 through the terminal funnel, outcome `cancelled`; a close that fails leaves that one open.
 
 **Much less survives a restart than the word "durable" suggests.** The record persists;
@@ -98,17 +98,16 @@ and its death report in
 What a launch abort rolls back and how far it gets, which launch-failure arms answer the
 calling turn with a named fault, and what a restart replays or refuses, are in
 [`architecture/engagement-failure-and-restart.md`](engagement-failure-and-restart.md). A launch
-cancelled before it answered is reported by the launch-death reporter (INV-ENG-030, in
+cancelled before it answered is reported by the launch-death reporter (in
 [`architecture/engagement-launch-detach.md`](engagement-launch-detach.md)); a job's session that
-ends after it is resumed once (INV-BGJOB-018).
+ends after it is resumed once.
 
 ## Extension points
 
 **A new driver** offers the lifecycle methods `InCasaDriver` offers: `open`, `cancel`, `resume`
 and `is_alive`.
 `open` only opens the session; the launch queues the session's first input after it, so a
-failure in `open` is a launch abort and nothing it runs belongs to the launching tool call
-(INV-ENG-021). Those methods say nothing about OS identity or filesystem reach: a driver that
+failure in `open` is a launch abort and nothing it runs belongs to the launching tool call. Those methods say nothing about OS identity or filesystem reach: a driver that
 runs its agent as a separate OS process owes its own containment.
 
 **The brief is the job's first input.** For the in-process driver it is the opening user
@@ -123,7 +122,7 @@ argument to the transition, not a predicate), whether the strict rollback restor
 whether a record carrying it survives the terminal-retention expiry. One does so today:
 expiring the row would delete the obligation along with the state needed to discharge it.
 `terminal_notification_pending` is the telling a finalized outcome still owes the party that
-asked for the work (INV-ENG-018, in
+asked for the work (in
 [`architecture/engagement-terminal-telling.md`](engagement-terminal-telling.md)). A legacy row
 missing the key decodes as owing NOTHING — the opposite default would discharge the whole
 tombstone's worth of obligations at the first boot after an upgrade.
@@ -143,16 +142,11 @@ persisting ledger checks it — is answered in the same document.
 
 **Source**
 - `casa/rootfs/opt/casa/engagement_registry.py::EngagementRecord`
-- `casa/rootfs/opt/casa/drivers/in_casa_driver.py::InCasaDriver`
-- `casa/rootfs/opt/casa/tools.py::_launch_interactive_engagement`
 
 **Tests**
-- `tests/test_engagement_stays_open.py`
 - `tests/test_delegate_to_agent.py`
 - `tests/test_delegate_to_agent_interactive.py`
 - `tests/test_engagement_registry.py`
-- `tests/test_idle_sweep.py`
-- `tests/test_in_casa_inbound_admission.py`
 
 **Related**
 - [`architecture/overview.md`](../architecture/overview.md)

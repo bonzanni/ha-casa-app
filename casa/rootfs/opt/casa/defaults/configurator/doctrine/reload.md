@@ -32,10 +32,7 @@ What you cannot change, whatever you commit:
 
 Flipping a specialist's `enabled` flag to false tears the specialist down when the
 commit's reload reads it (no agent, no bus queue, no jobs or routes, not delegatable),
-and reports `teardown_disabled_specialist`. The teardown also closes the specialist's
-open conversations (a close that failed is reported as
-`teardown_incomplete_close_engagements`, the operator is told, and the next `agents`
-reload retries it) — say so before flipping the flag.
+and reports `teardown_disabled_specialist`.
 
 ## Changes no commit can see
 

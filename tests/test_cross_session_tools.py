@@ -23,7 +23,6 @@ import sys
 import types
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -246,34 +245,9 @@ def test_specialist_and_executor_options(monkeypatch):
         _assert_locked(opts)
         _assert_no_user_source(opts)
         # The per-delegation session id is chosen by the delegation runner,
-        # never here: in_casa engagements launch and resume through these.
+        # never here.
         assert opts.session_id is None
         assert opts.tools == built_ins
-
-
-@pytest.mark.parametrize("kind", ["specialist"])
-def test_engagement_resume_options(monkeypatch, kind):
-    import plugin_registry
-    import tools as tools_mod
-
-    monkeypatch.setattr(
-        tools_mod.plugin_registry, "resolve_for",
-        lambda t: plugin_registry.ResolutionResult(registry_valid=True))
-    monkeypatch.setattr("hooks.resolve_hooks", lambda *a, **kw: {})
-    spec_reg = MagicMock()
-    spec_reg.get = MagicMock(return_value=_specialist_cfg())
-    tools_mod.init_tools(
-        channel_manager=MagicMock(), bus=MagicMock(),
-        specialist_registry=spec_reg, mcp_registry=MagicMock(),
-        trigger_registry=MagicMock(), engagement_registry=MagicMock(),
-    )
-    role = "finance"
-    opts = tools_mod.build_engagement_resume_options(
-        SimpleNamespace(kind=kind, role_or_type=role), "sess-1")
-    assert opts.resume == "sess-1"
-    assert opts.session_id is None
-    _assert_locked(opts)
-    _assert_no_user_source(opts)
 
 
 class _CapturingClient:
@@ -294,22 +268,6 @@ class _CapturingClient:
     async def receive_response(self):
         if False:
             yield None
-
-
-async def _synthesis_launches(monkeypatch) -> list:
-    import tools
-
-    launches = []
-
-    class Client(_CapturingClient):
-        def __init__(self, options):
-            launches.append(options)
-
-    monkeypatch.setattr(tools, "ClaudeSDKClient", Client)
-    monkeypatch.setattr(tools.sdk_logging, "with_stderr_callback",
-                        lambda options, engagement_id=None: options)
-    await tools._synthesize_answer("q?", "ctx", max_tokens=50)
-    return launches
 
 
 async def _classifier_launches(monkeypatch) -> list:
@@ -380,19 +338,10 @@ async def _memory_writer_launches(monkeypatch) -> list:
 # Every launch each one-shot makes for one call: the classifier re-asks an
 # empty reply once (#508), so it launches twice and both launches count.
 _ONE_SHOTS = {
-    "synthesis": (_synthesis_launches, 1),
     "classifier": (_classifier_launches, 2),
     "action_judgement": (_judgement_launches, 1),
     "memory_writer": (_memory_writer_launches, 1),
 }
-
-
-async def test_query_engager_synthesis_options(monkeypatch):
-    launches = await _synthesis_launches(monkeypatch)
-    assert len(launches) == 1
-    _assert_locked(launches[0])
-    _assert_loads_no_settings_source(launches[0])
-    assert launches[0].tools == []
 
 
 async def test_tier_classifier_options(monkeypatch):
@@ -450,7 +399,6 @@ def test_pinned_sdk_forwards_the_denial_and_the_refusal_to_the_cli():
     assert settings["crossSessionInbound"] == "refuse"
 
 
-
 # Every production ClaudeAgentOptions construction, by file and enclosing
 # function, and the real-builder test above that exercises it. A new site, a
 # moved one or a removed one fails the sweep until it is listed here — and
@@ -463,9 +411,6 @@ EXPECTED_SITES = {
         "test_specialist_and_executor_options",
     ("tools.py", "_build_guest_options"):
         "test_guest_options.py::test_no_casa_tools_no_handoff_no_delegates_no_builtins",
-    ("tools.py", "_build_plugin_job_options"):
-        "test_plugin_job_launch.py::test_worker_options_record_and_topic",
-    ("tools.py", "_synthesize_answer"): "test_query_engager_synthesis_options",
     ("tier_classifier.py", "classify_tier"): "test_tier_classifier_options",
     ("action_judgement.py", "_ask_check"): "test_action_judgement_options",
     ("memory/model_port.py", "writer_options"): "test_memory_writer_options",

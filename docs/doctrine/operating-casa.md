@@ -303,7 +303,6 @@ the right action depends on something only the person knows, ask.
 
 **Source**
 - `casa/rootfs/opt/casa/authz_grants.py::GrantKey`
-- `casa/rootfs/opt/casa/tools.py::emit_completion`
 
 **Tests**
 - `tests/test_recall_absence_invariant.py`

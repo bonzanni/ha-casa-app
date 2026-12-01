@@ -9,9 +9,8 @@ with two bots — 111, Casa's own (role ``assistant``), and 222 (role
 * ``send_message`` from a finance turn goes through 222 only;
 * a turn born with no parent (voice, ``/invoke``, a webhook) on the one bot
   production runs delivers once and never fails for want of a route;
-* a scheduled job's route is decided when it is launched and kept: a later
-  binding of its role to another bot does not move its question or its posts;
-* both completion envelopes carry the route back to the turn that answers;
+* the delegation completion envelope carries the route back to the turn
+  that answers;
 * before Casa's bot has any id (a first boot, a replaced token) a turn's
   route is ``CASA``: a file sent then reports the channel unavailable and
   stays owed, and a scheduled question is refused before anything is
@@ -148,75 +147,8 @@ async def test_a_turn_born_with_no_parent_delivers_once_on_the_one_bot(ingress):
 
 
 # ---------------------------------------------------------------------------
-# A scheduled job: its route is born at launch and persists with it
-# ---------------------------------------------------------------------------
-
-
-class _JobRegistry:
-    """The engagement registry a job's question reads, for one record."""
-
-    def __init__(self, rec):
-        self.rec = rec
-
-    def get(self, eid):
-        return self.rec if eid == self.rec.id else None
-
-    def counts_as_live(self, eid):
-        return eid == self.rec.id
-
-    def new_job_question(self, eid, question, options):
-        return "q1"
-
-    async def promote_from_quiet(self, eid):
-        return True
-
-
-async def test_a_question_with_no_bot_for_its_route_is_not_asked(monkeypatch):
-    """A job whose delivery names a bot Casa no longer runs: the question is
-    reported not posted, as when a post fails, and nothing raises."""
-    env = build_two_endpoints()
-    _init(env.manager)
-    origin = {"role": "finance", "channel": "telegram", "chat_id": OPERATOR,
-              "_tg_bot": 333, "job": {"started_by": "operator"}}
-    from channels.tg_address import TgAddress
-    rec = SimpleNamespace(id="e2", kind="specialist", role_or_type="finance",
-                          origin=origin, executor="finance",
-                          delivery=TgAddress(333, OPERATOR))
-    monkeypatch.setattr(tools, "_engagement_registry", _JobRegistry(rec))
-    token = tools.engagement_var.set(rec)
-    try:
-        res = await _call(tools.ask_operator, with_scope(dict(origin)),
-                          {"question": "Keep the duplicates?"})
-    finally:
-        tools.engagement_var.reset(token)
-
-    assert _payload(res) == {
-        "status": "error", "kind": "delivery_failed",
-        "message": "the question was not posted; you may ask again"}
-    assert _sent(env, "post_job_question") == {CASA_BOT: 0, FINANCE_BOT: 0}
-
-
-# ---------------------------------------------------------------------------
 # Completion envelopes carry the route
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("route", [FINANCE_BOT, CASA])
-async def test_the_engagement_outcome_envelope_carries_the_route(route):
-    from specialist_registry import DelegationComplete
-
-    bus = SimpleNamespace(notify=AsyncMock())
-    origin = {"role": "assistant", "channel": "telegram", "chat_id": OPERATOR,
-              "cid": "c5", "_tg_bot": route}
-
-    await tools.send_engagement_outcome(
-        bus, complete=DelegationComplete(delegation_id="e3", agent="finance",
-                                         status="ok"),
-        origin=origin, ack=None)
-
-    msg = bus.notify.await_args.args[0]
-    assert msg.context["_tg_bot"] == route
-    assert msg.context["engagement_id"] == "e3"
 
 
 @pytest.mark.parametrize("route", [FINANCE_BOT, CASA])

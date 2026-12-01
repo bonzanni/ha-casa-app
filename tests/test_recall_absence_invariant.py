@@ -4,16 +4,9 @@
 unavailable — because an agent that says "I have no record of that" when the
 store merely timed out is lying to the operator.
 
-A blank query was a silent fourth case wearing the second one's clothes: it
-reached a speaking surface — `query_engager` accepted a blank question and
-returned `status="unknown"`, which its tool description defines as "the memory
-was searched and holds nothing relevant". No search had run.
-
-The fix: **the blank query is a caller bug**, not an outcome —
-`query_engager` rejects it as `empty_query` at the tool boundary. The template
-test below keeps the shipped executor prompts from asserting that Casa has no
-memory: an executor starts with no memory block, and its prompt must not read
-that as "nothing is known".
+The template tests below keep the shipped executor prompts from asserting
+that Casa has no memory: an executor starts with no memory block, and its
+prompt must not read that as "nothing is known".
 
 SCOPE (Sol + Terra, Important): the template tests cover the SHIPPED DEFAULTS
 under `defaults/agents/executors` only. Live executors load from
@@ -27,7 +20,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
 import yaml
 
 CASA_ROOT = (
@@ -106,37 +98,6 @@ def test_no_executor_template_claims_casa_has_no_memory():
         "An executor prompt asserts Casa has no memory — the conflation #201 "
         "is about. Drop the wording:\n  " + "\n  ".join(offenders)
     )
-
-
-@pytest.mark.asyncio
-async def test_query_engager_rejects_a_blank_question_instead_of_claiming_absence():
-    """The bug #201 named, at the surface where it actually spoke.
-
-    `status="unknown"` is documented as "the memory was searched and holds
-    nothing relevant". A blank question must never reach it.
-    """
-    import tools
-
-    class _Engagement:
-        id = "eng-1"
-        role_or_type = "configurator"
-        origin = {"channel": "telegram"}
-
-    token = tools.engagement_var.set(_Engagement())
-    try:
-        for blank in ("", "   "):
-            result = await tools.query_engager.handler(
-                {"question": blank, "max_tokens": 500},
-            )
-            payload = result["content"][0]["text"]
-            assert '"kind": "empty_query"' in payload or "empty_query" in payload, (
-                f"blank question returned {payload!r}"
-            )
-            assert '"unknown"' not in payload, (
-                "a blank question was reported as a completed zero-hit search"
-            )
-    finally:
-        tools.engagement_var.reset(token)
 
 
 def tools_source_path() -> str:

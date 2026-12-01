@@ -40,7 +40,6 @@ logger = logging.getLogger(__name__)
 # Sweep constants
 # ---------------------------------------------------------------------------
 
-_SESSION_SUSPEND_IDLE_S = 86400
 # D-4 (v0.69.0): terminal tombstones stay on disk this long, then age out of
 # the snapshot on the next write — bounds the file while keeping post-mortems
 # working across restarts.
@@ -56,8 +55,8 @@ LAUNCH_CWD_KEY = "launch_cwd"
 def _usable_time(value: object) -> bool:
     """#1094: whether a persisted ``completed_at`` is a time retention can age.
 
-    ``load()`` carries ``completed_at`` exactly as the tombstone holds it
-    (INV-ENG-018), so it can be anything JSON decodes to. This is the test
+    ``load()`` carries ``completed_at`` exactly as the tombstone holds it, so
+    it can be anything JSON decodes to. This is the test
     ``agent._replay_time_sentence`` applies to the same value — an int or
     float, not a bool, and finite — mirrored rather than imported, because
     ``agent`` imports this module; a test pins that the two agree. Unlike the
@@ -1772,52 +1771,4 @@ class EngagementRegistry:
     # -- v0.79.0 (§4) question numbering + open-question ledger --------------
 
     # -- v0.79.0 (§5) live-summary state ------------------------------------
-
-    async def sweep_idle_and_suspend(
-        self, *, driver: Any, now_override: float | None = None,
-    ) -> None:
-        """Daily scan: tear down in_casa clients idle past the suspend threshold.
-
-        ``driver`` is the ``InCasaDriver`` instance — used to
-        check is_alive, read session_id, and close the client. For tests,
-        ``now_override`` short-circuits ``time.time()``.
-        """
-        import time
-
-        import background_jobs
-
-        now = now_override if now_override is not None else time.time()
-
-        for rec in list(self.active_and_idle()):
-            idle_s = now - rec.last_user_turn_ts
-
-            # Session suspension. A job whose session is in
-            # use — a turn is running (one turn can run for hours, with or
-            # without activity) or Casa is recovering it — is not idle, and
-            # is skipped.
-            if (rec.status == "active"
-                    and idle_s > _SESSION_SUSPEND_IDLE_S
-                    and driver.is_alive(rec)
-                    and not background_jobs.session_in_use(driver, rec, now)):
-                session_id = driver.get_session_id(rec)
-                try:
-                    await driver.cancel(rec)
-                except Exception as exc:  # noqa: BLE001
-                    logger.warning(
-                        "sweep: driver.cancel(%s) failed: %s", rec.id[:8], exc,
-                    )
-                if session_id is not None:
-                    # #302: persist_session_id is STRICT now. The client is
-                    # already cancelled, so on a failed write we still mark
-                    # idle (nothing can be undone) — the session id is then
-                    # lost to a restart, WARN says so.
-                    try:
-                        await self.persist_session_id(rec.id, session_id)
-                    except Exception as exc:  # noqa: BLE001
-                        logger.warning(
-                            "sweep: session-id persist for %s failed — the "
-                            "suspended session cannot resume across a "
-                            "restart: %s", rec.id[:8], exc,
-                        )
-                await self.mark_idle(rec.id)
 

@@ -685,20 +685,17 @@ def task_file_granted(task_id: str, path: Path) -> bool:
     return bool(granted) and os.path.normpath(str(path)) in granted
 
 
-def delegated_build_grants(cfg, *, engagement: bool, task_id: "str | None" = None) -> Grants:
+def delegated_build_grants(cfg, *, task_id: "str | None" = None) -> Grants:
     """The ONE rule for the delegated builder (diff rounds 1–3 found the same
     grant three times, each from a different caller — generalised here):
-    a job or engagement build gets nothing (coordinator's ruling R-D1 (a));
-    any other build of an inbox role gets its own ``ready/`` as a readable
-    prefix; only a SPECIALIST also gets the two inbound-file tools — a
-    resident's tools stay what its own configuration lists, wherever it runs
+    a build of an inbox role gets its own ``ready/`` as a readable prefix;
+    only a SPECIALIST also gets the two inbound-file tools — a resident's
+    tools stay what its own configuration lists, wherever it runs
     (INV-FILE-002). A build for the task *task_id* also gets that task's read
     check, consulted at each Read decision."""
     read_check = None
     if task_id is not None:
         read_check = lambda path: task_file_granted(task_id, path)  # noqa: E731
-    if engagement:
-        return Grants((), (), read_check)
     prefixes, tools = grants_for(getattr(cfg, "role", ""))
     if getattr(cfg, "kind", "") != "specialist":
         tools = ()

@@ -1,10 +1,10 @@
 """The wipe's doors in casa-main: the restart request, the consent tap's
-update confirmed before it (Q20), the courtesy flag and its two readers, and
+update confirmed before it (Q20), the courtesy flag and its reader, and
 what happens when no restart comes (§14 tests 8 and 9c2).
 
 The window between consent and the restart has no admission guarantee: the
-flag is a message nicety read on the operator DM path and the
-engagement-topic path only, and nothing else in Casa reads the intent."""
+flag is a message nicety read on the operator DM path only, and nothing else
+in Casa reads the intent."""
 from __future__ import annotations
 
 import ast
@@ -310,46 +310,12 @@ async def test_a_dm_after_a_failed_request_is_an_ordinary_turn(supervisor):
     assert channel._app.bot.sent == []
 
 
-async def test_a_reply_into_a_job_gets_the_line_and_no_turn(supervisor):
-    from channels.telegram import TelegramChannel, _NoticeTarget
-
-    channel = TelegramChannel(known_bot_id=111, bot_token="T", chat_id="42",
-                              default_agent="assistant", bus=None)
-    notices, turns = [], []
-
-    async def reply(chat_id, message_id, text):
-        notices.append(text)
-
-    class _Driver:
-        def submit_operator(self, rec, text, **kw):
-            turns.append(text)
-
-    channel._send_dm_reply = reply
-    channel._engagement_driver = _Driver()
-    rec = types.SimpleNamespace(id="e" * 32, origin={})
-    target = _NoticeTarget(address=channel.address(42, 7))
-
-    assert await channel._deliver_to_job(rec, "first",
-                                         notice_target=target) is True
-    assert (turns, notices) == (["first"], [])
-    assert await _answered()
-    assert await channel._deliver_to_job(rec, "second",
-                                         notice_target=target) is False
-    assert turns == ["first"]
-    assert notices == [maintenance.COURTESY_LINE]
-    # a system turn into the engagement is not the operator's message
-    assert await channel.deliver_system_turn(rec, "continue") is True
-    assert turns == ["first", "continue"]
-    assert notices == [maintenance.COURTESY_LINE]
-
-
 # --- nothing else reads the flag or the intent -------------------------------------
 
 #: Every function outside ``memory/maintenance.py`` that may name the flag
 #: or the intent's reader: the two courtesy readers, boot, and the doors.
 ALLOWED = {
     ("channels/telegram.py", "_dispatch_dm_turn"): {"restart_pending"},
-    ("channels/telegram.py", "_deliver_to_job"): {"restart_pending"},
     ("casa_core.py", "main"): {"read_intent"},
     # the size meter reports whether one is pending; it refuses nothing
     ("memory/meter.py", "measure"): {"maintenance.json"},
@@ -386,7 +352,7 @@ def readers(code: Path) -> dict[tuple[str, str], set[str]]:
     return found
 
 
-def test_nothing_but_the_two_courtesy_paths_and_boot_reads_the_flag():
+def test_nothing_but_the_courtesy_path_and_boot_reads_the_flag():
     found = readers(CODE)
     assert found == ALLOWED
 

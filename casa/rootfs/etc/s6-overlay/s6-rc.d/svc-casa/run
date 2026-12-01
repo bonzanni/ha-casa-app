@@ -153,8 +153,7 @@ if [ "$_log_level" != "null" ] && [ -n "$_log_level" ]; then
     export LOG_LEVEL="$_log_level"
 fi
 
-# D-4 (v0.69.0): stale-engagement reap TTL in days; 0 disables the reap.
-# tools._engagement_reap_days() falls back to 7 when unset/invalid.
+# Stale-engagement reap TTL in days: still exported, no longer read.
 _reap_days="$(bashio::config 'engagement_reap_days')"
 if [ "$_reap_days" != "null" ] && [ -n "$_reap_days" ]; then
     export ENGAGEMENT_REAP_DAYS="$_reap_days"

@@ -1,15 +1,13 @@
-"""The job launch owner's engagement launch, and the retired interactive mode.
+"""The retired interactive mode.
 
 Interactive specialist engagements (``delegate_to_agent(mode='interactive')``)
-are retired in favour of the agent's own chat; a specialist's background job still runs as
-an engagement in its own topic through the one launch owner,
-``tools._launch_interactive_engagement``. The shared specialist fixtures here
-are imported by other suites."""
+are retired in favour of the agent's own chat. The shared specialist fixtures
+here are imported by other suites."""
 
 from __future__ import annotations
 
 import json
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -53,177 +51,6 @@ def _make_alex_cfg():
     return cfg
 
 
-def _job(title="Plan Q2"):
-    import background_jobs as jobs
-    return jobs.JobDecl("finplan:plan", "finplan", "plan", "finplan:plan",
-                        title, None)
-
-
-async def launch_job(task="Plan Q2", context="", *, origin=None, job=None,
-                     agent="finance"):
-    """Launch a specialist-hosted job on the launch owner (the plugin pin
-    stamped on the origin first)."""
-    import agent as agent_mod
-    import tools
-
-    job = job or _job()
-    origin = dict(origin or {
-        "role": "assistant", "channel": "telegram", "_tg_bot": 111,
-        "chat_id": "c1", "cid": "x", "user_text": "hi", "scope": "business",
-    })
-    origin.setdefault("plugin_job", {"plugin": job.plugin})
-    token = agent_mod.origin_var.set(origin)
-    try:
-        return await tools._launch_interactive_engagement(
-            agent, task, context, origin, job=job)
-    finally:
-        agent_mod.origin_var.reset(token)
-
-
-class TestJobLaunchEngagement:
-    async def test_creates_the_engagement_and_opens_no_topic(self, tmp_path, monkeypatch):
-        import agent as agent_mod
-        from engagement_registry import EngagementRegistry
-        from tools import init_tools
-
-        reg = EngagementRegistry(tombstone_path=str(tmp_path / "e.json"))
-        tch = MagicMock()
-        cm = MagicMock(); cm.get.return_value = tch
-        specialist_reg = MagicMock()
-        specialist_reg.get.return_value = _make_alex_cfg()
-        bus = MagicMock(); bus.notify = AsyncMock()
-        init_tools(
-            channel_manager=cm, bus=bus,
-            specialist_registry=specialist_reg, mcp_registry=MagicMock(),
-            trigger_registry=MagicMock(), engagement_registry=reg,
-            agent_role_map={"assistant": _make_assistant_cfg()},
-        )
-        driver = MagicMock()
-        driver.open = AsyncMock()
-        agent_mod.active_engagement_driver = driver
-
-        res = await launch_job("Plan Q2")
-        payload = json.loads(res["content"][0]["text"])
-        assert payload["status"] == "pending"
-        assert "topic_id" not in payload
-        driver.open.assert_awaited_once()
-        rec = reg.get(payload["engagement_id"])
-        assert rec is not None
-        # the brief is the session's first write, queued once
-        assert driver.enqueue_brief.call_count == 1
-        assert driver.enqueue_brief.call_args.args[0] is rec
-
-    async def test_record_excludes_env_withheld_plugin(self, tmp_path,
-                                                       monkeypatch):
-        # #424 r3 (Terra r3-1 / Sol r3-2): the engagement record must pin
-        # what the session actually LAUNCHED with. Recording the unfiltered
-        # resolution lets a later resume — after the secret is wired — load
-        # a plugin mid-engagement that the engagement never started with.
-        import agent as agent_mod
-        from engagement_registry import EngagementRegistry
-        from plugin_registry import reload_snapshot
-        from tools import init_tools
-        try:
-            from tests.plugin_fixtures import entry, mk_artifact, mk_registry
-        except ImportError:
-            from plugin_fixtures import entry, mk_artifact, mk_registry
-
-        store = tmp_path / "store"
-        e = entry("finplug", ["specialist:finance"])
-        mk_artifact(store, "finplug", e["artifact_id"],
-                    mcp_servers={"finplug": {"env": {"K": "${FIN_REC_KEY}"}}})
-        reload_snapshot(registry_path=mk_registry(tmp_path, [e]),
-                        store_root=store)
-        monkeypatch.delenv("FIN_REC_KEY", raising=False)
-
-        reg = EngagementRegistry(tombstone_path=str(tmp_path / "e.json"))
-        tch = MagicMock()
-        cm = MagicMock(); cm.get.return_value = tch
-        specialist_reg = MagicMock()
-        specialist_reg.get.return_value = _make_alex_cfg()
-        bus = MagicMock(); bus.notify = AsyncMock()
-        init_tools(
-            channel_manager=cm, bus=bus,
-            specialist_registry=specialist_reg, mcp_registry=MagicMock(),
-            trigger_registry=MagicMock(), engagement_registry=reg,
-            agent_role_map={"assistant": _make_assistant_cfg()},
-        )
-        driver = MagicMock()
-        driver.open = AsyncMock()
-        agent_mod.active_engagement_driver = driver
-
-        res = await launch_job("Plan Q2")
-        payload = json.loads(res["content"][0]["text"])
-        assert payload["status"] == "pending"
-        rec = reg.get(payload["engagement_id"])
-        assert rec is not None
-        assert all(a["name"] != "finplug" for a in rec.plugin_artifacts)
-
-    @pytest.mark.parametrize("channel", ["webhook", "voice_ws"])
-    async def test_a_request_from_another_channel_is_refused(
-            self, tmp_path, monkeypatch, channel):
-        """A job talks to the operator in their Telegram direct chat: a
-        request that came from another channel cannot start one."""
-        import agent as agent_mod
-        from engagement_registry import EngagementRegistry
-        from tools import init_tools
-
-        reg = EngagementRegistry(tombstone_path=str(tmp_path / "e.json"))
-        cm = MagicMock(); cm.get.return_value = MagicMock()
-        specialist_reg = MagicMock()
-        specialist_reg.get.return_value = _make_alex_cfg()
-        init_tools(
-            channel_manager=cm, bus=MagicMock(),
-            specialist_registry=specialist_reg, mcp_registry=MagicMock(),
-            trigger_registry=MagicMock(), engagement_registry=reg,
-            agent_role_map={"assistant": _make_assistant_cfg()},
-        )
-        driver = MagicMock(); driver.open = AsyncMock()
-        agent_mod.active_engagement_driver = driver
-        res = await launch_job("x", origin={
-            "role": "assistant", "channel": channel, "chat_id": "c1",
-            "cid": "x", "user_text": "hi"})
-        payload = json.loads(res["content"][0]["text"])
-        assert payload["kind"] == "engagement_wrong_origin", payload
-        assert reg.active_and_idle() == []
-        driver.open.assert_not_awaited()
-
-    async def test_driver_start_failure_ends_the_record(
-        self, tmp_path, monkeypatch,
-    ):
-        """L23 leak guard: a failed driver.open in the job launch path ends
-        its record ``error`` and writes nothing into the session."""
-        import agent as agent_mod
-        from engagement_registry import EngagementRegistry
-        from tools import init_tools
-
-        reg = EngagementRegistry(tombstone_path=str(tmp_path / "e.json"))
-        tch = MagicMock()
-        cm = MagicMock(); cm.get.return_value = tch
-        specialist_reg = MagicMock()
-        specialist_reg.get.return_value = _make_alex_cfg()
-        bus = MagicMock(); bus.notify = AsyncMock()
-        init_tools(
-            channel_manager=cm, bus=bus,
-            specialist_registry=specialist_reg, mcp_registry=MagicMock(),
-            trigger_registry=MagicMock(), engagement_registry=reg,
-            agent_role_map={"assistant": _make_assistant_cfg()},
-        )
-        driver = MagicMock()
-        driver.open = AsyncMock(side_effect=RuntimeError("boom"))
-        agent_mod.active_engagement_driver = driver
-
-        res = await launch_job("Plan Q2")
-        payload = json.loads(res["content"][0]["text"])
-        assert payload["status"] == "error"
-        assert payload["kind"] == "driver_start_failed"
-        assert driver.enqueue_brief.call_count == 0
-
-        [rec] = list(reg._records.values())
-        assert rec.status == "error"
-        assert rec.origin["error_kind"] == "driver_start_failed"
-
-
 class TestInteractiveModeRetired:
     """Interactive specialist engagements are retired: a call that still
     names ``mode='interactive'`` — a model's, or one a stored scheduled prompt
@@ -231,7 +58,6 @@ class TestInteractiveModeRetired:
     what to do instead, and nothing is launched."""
 
     def _wire(self, tmp_path):
-        import agent as agent_mod
         from engagement_registry import EngagementRegistry
         from tools import init_tools
 
@@ -247,9 +73,7 @@ class TestInteractiveModeRetired:
             agent_role_map={"assistant": _make_assistant_cfg(),
                             "finance": _make_alex_cfg()},
         )
-        driver = MagicMock(); driver.open = AsyncMock()
-        agent_mod.active_engagement_driver = driver
-        return reg, tch, driver
+        return reg
 
     @pytest.mark.parametrize("channel", ["telegram", "voice"])
     async def test_an_interactive_delegation_is_refused_and_names_the_alternative(
@@ -259,7 +83,7 @@ class TestInteractiveModeRetired:
         import agent as agent_mod
         import tools
 
-        reg, tch, driver = self._wire(tmp_path)
+        reg = self._wire(tmp_path)
         token = agent_mod.origin_var.set({
             "role": "assistant", "channel": channel,
             "chat_id": "c1", "cid": "x", "user_text": "let me talk to Alex",
@@ -282,8 +106,6 @@ class TestInteractiveModeRetired:
         assert "in your own words" in payload["message"]
         assert "writing to you" in payload["message"]
         # nothing launched, nothing silently coerced into another mode
-        driver.open.assert_not_awaited()
-        assert driver.enqueue_brief.call_count == 0
         assert reg.active_and_idle() == []
         assert not [r for r in caplog.records if "unrecognised mode" in r.getMessage()]
 
@@ -303,41 +125,3 @@ class TestInteractiveModeRetired:
             schema=schema)
         assert "retired" in schema["properties"]["mode"]["description"]
 
-    async def test_an_interactive_engagement_left_open_by_an_older_install_loads_and_holds(
-        self, tmp_path, monkeypatch,
-    ):
-        """No migration: a specialist engagement an older install opened with
-        the retired mode (a ``specialist`` record with no ``job``) loads from
-        the tombstone, is not resumed at boot (only jobs are), and stays its
-        specialist's open conversation — a job on that specialist is refused
-        ``engagement_busy`` until the operator ends it."""
-        import background_jobs
-        import casa_core
-        import tools
-        from engagement_registry import EngagementRegistry
-
-        old = EngagementRegistry(tombstone_path=str(tmp_path / "e.json"))
-        legacy = await old.create(
-            kind="specialist", role_or_type="finance", driver="in_casa",
-            task="Walk me through Q2",
-            origin={"role": "assistant", "channel": "telegram", "_tg_bot": 111, "chat_id": "c1",
-                    "delegation_depth": 1})
-
-        reg, tch, driver = self._wire(tmp_path)
-        await reg.load()
-        rec = reg.get(legacy.id)
-        assert rec is not None and rec.status in ("active", "idle")
-        assert "job" not in rec.origin
-
-        resumed: list = []
-
-        class _Runner:
-            async def resume_at_boot(self, r):
-                resumed.append(r.id)
-        monkeypatch.setattr(background_jobs, "_runner", _Runner())
-        await casa_core._resume_background_jobs(reg, object())
-        assert resumed == []
-
-        payload = json.loads((await launch_job("Classify"))["content"][0]["text"])
-        assert payload["kind"] == "engagement_busy"
-        assert payload["engagement_id"] == legacy.id

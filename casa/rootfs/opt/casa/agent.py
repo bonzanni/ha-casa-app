@@ -160,7 +160,6 @@ def process_stopping() -> bool:
 
 # Module-level driver/provider/registry references written by casa_core.main
 # so tool handlers can reach them without circular imports.
-active_engagement_driver = None   # InCasaDriver | None, set by casa_core.main
 active_runtime = None             # CasaRuntime | None, set by casa_core.main (Task C.3)
 active_session_registry = None    # SessionRegistry | None, set by casa_core.main (#411)
 
@@ -209,7 +208,7 @@ COPIED_CONTEXT_MARKERS = (
     # #1142: the route's `deliver` enum, stamped at /webhook/{name} ingress.
     # Gates read it through ``TurnScope.delivers_to_operator``.
     "_webhook_deliver",
-    # #1277: read only by ``background_jobs.job_started_by``.
+    # #1277: stamped by the scheduled-ask continuation for the operator's answer.
     ANSWERED_BY_OPERATOR,
     # Browser executor §5.5: the operator's own typed words (Telegram
     # ingress); read by handoff.operator_words, and by
@@ -2355,18 +2354,6 @@ class Agent:
                 # the cap cut the result's end away: the delegate's closing
                 # message follows whole, under Casa's marker line
                 body += f"\n{CLOSING_MARKER}\n{complete.closing_message}\n"
-            if msg.context.get("engagement_id"):
-                # #1411: an engagement's summary is the specialist's own
-                # words, and it may say the work "will stay open" — written in
-                # the very call that ended it. Casa's fact goes after it (the
-                # record is terminal).
-                body += (
-                    "\nThis was a background job, and it has ended: the "
-                    "person's replies no longer reach it. The summary is the "
-                    "specialist's own words; where it says the job or the "
-                    "conversation is still open, that is not so, and is not "
-                    "passed on as fact.\n"
-                )
         elif complete.kind == "restart_orphan":
             body = (
                 f"[System notification: your delegation to {complete.agent} "
@@ -2378,20 +2365,6 @@ class Agent:
             body += (
                 "I lost track of this delegation during a Casa restart. "
                 "Tell the user and offer to retry.\n"
-            )
-        elif complete.kind == "launch_outcome_uncommitted":
-            # Design 2026-09-15 §2.A: NOT a terminal outcome. The launch turn
-            # ended and the strict terminal write did not persist, so the
-            # engagement is live; narrating it through the
-            # failure branch below would tell the operator it ended in error.
-            body = (
-                f"[System notification: the launch turn of your engagement with "
-                f"{complete.agent} (id {short_id}) ended, and its outcome could "
-                "not be recorded]\n\n"
-                "The engagement is still open and can be resumed; it did not "
-                "fail. Tell the user that the first turn ended without a "
-                "recorded outcome and that the job is still open — do NOT "
-                "say the work failed or ended.\n"
             )
         else:
             body = (
@@ -2417,9 +2390,7 @@ class Agent:
             f"\nThe original user question was: {user_text}\n\n"
             "Reply to the user via their original channel. Be concise.\n"
         )
-        if (msg.context.get("_reply_to")
-                and complete.kind != "launch_outcome_uncommitted"):
-            # the end's opening words fit only an outcome that ended the work
+        if msg.context.get("_reply_to"):
             body += REPLY_OPENING_NOTE + "\n"
 
         # Release A Layer 3: the notification's context carries only cid/chat_id,

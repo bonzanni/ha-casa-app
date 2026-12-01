@@ -287,7 +287,6 @@ await (INV-JOB-008).
 - `tests/test_scheduled_ask_attention_lane.py`
 - `tests/test_challenge_delivery_displacement.py`
 - `tests/test_scheduled_ask_boot_window_displacement.py`
-- `tests/test_job_starter_line.py`
 
 **Related**
 - [`architecture/jobs-and-delivery.md`](../architecture/jobs-and-delivery.md)

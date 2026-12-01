@@ -5,8 +5,7 @@ recording bot: Casa's (Ellen, ``assistant``) and Alex's own (``finance``),
 whose chat the real own-chat lifecycle has offered, bound and opened. Fido
 (``browser``) declares a chat of his own but has no bot yet, so he is behind
 Ellen; Tina (``butler``) declares none. Delegations run through the real
-``delegate_to_agent`` on the specialist SDK-client double; jobs through the
-real launcher, engagement registry and in-Casa driver; a task's posts are
+``delegate_to_agent`` on the specialist SDK-client double; a task's posts are
 filed in the real ``task_posts`` and its replies go through the real
 ``task_input``; plugin calls through the real admission and result hooks.
 
@@ -1095,62 +1094,6 @@ async def test_a_shared_plugins_callback_follows_the_sign_in_it_answers(world, i
 
 
 # ---------------------------------------------------------------------------
-# Jobs: the real launcher, engagement registry and in-Casa driver
-# ---------------------------------------------------------------------------
-
-JOB = "ledger:classify"
-
-
-@pytest.fixture
-async def jobs_rt(world, monkeypatch):
-    import background_jobs as jobs
-    import plugin_registry
-    from drivers.in_casa_driver import InCasaDriver
-    try:
-        from tests.test_start_job import Client as JobClient, drain_launch_turns
-    except ImportError:
-        from test_start_job import Client as JobClient, drain_launch_turns
-    loop = asyncio.get_running_loop()
-    timer = None
-
-    def tick():                      # a periodic wakeup, as the launch rig keeps one
-        nonlocal timer
-        timer = loop.call_later(.005, tick)
-    tick()
-    driver = InCasaDriver(persist_session_id=world.registry.persist_session_id,
-                          record_lookup=world.registry.get)
-    monkeypatch.setattr(agent_mod, "active_engagement_driver", driver, raising=False)
-    for ep in (world.casa, world.alex):          # wired as Casa wires every endpoint
-        monkeypatch.setattr(ep, "_engagement_driver", driver)
-    monkeypatch.setattr(plugin_registry, "_snapshot", None)
-    monkeypatch.setattr("drivers.in_casa_driver.ClaudeSDKClient", JobClient)
-    monkeypatch.setattr(JobClient, "instances", [])
-    decl = jobs.JobDecl(JOB, "ledger", "classify", JOB, "Classify entries", None)
-    yield SimpleNamespace(driver=driver, client=JobClient, drain=drain_launch_turns, decl=decl)
-    await drain_launch_turns()
-    await tools.drain_launch_death_reports()
-    for rec in world.registry.active_and_idle():
-        await driver.cancel(rec)
-    timer.cancel()
-
-
-async def _start_job(origin: dict, rt) -> "object":
-    """Finance's ledger job launched on the real launcher from *origin*."""
-    origin = {**origin, "plugin_job": {"plugin": "ledger"}}
-    token = agent_mod.origin_var.set(dict(origin))
-    try:
-        reply = json.loads((await tools._launch_interactive_engagement(
-            "finance", "Classify the ledger", "", origin, job=rt.decl))["content"][0]["text"])
-    finally:
-        agent_mod.origin_var.reset(token)
-    assert reply["status"] == "pending", reply
-    await rt.drain()
-    [rec] = [r for r in tools._engagement_registry.active_and_idle()
-             if r.id == reply.get("engagement_id", r.id)][-1:]
-    return rec
-
-
-# ---------------------------------------------------------------------------
 # Continuations: a plugin's run continued later, by the real continuation
 # runner
 # ---------------------------------------------------------------------------
@@ -1283,16 +1226,14 @@ import pathlib  # noqa: E402
 import re  # noqa: E402
 
 CODE = pathlib.Path(__file__).resolve().parents[1] / "casa" / "rootfs" / "opt" / "casa"
-_SURFACE_METHOD = re.compile(r"^(deliver_operator_(?!reply$)\w+|post_job_\w+|deliver_run_card"
-                             r"|post_question)$")
+_SURFACE_METHOD = re.compile(r"^(deliver_operator_\w+|deliver_run_card|post_question)$")
 # methods whose name is also a common word in strings (a site name): calls only
 _SURFACE_CALL = re.compile(r"^(send_media|send_reply_line)$")
 
 # Admission sites: A — the plugin admission hook (result_broker), whose
 # capability rule admits a call that posts only at its call's delivery;
-# B — send_media, at the task's delivery; C — a job's launch on its host
-# (tools._launch_interactive_engagement), whose record keeps the job's delivery.
-A, B, C = "A", "B", "C"
+# B — send_media, at the task's delivery.
+A, B = "A", "B"
 CASA = "casa"     # Casa's own card, on Casa's endpoint: no agent's surface
 
 #: ``(file, function, method)`` → the site every post it makes has passed.
@@ -1304,15 +1245,6 @@ SURFACE_POSTS = {
     ("result_broker.py", "_post_operator_file", "deliver_operator_file"): A,
     # a plugin call that asks Casa (admitted at A): its run card
     ("run_admission.py", "_spawn_status_card._post", "deliver_run_card"): A,
-    # a job's lines and question, at the delivery its launch recorded
-    ("channels/telegram_transport.py", "TelegramTransport.post_job_question",
-     "post_job_question"): C,
-    ("channels/telegram_transport.py", "TelegramTransport.post_job_start_line",
-     "post_job_start_line"): C,
-    ("channels/telegram_transport.py", "TelegramTransport.post_job_parked",
-     "post_job_parked"): C,
-    ("tools.py", "ask_operator", "post_job_question"): C,
-    ("background_jobs.py", "JobRunner._post_parked", "post_job_parked"): C,
     # a file the agent sends, at the task's delivery
     ("tools.py", "_classify_send", "send_media"): B,
     ("channels/telegram_transport.py", "TelegramTransport.send_media", "send_media"): B,
@@ -1377,7 +1309,7 @@ def test_every_agent_surface_post_passes_an_admission_site():
     assert found == set(SURFACE_POSTS), {
         "unrecorded": sorted(found - set(SURFACE_POSTS)),
         "gone": sorted(set(SURFACE_POSTS) - found)}
-    assert set(SURFACE_POSTS.values()) <= {A, B, C, CASA}
+    assert set(SURFACE_POSTS.values()) <= {A, B, CASA}
 
 
 #: Every post record a send files (``PostRecord(...)``): whose role it names
@@ -1554,10 +1486,6 @@ TASK_POST_KINDS = {
     "send_media": "send_media",
     "run status card": "deliver_run_card",
     "Stop line": "send_reply_line",
-    "job start line": "post_job_start_line",
-    "job question": "post_job_question",
-    "job parked line": "post_job_parked",
-    "job send_media": "send_media",
     "continuation plugin post": "deliver_operator_link",
     "continuation send_media": "send_media",
 }
@@ -1634,31 +1562,9 @@ def _owner_of(mid: int):
     return ref.task_id if ref is not None else None
 
 
-async def _job_surfaces(world, rt, outbox) -> tuple:
-    """A job Ellen starts for Alex: its start line, a question, a parking line
-    and a file, each landing in Alex's chat. Returns the job and what landed."""
-    from output_boundary_testing import admitted
-    landed: dict = {}
-    rec = await _start_job(_ellen_turn(), rt)
-    await _landed(world, landed, "job start line", world.transport.post_job_start_line(rec))
-    await _landed(world, landed, "job question", world.transport.post_job_question(
-        rec, "q1", admitted("Which account?"), ["A", "B"], ["A", "B"]))
-    await _landed(world, landed, "job parked line", world.transport.post_job_parked(
-        rec, "Waiting for you."))
-    token = tools.engagement_var.set(rec)
-    origin_token = agent_mod.origin_var.set(dict(rec.origin))
-    try:
-        media = await _landed(world, landed, "job send_media", _send_media("job.pdf"))
-    finally:
-        agent_mod.origin_var.reset(origin_token)
-        tools.engagement_var.reset(token)
-    assert media["status"] == "ok", media
-    return rec, landed
-
-
-async def test_every_post_a_task_makes_is_filed_under_it(world, monkeypatch, outbox, jobs_rt):
-    """Each kind of post a task makes — a delegation's, a job's, a
-    continuation's — is driven through the real endpoint, and every message
+async def test_every_post_a_task_makes_is_filed_under_it(world, monkeypatch, outbox):
+    """Each kind of post a task makes — a delegation's, a continuation's — is
+    driven through the real endpoint, and every message
     it landed is filed under its task: a reply to it reaches the task."""
     surface_methods = {m for (_f, _fn, m), site in SURFACE_POSTS.items() if site != CASA}
     driven = set(TASK_POST_KINDS.values())
@@ -1677,10 +1583,6 @@ async def test_every_post_a_task_makes_is_filed_under_it(world, monkeypatch, out
     found["delegation answer"] = (did, [a.message_id for a in answer], [
         ref.task_id if (ref := task_posts.ended_owner(a)) is not None else None
         for a in answer])
-    # a job
-    rec, landed = await _job_surfaces(world, jobs_rt, outbox)
-    for kind, mids in landed.items():
-        found[kind] = (rec.id, mids, [_owner_of(m) for m in mids])
     # a continuation
     cont: dict = {}
 

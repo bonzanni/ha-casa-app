@@ -197,20 +197,15 @@ def _quiet_builder(monkeypatch):
 GUEST_GRANT = "mcp__casa-framework__guest_access"
 
 
-def test_specialist_builds_grant_guest_access_and_engagements_do_not(monkeypatch):
+def test_specialist_builds_grant_guest_access(monkeypatch):
     """A specialist's own-chat and delegated builds are offered the tool (it
-    refuses outside a group by itself); an engagement or job build is not."""
+    refuses outside a group by itself)."""
     from plugin_registry import ResolutionResult
     tools = _quiet_builder(monkeypatch)
-    assert tools._guest_grants(_guest_cfg("mtg"), engagement=False) == (GUEST_GRANT,)
-    assert tools._guest_grants(_guest_cfg("mtg"), engagement=True) == ()
+    assert tools._guest_grants(_guest_cfg("mtg")) == (GUEST_GRANT,)
     res = ResolutionResult(registry_valid=True, plugins=[])
     opts = tools._build_specialist_options(_guest_cfg("mtg"), resolution=res)
     assert GUEST_GRANT in opts.allowed_tools
-    eng = tools._build_specialist_options(
-        _guest_cfg("mtg"), resolution=res,
-        extra_casa_tools=("mcp__casa-framework__emit_completion",))
-    assert GUEST_GRANT not in eng.allowed_tools
 
 
 def test_the_resident_grants_guest_access_from_its_role(monkeypatch):
@@ -222,7 +217,7 @@ def test_the_resident_grants_guest_access_from_its_role(monkeypatch):
     from plugin_registry import ResolutionResult
     tools = _quiet_builder(monkeypatch)
     resident = _guest_cfg("assistant", kind="resident")
-    assert tools._guest_grants(resident, engagement=False) == ()
+    assert tools._guest_grants(resident) == ()
     opts = tools._build_specialist_options(
         resident, resolution=ResolutionResult(registry_valid=True, plugins=[]))
     assert GUEST_GRANT not in opts.allowed_tools
@@ -242,21 +237,16 @@ STOP_WORK_GRANT = "mcp__casa-framework__stop_work"
 
 def test_a_specialists_own_chat_build_is_granted_stop_work(monkeypatch):
     """A specialist's own-chat, delegated or pinned build is offered ``stop_work`` (the
-    tool itself refuses anything but the operator's own live message); an engagement or
-    job build is not, nor an executor's."""
+    tool itself refuses anything but the operator's own live message); an executor's is
+    not."""
     from plugin_registry import ResolutionResult
     tools = _quiet_builder(monkeypatch)
     assert tools._STOP_WORK_GRANT == STOP_WORK_GRANT
-    assert tools._stop_work_grants(_guest_cfg("mtg"), engagement=False) == (STOP_WORK_GRANT,)
-    assert tools._stop_work_grants(_guest_cfg("mtg"), engagement=True) == ()
-    assert tools._stop_work_grants(_guest_cfg("cfg", kind="executor"), engagement=False) == ()
+    assert tools._stop_work_grants(_guest_cfg("mtg")) == (STOP_WORK_GRANT,)
+    assert tools._stop_work_grants(_guest_cfg("cfg", kind="executor")) == ()
     res = ResolutionResult(registry_valid=True, plugins=[])
     options = tools._build_specialist_options(_guest_cfg("mtg"), resolution=res)
     assert STOP_WORK_GRANT in options.allowed_tools
-    job = tools._build_specialist_options(
-        _guest_cfg("mtg"), resolution=res,
-        extra_casa_tools=("mcp__casa-framework__emit_completion",))
-    assert STOP_WORK_GRANT not in job.allowed_tools
 
 
 def test_the_resident_grants_stop_work_from_its_role(monkeypatch):
@@ -264,8 +254,7 @@ def test_the_resident_grants_stop_work_from_its_role(monkeypatch):
 
     import yaml
     tools = _quiet_builder(monkeypatch)
-    assert tools._stop_work_grants(_guest_cfg("assistant", kind="resident"),
-                                   engagement=False) == ()
+    assert tools._stop_work_grants(_guest_cfg("assistant", kind="resident")) == ()
     defaults = Path(tools.__file__).parent / "defaults"
     role = yaml.safe_load(
         (defaults / "roles/resident/assistant/role.yaml").read_text(encoding="utf-8"))

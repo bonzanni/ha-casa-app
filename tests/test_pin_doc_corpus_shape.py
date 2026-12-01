@@ -420,9 +420,9 @@ def test_trigger_consent_ownership_agrees_with_plugin_triggers():
 # reviewer — and it is the opposite failure from the silent one above.
 RELOAD_LAUNCH_CLAIMS = [
     (
-        # INV-ENG-021: the job's first turn runs after the launching call has
-        # answered, in the session the launch opened — never inside the
-        # launching resident's own tool call, where a reload could cut it.
+        # The job's first turn runs after the launching call has answered, in
+        # the session the launch opened — never inside the launching
+        # resident's own tool call, where a reload could cut it.
         "first-turn-runs-in-the-session-reader-after-pending",
         "architecture/engagement-launch-detach.md",
         "The job's first turn runs in its session's reader, on the job's own "
@@ -878,7 +878,7 @@ def test_transcript_reaping_and_durable_finalization_are_separate():
     """
     moved = _declaring_document("INV-ENG-027")
     retained = {_declaring_document(inv)
-                for inv in ("INV-ENG-001", "INV-ENG-002", "INV-ENG-010")}
+                for inv in ("INV-ENG-001", "INV-ENG-002")}
     counts = (len(retained), len(retained | {moved}))
     assert counts == (1, 2), (counts, retained, moved)
     assert _ledger_owner(
@@ -949,7 +949,7 @@ PLUGIN_SHARD_ROW_DIGESTS = {
     "architecture/plugin-events.md":
         "e6b2cf59c2df3b6de7969ff434b59d62959461b5f972fcf88dc5ad8ea4698fd2",
     "architecture/plugin-access-profiles.md":
-        "f92478d3aba7de5113314d05f9409c47e418f7970eecb4d11e3b543ada14cbac",
+        "4c1ce3290cde38da1634e6b8c647e2e01780000a620da9db32fba992c0bcbe79",
     "architecture/plugin-handoff.md":
         "83914c68bf237085ef09f7ff8937b9bbf9dac214c3a769b40e7308850975a4f2",
     "architecture/plugin-health.md":

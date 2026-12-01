@@ -89,18 +89,11 @@ async def _delegate(tm, origin, mode):
     return json.loads(res["content"][0]["text"]), res.get("is_error")
 
 
-@pytest.mark.parametrize("mode", ["async", "job"])
+@pytest.mark.parametrize("mode", ["async"])
 async def test_a_non_sync_delegation_on_a_setup_turn_is_an_error_before_any_side_effect(
         monkeypatch, mode):
-    """``job``: a specialist-hosted job's launch, whose prelaunch runs the
-    same gate (the job start stamps the plugin pin first)."""
     tm, tch, eng_reg = _wire(monkeypatch)
-    if mode == "job":
-        from test_delegate_to_agent_interactive import launch_job
-        res = await launch_job("run the setup tool", origin=_origin(setup=True))
-        payload, is_error = json.loads(res["content"][0]["text"]), res.get("is_error")
-    else:
-        payload, is_error = await _delegate(tm, _origin(setup=True), mode)
+    payload, is_error = await _delegate(tm, _origin(setup=True), mode)
     assert payload["status"] == "error" and is_error is True
     assert payload["kind"] == "mode_unsupported_on_setup_turn"
     assert "sync" in payload["message"]

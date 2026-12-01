@@ -551,13 +551,8 @@ def test_every_sdk_read_loop_declares_how_it_handles_an_api_fault():
         #    over them and raises ApiErrorTurn as run_turn_locked does. A
         #    turn the SDK started is dropped whole, a fault's prose with it.
         "sdk_client_pool.py": (3, "raises ApiErrorTurn for the resident turn"),
-        # 1) the delegated specialist run and 2) query_engager synthesis —
-        #    both read both carriers and raise.
-        "tools.py": (2, "raises from the delegated run and from synthesis"),
-        # 1) the job session's one reader (``receive_messages()``) — never
-        #    streams an API fault's prose into the job's topic, logs the kind
-        #    and hands it to the turn-end handler with the turn's result.
-        "in_casa_driver.py": (1, "suppresses; the turn end receives the kind"),
+        # the delegated specialist run reads both carriers and raises.
+        "tools.py": (1, "raises from the delegated run"),
     }
 
     loop = re.compile(r"async for \w+ in [\w.]+\.receive_(?:response|messages)\(")
@@ -835,58 +830,6 @@ async def _delegated_api_error_run():
     from error_kinds import ApiErrorTurn
 
     raise ApiErrorTurn(ErrorKind.REFUSAL)
-
-
-async def test_synthesize_answer_raises_instead_of_answering_with_cli_prose(
-    monkeypatch,
-):
-    """``_synthesize_answer`` must not return "" for a faulted synthesis —
-    an empty answer is reported by its caller as a successful empty answer."""
-    import tools
-    from error_kinds import ApiErrorTurn
-
-    monkeypatch.setattr(
-        tools, "ClaudeSDKClient",
-        _FakeSdkClient.of(_parsed(_refusal_envelope())),
-    )
-    with pytest.raises(ApiErrorTurn) as caught:
-        await tools._synthesize_answer("q", "ctx", 100)
-    assert caught.value.kind is ErrorKind.REFUSAL
-
-
-async def test_query_engager_reports_a_faulted_synthesis_as_unavailable(
-    monkeypatch,
-):
-    """Not ``unknown`` — that word asserts the engager's memory holds nothing,
-    a claim a faulted synthesis never established (the #201/#472 contract)."""
-    import agent as agent_mod
-    import tools
-    from error_kinds import ApiErrorTurn
-
-    class _Engagement:
-        id = "eng-1"
-        role_or_type = "configurator"
-        origin = {"channel": "telegram"}
-
-    async def _boom(*a, **k):
-        raise ApiErrorTurn(ErrorKind.REFUSAL)
-
-    monkeypatch.setattr(tools, "_memory_store", lambda: object())
-    monkeypatch.setattr(tools, "_engager_context",
-                        lambda *a: "remembered context")
-    monkeypatch.setattr(tools, "_synthesize_answer", _boom)
-
-    token = tools.engagement_var.set(_Engagement())
-    try:
-        result = await tools.query_engager.handler(
-            {"question": "what did they say?", "max_tokens": 500},
-        )
-    finally:
-        tools.engagement_var.reset(token)
-
-    payload = result["content"][0]["text"]
-    assert '"unavailable"' in payload
-    assert '"unknown"' not in payload
 
 
 async def test_subagent_api_error_suppresses_text_without_failing_the_turn(

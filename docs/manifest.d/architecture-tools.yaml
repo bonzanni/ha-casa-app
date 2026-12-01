@@ -5,10 +5,8 @@
   when_changing: a tool's result contract, what send_message, send_media, ask_user or set_reminder admit and report, the media policy table, or completion and delegated-run failure semantics
   covers:
     - casa/rootfs/opt/casa/tool_result.py::_result
-    - casa/rootfs/opt/casa/tools.py::emit_completion
   tests:
     - tests/test_internal_handlers.py
-    - tests/test_emit_completion_tool.py
   related: [architecture/tools-interface.md, architecture/engagements.md, architecture/engagement-finalization.md, architecture/output-boundary.md, architecture/delegation.md, architecture/tool-questions.md]
   defines_invariants: [INV-TOOL-001, INV-TOOL-006]
   invariant_tests:

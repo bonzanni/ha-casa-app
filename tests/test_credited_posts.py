@@ -140,17 +140,6 @@ async def test_the_run_card_sends_the_bold_name_with_its_text():
     assert (sent["text"], sent["entities"]) == ("Finance\nOn it.", entities)
 
 
-def test_the_job_start_line_names_the_agent_only_in_another_agents_chat():
-    from channels.telegram import TelegramChannel
-    rec = SimpleNamespace(role_or_type="assistant", origin={"job": {"title": "Q3"}}, task="")
-    casa = TelegramChannel(bot_token="T", chat_id="42", default_agent="assistant", is_casa=True,
-                           known_bot_id=7)
-    assert casa._job_start_text(rec) == "Started «Q3»."
-    rec.role_or_type = "finance"
-    assert casa._job_start_text(rec) == "Finance started «Q3»."
-    assert casa._agent_label("finance") == "Finance"
-
-
 # --- the old marker is gone -----------------------------------------------------------
 
 def test_no_source_file_carries_the_old_post_marker():

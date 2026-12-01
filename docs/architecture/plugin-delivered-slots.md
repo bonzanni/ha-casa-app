@@ -80,7 +80,7 @@ before a later one failed included ([`own-voice.md`](own-voice.md), INV-OWN-004)
 of no live task is the chat's own agent's turn, its words unchanged, with Casa's note of what
 it replied to (INV-DESK-004). A background job's posts are also filed on the job's engagement
 record as they land, and while the job lives a reply to one goes into the job
-([`background-job-direct-chat.md`](background-job-direct-chat.md), INV-BGJOB-012).
+([`background-job-direct-chat.md`](background-job-direct-chat.md)).
 
 **The channel's part for a link.**
 When a plugin tool's result carries a slot declared `operator_link`, the result broker

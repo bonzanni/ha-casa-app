@@ -179,7 +179,6 @@ INV-MCP-016).
 - `casa/rootfs/opt/casa/plugin_store.py::manifest_requires`
 - `casa/rootfs/opt/casa/plugin_store.py::expand_tool_names`
 - `casa/rootfs/opt/casa/engagement_registry.py::EngagementRegistry.update_plugin_profiles`
-- `casa/rootfs/opt/casa/drivers/in_casa_driver.py::InCasaDriver._persist_applied_profiles`
 - `casa/rootfs/opt/casa/tools.py::_requirement_candidates_for`
 - `casa/rootfs/opt/casa/tools.py::_dependents_for`
 - `casa/rootfs/opt/casa/tools.py::_profile_tools_denied_by_config`

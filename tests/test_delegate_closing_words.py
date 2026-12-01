@@ -20,6 +20,7 @@ import pytest
 
 import specialist_limits
 import tools as tools_mod
+from specialist_registry import CLOSING_MARKER
 
 CASA_ROOT = Path(tools_mod.__file__).resolve().parent
 DID = "0f3c9a2e-1111-4222-8333-944445555666"
@@ -261,8 +262,8 @@ async def test_a_long_narration_keeps_the_closing_answer_late(tmp_path, monkeypa
     msg, jobs = await _late(tmp_path, monkeypatch,
                             _output(LONG + "\n\n" + ANSWER, final=ANSWER))
     body = _body(msg)
-    assert ANSWER in body and tools_mod.CLOSING_MARKER in body
-    assert body.index(tools_mod.CLOSING_MARKER) < body.index(ANSWER)
+    assert ANSWER in body and CLOSING_MARKER in body
+    assert body.index(CLOSING_MARKER) < body.index(ANSWER)
     assert len(msg.content.text) <= specialist_limits._MAX_OUTPUT_CHARS
     assert ANSWER in jobs.get(DID).closing_message
 
@@ -272,7 +273,7 @@ async def test_a_long_narration_keeps_the_closing_answer_after_replay(tmp_path, 
     _, jobs = await _late(tmp_path, monkeypatch,
                           _output(LONG + "\n\n" + ANSWER, final=ANSWER))
     body = _body(await _replayed(tmp_path, jobs))
-    assert ANSWER in body and tools_mod.CLOSING_MARKER in body
+    assert ANSWER in body and CLOSING_MARKER in body
 
 
 @pytest.mark.asyncio
@@ -314,7 +315,7 @@ async def test_a_failed_terminal_write_retries_with_the_closing_message(
     assert jobs.get(DID).closing_message == ANSWER
     await jobs.close()
     body = _body(await _replayed(tmp_path, jobs))
-    assert ANSWER in body and tools_mod.CLOSING_MARKER in body
+    assert ANSWER in body and CLOSING_MARKER in body
 
 
 @pytest.mark.asyncio
@@ -350,7 +351,7 @@ async def test_an_answer_followed_by_a_card_line_reaches_the_resident_whole(
                             _output(ANSWER + "\n\n" + CARD, final=CARD))
     for body in (_body(msg), _body(await _replayed(tmp_path, jobs))):
         assert ANSWER in body and CARD in body
-        assert tools_mod.CLOSING_MARKER not in body
+        assert CLOSING_MARKER not in body
     assert jobs.get(DID).closing_message == ""
 
 

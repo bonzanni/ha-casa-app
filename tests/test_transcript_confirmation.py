@@ -22,7 +22,7 @@ import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 from claude_agent_sdk import AssistantMessage, SystemMessage, TextBlock
@@ -31,7 +31,6 @@ import agent as agent_mod
 import tools
 from memory import capture, meter, transcript_runs
 from memory.store import MemoryStore
-from channels.tg_address import TgAddress
 from session_registry import SessionRegistry
 from session_sweeper import SessionSweeper
 from test_agent_process import (
@@ -319,72 +318,23 @@ async def test_a_capture_that_cannot_spool_leaves_the_run_unconfirmed(
 
 
 async def test_ineligible_turns_register_nothing(home):
-    """Voice and webhook turns, an executor's engagement turn: none can
-    capture, so none registers."""
+    """Voice and webhook turns: neither can capture, so neither registers."""
     for channel in ("voice", "webhook"):
         sid = str(uuid.uuid4())
         await _resident_turn(home, [_init(sid), _said("answer", sid),
                                     _mk_result(sid)],
                              msg=_msg(channel, str(uuid.uuid4())))
-    await _engagement_turn(kind="executor")
     assert rows(home.store) == [] and events(home.store) == []
-
-
-# --- the engagement turn -----------------------------------------------------------
-
-def _engagement_record(kind="specialist", role="finance", sid=None):
-    from engagement_registry import EngagementRecord
-    return EngagementRecord(
-        id=uuid.uuid4().hex, kind=kind, role_or_type=role,
-        driver="in_casa", status="active", started_at=0.0,
-        last_user_turn_ts=0.0, completed_at=None,
-        sdk_session_id=sid, task="t", origin=dict(ORIGIN))
-
-
-async def _engagement_turn(kind="specialist", sid=None, script=None):
-    from drivers.in_casa_driver import InCasaDriver
-    sid = sid or str(uuid.uuid4())
-    script = script or [_init(sid), _said("engagement answer", sid),
-                        _mk_result(sid)]
-
-    from turn_scripted_session import TurnScriptedSession, attach_session
-
-    class _Client(TurnScriptedSession):
-        async def receive_response(self):
-            for m in script:
-                yield m
-
-    ended: list = []
-    drv = InCasaDriver(on_turn_end=lambda r, result, api_error: ended.append(r))
-    rec = _engagement_record(kind=kind)
-    attach_session(drv, rec, _Client())
-    try:
-        drv.submit_operator(rec, "topic message", tg_message=TgAddress(111, 4242, 55))
-        async with asyncio.timeout(5):
-            while not ended:
-                await asyncio.sleep(0.001)
-    finally:
-        await drv.cancel(rec)
-        # The worker captures the operator's message after writing it, so its
-        # capture can outlast a scripted turn: let it finish before reading.
-        pending = [t for t in drv._tasks if not t.done()]
-        if pending:
-            await asyncio.wait(pending, timeout=5)
-    assert len(ended) == 1
-    await transcript_runs.settle()
-    return rec, sid
 
 
 # --- every capture path has its row ------------------------------------------------
 
 #: Every function outside ``memory/`` that hands an item to capture, and so
 #: every capture path: the resident turn's opening and messages, the
-#: engagement turn's operator text and answers, the delegated request and
-#: answer.
+#: delegated request and answer.
 CAPTURE_PATHS = {
     "agent.py::_TurnCapture._opening",
     "agent.py::_TurnCapture._message",
-    "drivers/in_casa_driver.py::_EngagementCapture._kept",
     "tools.py::_capture_delegated",
 }
 
@@ -449,10 +399,9 @@ async def test_the_capture_path_list_is_complete():
 
 async def test_every_run_kind_registers_before_its_first_capture(
         home, monkeypatch):
-    """A resident turn, an engagement turn and a delegated run each find
-    their row present, unconfirmed and of their kind at every capture call,
-    and an engagement's finalize captures nothing and registers no run. Red
-    case: a delegated request captured before its run is registered.
+    """A resident turn and a delegated run each find their row present,
+    unconfirmed and of their kind at every capture call. Red case: a delegated
+    request captured before its run is registered.
     """
     from test_delegated_transcript_retention import _Harness
     seen = []
@@ -468,7 +417,6 @@ async def test_every_run_kind_registers_before_its_first_capture(
     sid = str(uuid.uuid4())
     await _resident_turn(home, [_init(sid), _said("resident answer", sid),
                                 _mk_result(sid)])
-    await _engagement_turn()
 
     cfg = _delegated_cfg(home)
     h = _Harness()
@@ -480,30 +428,17 @@ async def test_every_run_kind_registers_before_its_first_capture(
         agent_mod.origin_var.reset(token)
     await transcript_runs.settle()
 
-    from engagement_registry import EngagementRegistry
-    reg = EngagementRegistry(tombstone_path=str(home.tmp / "e.json"))
-    rec = await reg.create(kind="executor", role_or_type="configurator",
-                           driver="in_casa", task="t", origin=dict(ORIGIN))
-    tools.init_tools(channel_manager=MagicMock(), bus=MagicMock(notify=AsyncMock()),
-                     specialist_registry=MagicMock(), mcp_registry=MagicMock(),
-                     trigger_registry=MagicMock(), engagement_registry=reg)
-    await tools._finalize_engagement(
-        rec, outcome="completed", text="done", next_steps=[],
-        driver=MagicMock(cancel=AsyncMock()))
-    await transcript_runs.settle()
-
     expected = {
         "write_trusted_turn": "resident", "resident_message": "resident",
-        "engagement_turn": "engagement", "engagement_answer": "engagement",
         "delegated_request": "delegation", "delegated_answer": "delegation",
     }
     assert [e for e, _k in seen] == [
-        "write_trusted_turn", "resident_message", "engagement_turn",
-        "engagement_answer", "delegated_request", "delegated_answer"]
+        "write_trusted_turn", "resident_message", "delegated_request",
+        "delegated_answer"]
     for eligibility, open_kinds in seen:
         assert open_kinds == {expected[eligibility]}, (eligibility, open_kinds)
     assert sorted(r["kind"] for r in rows(home.store)) == [
-        "delegation", "engagement", "resident"]
+        "delegation", "resident"]
     assert all(r["confirmed_at"] is not None for r in rows(home.store))
 
 
@@ -515,7 +450,7 @@ def _delegated_cfg(home):
     return cfg
 
 
-@pytest.mark.parametrize("path", ["resident", "engagement", "delegation"])
+@pytest.mark.parametrize("path", ["resident", "delegation"])
 async def test_a_run_cancelled_during_its_registration_confirms_its_row(
         home, monkeypatch, path):
     """The registration insert commits, then the run is cancelled before
@@ -544,32 +479,6 @@ async def test_a_run_cancelled_during_its_registration_confirms_its_row(
         cm = patch("sdk_client_pool._default_make_client", ScriptedToolClient)
         cm.start()
         coro = agent._process(_operator_msg("hello", "901"))
-    elif path == "engagement":
-        from drivers.in_casa_driver import InCasaDriver
-        from turn_scripted_session import TurnScriptedSession, attach_session
-
-        class _Client(TurnScriptedSession):
-            async def receive_response(self):
-                await asyncio.Event().wait()   # the turn runs on
-                yield None
-        drv = InCasaDriver()
-        rec = _engagement_record()
-        session = attach_session(drv, rec, _Client())
-        # Casa's own write: the turn owes no capture. A turn that owes the
-        # operator's message is the case below this one.
-        drv.submit_casa(rec, "m")
-
-        async def _registration():
-            # The engagement turn's run registers on its own task as the
-            # turn opens; that task is what is cancelled here.
-            while session.segment is None:
-                await asyncio.sleep(0.001)
-            try:
-                await session.segment.capture_ready
-            finally:
-                await drv.cancel(rec)
-        coro = _registration()
-        cm = None
     else:
         cfg = _delegated_cfg(home)
         monkeypatch.setattr(tools, "ClaudeSDKClient", _Harness().client_cls())
@@ -591,107 +500,6 @@ async def test_a_run_cancelled_during_its_registration_confirms_its_row(
     (row,) = rows(home.store)
     assert row["confirmed_at"] is not None, row
     assert events(home.store) == []
-
-
-def _held_registration(monkeypatch):
-    """Hold every run registration in its worker thread until the returned
-    gate is set; ``entered`` is set once one is held. Its turn waits on it
-    for as long as the test needs."""
-    import threading
-    gate, entered = threading.Event(), threading.Event()
-    real = transcript_runs.register
-
-    def register(*a, **k):
-        entered.set()
-        gate.wait(5)
-        return real(*a, **k)
-    monkeypatch.setattr(transcript_runs, "register", register)
-    monkeypatch.setattr(transcript_runs, "STALL_GUARD_S", 30.0)
-    return gate, entered
-
-
-async def _until(predicate) -> None:
-    async with asyncio.timeout(5):
-        while not predicate():
-            await asyncio.sleep(0)
-
-
-async def _end_job(drv, rec, session) -> None:
-    await drv.cancel(rec)
-    if session.reader is not None and not session.reader.done():
-        session.reader.cancel()
-    pending = [t for t in drv._tasks if not t.done()]
-    if pending:
-        await asyncio.wait(pending, timeout=5)
-    await transcript_runs.settle()
-
-
-async def test_a_registration_cut_while_the_operator_capture_is_owed_stays_unconfirmed(
-        home, monkeypatch):
-    """Shutdown cancels a job turn's registration itself while the delivery
-    worker, having written the operator's message, waits on it to capture
-    that message. The message is never captured, so the row the insert
-    commits anyway is left unconfirmed and the transcript is kept. Red case:
-    the cancelled registration adopted the row and confirmed it with nothing
-    captured."""
-    from drivers.in_casa_driver import TICKET_ADMITTED, InCasaDriver
-    from turn_scripted_session import TurnScriptedSession, attach_session
-
-    gate, entered = _held_registration(monkeypatch)
-
-    class _Client(TurnScriptedSession):
-        async def receive_response(self):
-            await asyncio.Event().wait()   # the turn runs on
-            yield None
-    drv = InCasaDriver()
-    rec = _engagement_record()
-    session = attach_session(drv, rec, _Client())
-    ticket = drv.submit_operator(rec, "m", tg_message=TgAddress(111, 4242, 55))
-    await asyncio.to_thread(entered.wait, 5)
-    segment = session.segment
-    # Written (and taken up): the worker now waits on the registration to
-    # capture it.
-    await _until(lambda: ticket.state != TICKET_ADMITTED)
-    segment.capture_ready.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await segment.capture_ready
-    gate.set()
-    await _end_job(drv, rec, session)
-    assert [r["confirmed_at"] for r in rows(home.store)] == [None]
-    assert events(home.store) == []
-
-
-async def test_a_reader_cancelled_while_waiting_on_registration_still_closes_its_turn(
-        home, monkeypatch):
-    """The turn's result arrives while its registration is still in flight,
-    and the reader is cancelled where it waits on that registration. The
-    worker then captures the operator's message once the row lands, so the
-    run is confirmed. Red case: the turn's capture was never closed and its
-    row stayed unconfirmed for good."""
-    from drivers.in_casa_driver import InCasaDriver
-    from turn_scripted_session import TurnScriptedSession, attach_session
-
-    gate, entered = _held_registration(monkeypatch)
-    sid = str(uuid.uuid4())
-
-    class _Client(TurnScriptedSession):
-        async def receive_response(self):
-            yield _mk_result(sid)
-    drv = InCasaDriver()
-    rec = _engagement_record()
-    session = attach_session(drv, rec, _Client())
-    drv.submit_operator(rec, "topic message",
-                        tg_message=TgAddress(111, 4242, 55))
-    await asyncio.to_thread(entered.wait, 5)
-    # The result is handled; the reader now waits on the registration.
-    assert await drv.wait_turn_end(rec.id, 5) is True
-    session.reader.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await session.reader
-    gate.set()
-    await _end_job(drv, rec, session)
-    assert [r["confirmed_at"] is not None for r in rows(home.store)] == [True]
-    assert [e["text"] for e in events(home.store)] == ["topic message"]
 
 
 async def _with_origin_task(coro):
@@ -752,78 +560,3 @@ async def test_a_capture_cancelled_after_close_leaves_the_run_unconfirmed(
     assert sum("was interrupted" in r.getMessage()
                for r in caplog.records) == 1
 
-
-def _bare_capture():
-    from drivers.in_casa_driver import _EngagementCapture
-    rec = SimpleNamespace(id="e" * 32, role_or_type="finance", kind="specialist",
-                          origin={}, sdk_session_id=None)
-    return _EngagementCapture(rec)
-
-
-async def test_a_reserved_operator_capture_holds_the_close_until_paid(home):
-    """The worker reserves the operator's capture before it writes, then waits
-    for the run's registration before capturing; the reader can close the
-    turn in between. The close waits for the reservation, so the run is not
-    confirmed while the operator's message is still owed. Red case: the close
-    confirmed the run before the worker entered its capture."""
-    cap = _bare_capture()
-    cap.run = await transcript_runs.Run.start(
-        transcript_runs.ENGAGEMENT, role="finance", directory=str(home.tmp),
-        session_id=str(uuid.uuid4()))
-    cap.owe()
-    cap.close()
-    await transcript_runs.settle()
-    assert [r["confirmed_at"] for r in rows(home.store)] == [None]
-
-    async def kept():
-        return True
-    assert await cap.run.kept(kept()) is True
-    cap.paid()
-    await transcript_runs.settle()
-    assert [r["confirmed_at"] is not None for r in rows(home.store)] == [True]
-
-
-async def test_a_cut_reserved_capture_leaves_the_run_unconfirmed(home, caplog):
-    """The reserved capture is cancelled before it reaches the run: the run
-    stays unconfirmed, with one warning."""
-    cap = _bare_capture()
-    cap.run = await transcript_runs.Run.start(
-        transcript_runs.ENGAGEMENT, role="finance", directory=str(home.tmp),
-        session_id=str(uuid.uuid4()))
-    cap.owe()
-    cap.close()
-    cap.paid(cut=True)
-    await transcript_runs.settle()
-    assert [r["confirmed_at"] for r in rows(home.store)] == [None]
-    assert sum("was interrupted" in r.getMessage()
-               for r in caplog.records) == 1
-
-
-@pytest.mark.parametrize("cut", [True, False])
-async def test_a_close_before_registration_lands_reaches_the_registered_run(
-        home, monkeypatch, caplog, cut):
-    """The turn closes, and a reserved capture is cut or released, while the
-    run's row is still being registered: both are applied to the registered
-    run once it lands, never only to the placeholder. Red case: the cut
-    interrupted the placeholder, and the registered row was confirmed (or,
-    with nothing owed, left unconfirmed for good)."""
-    import time as _time
-    real = transcript_runs.register
-
-    def slow(*a, **k):
-        _time.sleep(0.2)
-        return real(*a, **k)
-    monkeypatch.setattr(transcript_runs, "register", slow)
-    cap = _bare_capture()
-    monkeypatch.setattr("engagement_transcript_reaper.transcript_cwd",
-                        lambda _rec: str(home.tmp))
-    ready = asyncio.create_task(cap.register(str(uuid.uuid4())))
-    await asyncio.sleep(0)
-    cap.owe()
-    cap.close()
-    cap.paid(cut=cut)
-    await ready
-    await transcript_runs.settle()
-    confirmed = [r["confirmed_at"] is not None for r in rows(home.store)]
-    warned = sum("was interrupted" in r.getMessage() for r in caplog.records)
-    assert (confirmed, warned) == (([False], 1) if cut else ([True], 0))

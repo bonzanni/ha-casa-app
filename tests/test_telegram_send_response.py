@@ -220,39 +220,3 @@ async def test_a_task_start_post_that_fails_returns_none():
     bot.do_api_request.side_effect = RuntimeError("telegram down")
     assert await ch.post_task_start(42, "Ellen", admitted("hi"), post=None) is None
 
-
-def _job(chat=42):
-    from types import SimpleNamespace
-    return SimpleNamespace(id="job-1", delivery=SimpleNamespace(chat_id=chat), origin={})
-
-
-async def test_job_question_is_a_rich_message_with_its_buttons():
-    ch, bot = _mk_channel_with_fake_bot()
-    body = "Finance asks: which **account**?"
-    mid = await ch.post_job_question(_job(), "q1", admitted(body), ["a", "b"], ["A", "B"])
-    assert mid == 12345
-    (kw,) = _rich_calls(bot)
-    assert kw["chat_id"] == 42
-    assert kw["rich_message"] == {"markdown": prepare(body)}
-    rows = kw["reply_markup"]["inline_keyboard"]
-    assert [[b["text"] for b in row] for row in rows] == [["A"], ["B"], ["Cancel job"]]
-    bot.send_message.assert_not_awaited()
-
-
-async def test_a_long_job_question_puts_its_buttons_on_the_last_message():
-    from unittest.mock import MagicMock
-    from channels.tg_rich import split
-    ch, bot = _mk_channel_with_fake_bot()
-    body = "a" * 20_000 + "\n\n" + "b" * 20_000
-    assert len(split(body)) == 2
-    bot.do_api_request.side_effect = [MagicMock(message_id=1), MagicMock(message_id=2)]
-    mid = await ch.post_job_question(_job(), "q1", admitted(body), ["a"], ["A"])
-    first, second = _rich_calls(bot)
-    assert "reply_markup" not in first and "reply_markup" in second
-    assert mid == 2
-
-
-async def test_a_job_question_that_fails_returns_none():
-    ch, bot = _mk_channel_with_fake_bot()
-    bot.do_api_request.side_effect = RuntimeError("telegram down")
-    assert await ch.post_job_question(_job(), "q1", admitted("Which?"), ["a"], ["A"]) is None

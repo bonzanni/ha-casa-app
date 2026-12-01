@@ -56,8 +56,7 @@ trip would take the engagement terminal while the continuation still had no exis
 The edit still precedes the dispatch — the reservation makes that order harmless rather than
 moving it. The card is the continuation's notice target: if the job does not accept the
 continuation, or ends without reading it, the seam or the job's message journal posts one line
-in reply to the card ([`engagement-inbound-disclosure.md`](engagement-inbound-disclosure.md),
-INV-ENG-029), and the card itself adds no failure line, so the operator is told once. Only when
+in reply to the card ([`engagement-inbound-disclosure.md`](engagement-inbound-disclosure.md)), and the card itself adds no failure line, so the operator is told once. Only when
 the channel does not know the engagement, and so no seam tells it, is the card corrected to say
 that the agent couldn't be reached to do it and to ask again — never to retry in chat — because
 that grant can serve no other caller. An
@@ -241,7 +240,7 @@ specialist job and a plugin background job, the hook runs in the engagement clie
 reader with the job bound (`tools.engagement_var`), so a call it leaves waiting marks the job
 as waiting for the operator: the keyboard is what it showed, and the job's turn-end handler
 neither nudges nor parks it while the approval is outstanding
-([`background-job-session.md`](background-job-session.md), INV-BGJOB-030).
+([`background-job-session.md`](background-job-session.md)).
 
 What it does not cover: a synchronous wait that degraded to pending and an async delegation
 (the child's later decision reaches the resident by #1049's note path). The deny strings are

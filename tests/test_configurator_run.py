@@ -145,7 +145,7 @@ async def test_the_boot_role_map_holds_the_configurator_with_no_reload(monkeypat
     for name in ("_channel_manager", "_bus", "_specialist_registry", "_mcp_registry",
                  "_agent_role_map", "_agent_registry", "_trigger_registry",
                  "_engagement_registry", "_runtime", "_specialist_limiter",
-                 "_specialist_telemetry", "_agent_spawn_limiter", "_voice_job_route_cap"):
+                 "_specialist_telemetry", "_voice_job_route_cap"):
         monkeypatch.setattr(tools, name, getattr(tools, name))
     tools.init_tools(None, None, None, agent_role_map=boot_map)
     assert tools._agent_role_map.get("configurator") is boot_map["configurator"]

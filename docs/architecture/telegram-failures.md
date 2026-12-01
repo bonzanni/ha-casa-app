@@ -66,12 +66,12 @@ delivery-failure outcome rather than hanging.
 its record is terminal, its journal could not be written, Casa is stopping — draws one bounded
 "didn't get through, could you send it again" notice in reply to the message, and goes no further; a message
 the job accepted and never read is told once when the job ends
-([`engagement-inbound-disclosure.md`](engagement-inbound-disclosure.md), INV-ENG-029).
+([`engagement-inbound-disclosure.md`](engagement-inbound-disclosure.md)).
 
 **A job's session ends in the middle of a turn.** No Telegram path waits on the session, so
 nothing at the edge sees it: the driver resumes the session once and redelivers what the
 transcript lacks, and a failed resume ends the job `error`
-([`background-job-session.md`](background-job-session.md), INV-BGJOB-018).
+([`background-job-session.md`](background-job-session.md)).
 
 ## Extension points
 

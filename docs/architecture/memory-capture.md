@@ -72,8 +72,7 @@ line Casa writes into a role's main, nor a turn the SDK starts there by itself
   "posted to your chat." for the start line, "posted his answer" for the answer. It is
   not awaited at its seam: the landing is synchronous on the send path, so the write is
   detached, and a send never waits for or fails on it.
-- **The operator's reply to a job of a specialist that keeps no memory**, in
-  `TelegramChannel.deliver_operator_reply`, where it is handed to the job as a turn. Such an
+- **The operator's reply to a job of a specialist that keeps no memory**, where it is handed to the job as a turn. Such an
   engagement captures nothing of its own, so his words were lost; they are captured as his
   message, the text he typed and nothing else (INV-MEM-044). A reply the job does not accept
   captures nothing here. Detached, like the post line, and for the same reason.
@@ -288,7 +287,6 @@ that writes it ([`memory-store.md`](memory-store.md)).
 - `casa/rootfs/opt/casa/agent.py::_TurnCapture`
 - `casa/rootfs/opt/casa/tools.py::_run_delegated_agent`
 - `casa/rootfs/opt/casa/tools.py::_capture_delegated`
-- `casa/rootfs/opt/casa/drivers/in_casa_driver.py::_EngagementCapture`
 - `casa/rootfs/opt/casa/channel_policy.py::writes_to_bank`
 - `casa/rootfs/opt/casa/delegated_memory.py::role_writes_memory`
 - `casa/rootfs/opt/casa/delegated_memory.py::notice_from_excluded_role`

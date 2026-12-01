@@ -104,8 +104,8 @@ EDIT_DM_MESSAGE_CALLERS = {
     ("tools.py", "_settle_confirm_card"): {"status"},              # the contact priority and phone grant cards: body + a fixed outcome line
     ("scheduled_asks.py", "_settle"): {"derived"},                 # the stored admitted body + terminal suffix
     ("scheduled_asks.py", "_replay_terminal_edit"): {"derived"},   # the persisted terminal_edit of that body
-    ("authz_grants.py", "_finish_inner"): {"status"},              # retired / denied / delivery-failed statuses
-    ("authz_grants.py", "_deliver"): {"status"},                   # #1049: the delivery-failed status, moved out of _finish_inner
+    ("authz_grants.py", "_finish"): {"status"},                    # retired / denied / delivery-failed statuses
+    ("authz_grants.py", "_deliver"): {"status"},                   # #1049: the delivery-failed status, moved out of _finish
     # S5 + slice 5b: the proposal's text with its settle line (☑ label / ⌛ expired / ↻ replaced /
     # ✖ <reason> / ☑ <receipt>), for the finish hook and mark_proposal; a photo card's caption
     ("channels/telegram.py", "_edit_proposal_message"): {"status"},
@@ -123,7 +123,6 @@ RAW_TRANSPORT_FUNCTIONS = {
     # admitted — the function takes an Admitted (INV-OUT-001)
     ("channels/telegram.py", "send_response"): "admitted",
     ("channels/telegram.py", "post_dm_keyboard"): "admitted",
-    ("channels/telegram.py", "post_job_question"): "admitted",     # a job's question, admitted by ask_operator
     ("channels/telegram.py", "post_task_start"): "admitted",       # a task's start post: Casa's who-asked line over the admitted request
     ("channels/telegram.py", "send"): "admitted",                  # the send_message tool's text, or a Casa notice as casa_text
     # helper of the remaining plain sends: one send_message, resent without
@@ -155,9 +154,6 @@ RAW_TRANSPORT_FUNCTIONS = {
     ("channels/telegram.py", "notify_operator"): "notice",           # the memory wipe's restart and done lines
     ("channels/telegram.py", "_send_plain_line"): "notice",          # the memory wipe's courtesy line
     ("channels/telegram.py", "send_step_line"): "notice",            # the configurator's step line, Casa template
-    ("channels/telegram.py", "post_job_start_line"): "notice",       # a job's start line when its 👍 failed, Casa template
-    ("channels/telegram.py", "post_job_parked"): "notice",           # a parked job's line with its Cancel, Casa template quoting the job's last progress report
-    ("channels/telegram.py", "_send_dm_reply"): "notice",            # a lost-message / turn notice in reply to the operator, Casa-composed
     # a summoned turn's one inline message: the terminal edit carries the
     # admitted final reply (guest_finish refuses a bare string) or a fixed
     # Casa line; the ticker and the waiting line are Casa-composed
@@ -175,7 +171,7 @@ RAW_TRANSPORT_FUNCTIONS = {
 
 
 CHANNEL_METHODS = {"send", "send_response", "post_dm_keyboard", "send_media",
-                   "post_job_question", "guest_finish", "post_task_start"}
+                   "guest_finish", "post_task_start"}
 # (file, enclosing function) → what the call hands the method. "admitted" = a value
 # minted by TurnScope.admit or carried from one; "casa_text" = the Casa template
 # class; "forward" = the channel forwarding an already-admitted value to a sibling
@@ -194,13 +190,11 @@ CHANNEL_METHOD_CALLERS = {
     ("channels/telegram_transport.py", "send"): "forward",
     ("channels/telegram_transport.py", "send_media"): "forward",
     ("channels/telegram_transport.py", "send_response"): "forward",
-    ("channels/telegram_transport.py", "post_job_question"): "forward",
     ("channels/telegram_transport.py", "guest_finish"): "forward",
     ("tools.py", "send_message"): "admitted",
     ("tools.py", "_classify_send"): "admitted",                 # the caption, admitted by send_media
     ("tools.py", "_post"): "admitted",                          # ask_user (both arms) and wipe_memory (casa_text)
     ("tools.py", "_post_confirm_card"): "casa_text",            # the contact priority and phone grant cards
-    ("tools.py", "ask_operator"): "admitted",                   # a job's question, admitted on the job's scope
     ("stored_call_settler.py", "handle_tap"): "admitted",       # the stored call's receipt, the plugin's admitted text
     ("tools.py", "_post_task_text"): "admitted",                # a task's answer, admitted on the task's scope
     ("tools.py", "_post_task_start"): "admitted",               # a task's quoted request, admitted on the task's scope
@@ -263,15 +257,13 @@ def test_every_raw_transport_call_is_inside_a_recorded_function():
 
 
 ADMITTED_METHODS = {"send", "send_response", "post_dm_keyboard", "send_media",
-                    "post_job_question", "guest_finish", "post_task_start"}
+                    "guest_finish", "post_task_start"}
 DERIVED_METHODS = {"edit_dm_message"}
 NOTICE_METHODS = {"deliver_operator_link", "deliver_operator_message", "deliver_operator_page",
                   "deliver_operator_file", "deliver_casa_notice", "reply",
                   "deliver_operator_proposal", "replace_operator_proposal",
                   "deliver_operator_question", "notify_operator", "deliver_run_card",
-                  "send_reply_line", "send_step_line", "post_job_parked"}
-# dispatch — the text becomes a TURN's input, not an emission (Astra r1 item 1)
-DISPATCH_METHODS = {"deliver_system_turn", "deliver_operator_reply"}
+                  "send_reply_line", "send_step_line"}
 
 
 def test_channel_text_methods_are_classified():
@@ -286,8 +278,6 @@ def test_channel_text_methods_are_classified():
         params = set(inspect.signature(member).parameters)
         if params & text_params:
             found.add(name)
-    classified = (ADMITTED_METHODS | DERIVED_METHODS | NOTICE_METHODS
-                  | DISPATCH_METHODS)
+    classified = ADMITTED_METHODS | DERIVED_METHODS | NOTICE_METHODS
     assert found <= classified, sorted(found - classified)
-    assert not (ADMITTED_METHODS & (DERIVED_METHODS | NOTICE_METHODS
-                                    | DISPATCH_METHODS))
+    assert not (ADMITTED_METHODS & (DERIVED_METHODS | NOTICE_METHODS))

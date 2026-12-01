@@ -249,7 +249,7 @@ Enforced by `provenance.RESERVED_CONTEXT_KEYS` (which `sanitize_external_context
 origin keys, and by `job_owner_turn.owner_origin`, which reads the starter from the job's state.
 
 What it does not cover: whether the operator still wants the work — the mark lasts as long as
-the task's path does, bounded only by the owner-turn count (INV-BGJOB-027).
+the task's path does, bounded only by the owner-turn count.
 
 ## Failure behavior
 

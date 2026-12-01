@@ -252,8 +252,6 @@ route's authentication, and the channel rebuild.
 - `casa/rootfs/opt/casa/channels/telegram.py::_SurrogateSafeRequest`
 - `casa/rootfs/opt/casa/channels/telegram.py::_log_bot_api_call`
 - `casa/rootfs/opt/casa/casa_core.py::_make_telegram_update_handler`
-- `casa/rootfs/opt/casa/channels/telegram.py::_InboundReservation`
-- `casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel.engagement_inbound_reservation`
 - `casa/rootfs/opt/casa/channels/telegram.py::_text_filter`
 - `casa/rootfs/opt/casa/result_broker.py::PostRecord`
 - `casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel._record_post`
@@ -263,7 +261,6 @@ route's authentication, and the channel rebuild.
 - `tests/test_telegram_update_handler.py`
 - `tests/test_reply_note.py`
 - `tests/test_ellen_chat_replies.py`
-- `tests/test_c1_continuation_admission.py`
 - `tests/test_telegram_new_reset.py`
 - `tests/test_telegram_supervisor.py`
 - `tests/test_telegram_delivery_outcome.py`

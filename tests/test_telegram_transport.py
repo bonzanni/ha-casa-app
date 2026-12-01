@@ -12,7 +12,6 @@ import asyncio
 import json
 import os
 import re
-from types import SimpleNamespace
 
 import pytest
 
@@ -417,122 +416,6 @@ def test_no_operator_without_a_private_chat(configured):
     assert t.operator_user_id() is None
     with pytest.raises(AddressError):
         t.casa_operator_address()
-
-
-# ---------------------------------------------------------------------------
-# Job records
-# ---------------------------------------------------------------------------
-
-
-class _Registry:
-    def __init__(self, *records):
-        self.records = list(records)
-
-    def take_ui_posts(self, eid):
-        rec = next(r for r in self.records if r.id == eid)
-        posts, rec.ui_posts = rec.ui_posts, []
-        return posts
-
-    def records_with_ui_posts(self):
-        return [r for r in self.records if r.ui_posts]
-
-
-def _job(eid="e1", route=111, posts=(), delivery="route"):
-    origin = {"chat_id": 100} if route is None else {"chat_id": 100, "_tg_bot": route}
-    if delivery == "route":
-        delivery = TgAddress(route, 100) if isinstance(route, int) else None
-    return SimpleNamespace(id=eid, origin=origin, ui_posts=list(posts),
-                           delivery=delivery)
-
-
-@pytest.mark.parametrize("method,args", [
-    ("post_job_start_line", ()),
-    ("post_job_parked", ("parked",)),
-    ("post_job_question", ("q1", "body", ["a"], ["a"])),
-])
-async def test_a_new_job_post_goes_through_the_jobs_delivery_not_its_route(
-        two_endpoints, method, args):
-    """A job's lines are posted at its delivery, decided at its birth: the
-    route of the turn that started it is not read."""
-    h = two_endpoints
-    rec = _job(route=111, delivery=TgAddress(222, 100))
-    mid = await getattr(h.transport, method)(rec, *args)
-    assert isinstance(mid, int)
-    assert [c[0] for c in calls(h.finance)] == [method]
-    assert calls(h.casa) == []
-    # a job that posts nothing posts nothing, anywhere
-    assert await getattr(h.transport, method)(_job(route=111, delivery=None), *args) is None
-    assert [c[0] for c in calls(h.finance)] == [method] and calls(h.casa) == []
-    # a delivery whose bot has no endpoint: no other bot is tried
-    with pytest.raises(EndpointUnavailable):
-        await getattr(h.transport, method)(_job(delivery=TgAddress(333, 100)), *args)
-    assert calls(h.casa) == []
-
-
-async def test_a_jobs_reaction_goes_through_the_bot_his_request_came_to(two_endpoints):
-    """The 👍 on the operator's request is set by the bot that received it, whatever
-    bot the job's posts go to; a job with no request, or one on a bot with no
-    endpoint, reacts nowhere."""
-    h = two_endpoints
-    rec = _job(route=111, delivery=TgAddress(222, 100))
-    rec.origin["_tg_request"] = [111, 100, 7]
-    assert await h.transport.react_job_request(rec) is True
-    assert calls(h.casa) == [("react", (100, 7))] and calls(h.finance) == []
-    for request in (None, [333, 100, 7], [222, 100], "x"):
-        rec.origin["_tg_request"] = request
-        assert await h.transport.react_job_request(rec) is False
-    assert calls(h.casa) == [("react", (100, 7))] and calls(h.finance) == []
-
-
-async def test_retire_job_keyboards_is_synchronous_and_per_post_endpoint(two_endpoints):
-    h = two_endpoints
-    p1, p2, p3 = ((TgAddress(111, 100, 5), "start"),
-                  (TgAddress(222, 100, 5), "question"),
-                  (TgAddress(111, 100, 6), "parked"))
-    rec = _job(posts=[p1, p2, p3])
-    h.casa._engagement_registry = _Registry(rec)
-
-    result = h.transport.retire_job_keyboards(rec)
-    assert result is None                       # a plain call, nothing to await
-    assert rec.ui_posts == []                   # taken before it returned
-    assert calls(h.casa) == [] and calls(h.finance) == []   # edits are scheduled
-    await asyncio.gather(*list(h.transport._job_ui_tasks))
-    assert calls(h.casa) == [("retire_job_posts", (rec, [p1, p3]))]
-    assert calls(h.finance) == [("retire_job_posts", (rec, [p2]))]
-
-    # taken once: a second call retires nothing
-    h.transport.retire_job_keyboards(rec)
-    assert not h.transport._job_ui_tasks
-
-
-async def test_retire_job_keyboards_never_substitutes_an_endpoint(two_endpoints):
-    h = two_endpoints
-    gone, here = (TgAddress(333, 100, 5), "question"), (TgAddress(222, 100, 6), "start")
-    rec = _job(posts=[gone, here])
-    h.casa._engagement_registry = _Registry(rec)
-    with pytest.raises(EndpointUnavailable) as exc:
-        h.transport.retire_job_keyboards(rec)
-    assert exc.value.bot_id == 333
-    await asyncio.gather(*list(h.transport._job_ui_tasks))
-    assert calls(h.finance) == [("retire_job_posts", (rec, [here]))]
-    assert calls(h.casa) == []
-
-
-async def test_retire_ended_job_keyboards_at_boot(two_endpoints):
-    h = two_endpoints
-    a = _job("a", posts=[(TgAddress(111, 100, 1), "start")])
-    b = _job("b", posts=[(TgAddress(333, 100, 2), "start")])
-    c = _job("c", posts=[(TgAddress(222, 100, 3), "question")])
-    h.casa._engagement_registry = _Registry(a, b, c)
-    assert h.transport.retire_ended_job_keyboards() == 3
-    await asyncio.gather(*list(h.transport._job_ui_tasks))
-    assert [c_[0] for c_ in calls(h.casa)] == ["retire_job_posts"]
-    assert [c_[0] for c_ in calls(h.finance)] == ["retire_job_posts"]
-
-
-def test_retire_without_a_registry_does_nothing(two_endpoints):
-    assert two_endpoints.transport.retire_job_keyboards(_job()) is None
-    assert two_endpoints.transport.retire_ended_job_keyboards() == 0
 
 
 # ---------------------------------------------------------------------------

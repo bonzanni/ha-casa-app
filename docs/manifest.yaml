@@ -253,7 +253,6 @@
   when_changing: agent prompts, refusal text, or anything shaping how an agent acts at runtime
   covers:
     - casa/rootfs/opt/casa/authz_grants.py::GrantKey
-    - casa/rootfs/opt/casa/tools.py::emit_completion
   tests:
     - tests/test_recall_absence_invariant.py
     - tests/test_authz_grants.py

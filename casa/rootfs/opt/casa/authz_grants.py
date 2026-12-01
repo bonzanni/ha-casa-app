@@ -979,19 +979,6 @@ class ChallengeCoordinator:
             display_name=display_name, plugin=plugin, declared_tool=declared_tool,
         )
 
-        # #663: an engagement-origin challenge dispatches a continuation on
-        # BOTH taps, so both open the pre-admission window and both take the
-        # ingress reservation. This is the widest instance of that window in
-        # the tree — the approval edit below is AWAITED before the dispatch, so
-        # the window is a whole Telegram round trip rather than one event-loop
-        # iteration. The remedy is ingress, not reordering: the reservation is
-        # born at the synchronous tap-commit, which leaves the observable
-        # edit-before-dispatch order exactly as it was.
-        factory = getattr(channel, "engagement_inbound_reservation", None)
-        inbound_reservation = (
-            factory(engagement_id)
-            if engagement_id and factory is not None else None)
-
         def _on_commit_sync(idx: int, meta: dict, _key: GrantKey = key) -> None:
             # Runs in the Telegram callback IMMEDIATELY after a successful
             # commit (no await between): idx 0 -> mint + record; idx 1 -> no-op.
@@ -1002,12 +989,6 @@ class ChallengeCoordinator:
             if idx == 0:
                 grants.mint(_key)
                 meta["minted"] = True
-            # #663: AFTER the mint on the approve tap, never before it (#311's
-            # caller-store write is the authoritative step and nothing may
-            # reorder around it); on the deny tap there is no record step and
-            # the reservation is the whole of the work.
-            if inbound_reservation is not None:
-                inbound_reservation.take()
 
         def _finish_factory(message_id: int, req: Any) -> Callable[[dict], Any]:
             # rid comes from the req itself (never an entry lookup — a retry
@@ -1018,7 +999,6 @@ class ChallengeCoordinator:
                 tool_name=tool_name, canonical_json=canonical_json,
                 rid=req.request_id, message_id=message_id, req=req,
                 display_name=display_name, engagement_id=engagement_id,
-                inbound_reservation=inbound_reservation,
             )
 
         return self.register_challenge(
@@ -1197,7 +1177,6 @@ class ChallengeCoordinator:
         target_role: str, enforcement_role: str, tool_name: str,
         canonical_json: str, rid: str, message_id: int, req: Any,
         display_name: "str | None" = None, engagement_id: str = "",
-        inbound_reservation: Any | None = None,
     ) -> Callable[[dict], Any]:
         # Same render-time guard as the challenge headline (W2): the approved
         # and denied settlements name the agent; withdrawn/expired do not.
@@ -1222,27 +1201,9 @@ class ChallengeCoordinator:
                 name = None
             return _resolve_display_name(name, target_role)
 
-        # #400: an engagement-origin challenge resumes the SPECIALIST ENGAGEMENT
-        # (the finish hook re-delivers a system turn into rec.id via the
-        # channel's engagement-resume seam) instead of dispatching a synthetic
-        # button turn to a resident bus role. The engagement id is bound into the
-        # GrantKey too, so the retried call consumes only THIS engagement's grant.
-        # Any other challenge continues to *target_role*: the resident that
-        # delegated, or the agent whose own chat the call was raised in.
+        # A challenge continues to *target_role*: the resident that delegated,
+        # or the agent whose own chat the call was raised in.
         async def _dispatch_continuation(text: str) -> bool:
-            if engagement_id:
-                # #663: carry the tap-commit reservation into the seam, which
-                # releases it in the same synchronous step that admits the
-                # continuation's ticket — so the completion gate never sees
-                # both populations empty.
-                # The card is the continuation's notice target: if the job
-                # never takes the turn up, the seam (or its delivery task)
-                # tells the operator in reply to it, once.
-                return await channel._dispatch_engagement_continuation(
-                    engagement_id=engagement_id, text=text,
-                    inbound_reservation=inbound_reservation,
-                    notice_target=(chat_id, message_id),
-                )
             return await channel._dispatch_button_continuation(
                 chat_id=chat_id, user_id=operator_id,
                 target_role=target_role, request_id=rid, text=text,
@@ -1275,16 +1236,8 @@ class ChallengeCoordinator:
                     "authz continuation dispatch failed (%s)", _target_desc)
                 return False
 
-        def _seam_tells_its_loss() -> bool:
-            # The engagement's delivery seam tells a continuation the job
-            # never took up in reply to this card, once; the card then adds
-            # no failure line. An engagement the channel does not know keeps
-            # the line.
-            owner = getattr(channel, "engagement_continuation_tells_its_loss", None)
-            return bool(engagement_id) and callable(owner) and owner(engagement_id) is True
-
         async def _deliver(text: str, fail_text: str) -> None:
-            if not await _safe_dispatch(text) and not _seam_tells_its_loss():
+            if not await _safe_dispatch(text):
                 await channel.edit_dm_message(chat_id, message_id, fail_text, literal=True)
 
         async def _hand_over(text: str, fail_text: str) -> None:
@@ -1303,19 +1256,6 @@ class ChallengeCoordinator:
                 chat_id, enforcement_role, lambda: _deliver(text, fail_text)))
 
         async def _finish(outcome: dict) -> None:
-            # #663: release-guarantee. The whole body is wrapped because every
-            # arm that never reaches the delivery seam — expiry, an unrecorded
-            # mint, a raising edit, cancellation — is otherwise the only owner
-            # of a reservation that would make a successful completion
-            # permanently impossible under INV-ENG-003. The lease is
-            # idempotent: on the ordinary path the seam released it already.
-            try:
-                await _finish_inner(outcome)
-            finally:
-                if inbound_reservation is not None:
-                    inbound_reservation.release()
-
-        async def _finish_inner(outcome: dict) -> None:
             o = outcome.get("outcome") if isinstance(outcome, dict) else None
             if o != "answered":
                 await channel.edit_dm_message(
@@ -1916,19 +1856,12 @@ def _note_approval(tool_use_id: "str | None", kind: str, key: GrantKey) -> None:
     call — ``"pending"`` when its deny leaves an approval keyboard up,
     ``"consumed"`` when it spent the operator's grant. Written before the hook
     returns, so the record exists before the CLI writes the call's result.
-    Under an engagement a pending record marks the job waiting for the
-    operator instead; otherwise the record goes to the scope the challenge
-    resolves. Never raises: the hook's answer must not depend on it."""
+    Under an engagement nothing is recorded; otherwise the record goes to
+    the scope the challenge resolves. Never raises: the hook's answer must
+    not depend on it."""
     try:
         import tools as tools_mod
-        engagement = tools_mod.engagement_var.get(None)
-        if engagement is not None:
-            if kind == "pending":
-                # A job with an approval keyboard up waits for the operator:
-                # a turn that ends from here is not nudged.
-                import background_jobs
-                background_jobs.mark_awaiting(
-                    engagement.id, background_jobs.AWAITING_APPROVAL)
+        if tools_mod.engagement_var.get(None) is not None:
             return
         from output_boundary import resolve_scope
         scope = resolve_scope()

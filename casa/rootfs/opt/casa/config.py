@@ -32,8 +32,7 @@ MODEL_MAP: dict[str, str] = {
 # #1353: the reasoning effort Casa passes with every call, keyed by the full
 # model id the call runs. Under the shipped option defaults this is the
 # per-role decision: the assistant (Opus 5.5) at medium; the butler, the
-# concierge, the tier classifier and query_engager's synthesis
-# (Haiku 5.5) at low; the finance specialist (Sonnet 5.5) at medium; the
+# concierge and the tier classifier (Haiku 5.5) at low; the finance specialist (Sonnet 5.5) at medium; the
 # configurator (pinned to Sonnet 5) at high. Casa
 # passes it explicitly because the CLI's own default differs by model and
 # moves between CLI versions. An id not listed here gets no effort, and the

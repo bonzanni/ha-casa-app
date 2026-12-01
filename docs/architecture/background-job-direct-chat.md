@@ -26,10 +26,9 @@ the agent (`stop_work`) is [`plugin-stop.md`](plugin-stop.md).
 
 **The direct chat is where a job needs the operator.** A running job says nothing in the DM
 unless it needs a decision or has its result. Everything here happens in that chat, and no
-forum topic is opened for it (INV-BGJOB-023). A job the operator
+forum topic is opened for it. A job the operator
 started (directly, or through an agent acting on their message — the record's starter is
-`operator`) puts 👍 on his message that asked for it (`tools._acknowledge_job_start`, through
-`TelegramTransport.react_job_request`): the origin's `_tg_request`, stamped at ingress, reacted
+`operator`) puts 👍 on his message that asked for it (`tools._acknowledge_job_start`): the origin's `_tg_request`, stamped at ingress, reacted
 to by the bot that message came to — the only bot that can — wherever the job's posts go. Only
 when that reaction cannot be set (no request stamped, no endpoint for its bot, Telegram
 refusing it) does the job get one silent line instead, `<Agent> started «<title>».` (`Started
@@ -40,10 +39,10 @@ one an agent started on its own, gets neither. When the job ends it posts nothin
 the end notice names his request as its reply target, and the requester's answer, opening
 "Done.", "Stopped." or "Couldn't finish:", goes out as a reply to it
 ([`engagement-terminal-telling.md`](engagement-terminal-telling.md)), carrying the job's running
-time and cost (INV-BGJOB-020). A job Casa parks posts one line with a
+time and cost. A job Casa parks posts one line with a
 **Cancel** button — in reply to his request when it is that bot's message in the job's chat, else
-a new post — and a reply to it continues the job (INV-BGJOB-030). A job that has shown no
-activity for an hour posts one line the same way, without being parked (INV-BGJOB-029). A specialist's job asks with
+a new post — and a reply to it continues the job. A job that has shown no
+activity for an hour posts one line the same way, without being parked. A specialist's job asks with
 `ask_operator(question, options?)`: a plain post under its label, one button per option and a
 **Cancel job** button. A resident's plugin worker has no question tool; it parks what needs an
 answer and reports it, and its plugin's delivered posts reach the DM as before.
@@ -80,14 +79,13 @@ waits for the write to settle in the shared readiness step, and is delivered aft
 refused (and told) after a commit.
 
 **A reply or a tap goes into the live job, or is told — never elsewhere.** A reply quoting a post the
-record holds goes into that job as an operator message
-(`TelegramChannel.deliver_operator_reply`), named with the first line of the post it answers,
+record holds goes into that job as an operator message, named with the first line of the post it answers,
 and is written into the running session as it arrives.
 A tap on a question's option is resolved against the record — never a memory-only broker — so
 it works after a restart, and delivers `[operator answered «<question>»: <option>]` through
 `deliver_system_turn`. Neither is ever rerouted: whatever the job does not take up draws one
 notice, from the holder of its admission ticket, in reply to the operator's message or to the
-tapped card (INV-ENG-029), and a message journaled for a job that ends unread draws one
+tapped card, and a message journaled for a job that ends unread draws one
 notice the same way
 ([`background-job-message-journal.md`](background-job-message-journal.md)). A question may appear twice (asked again, or a send that timed out
 but landed); either copy answers while the job lives.
@@ -99,7 +97,7 @@ included. The channel checks the ended index after the live route
 (`EngagementRegistry.ended_job_post_owner`), with the live route's
 own checks — the authenticated operator who started the job, in its chat — and the message
 becomes the ordinary turn of that chat's own agent (the resident, in the resident's chat), whose reply note names the job's agent, its title, how it
-ended and when (`TelegramChannel._ended_job_phrase`), as in "a message from
+ended and when, as in "a message from
 Finance's background job «Q3 accounting», which ended (completed) at 2026-11-10 14:02". A job a
 resident's plugin worker ran is named as the resident's own, with its plugin. The resident narrated the
 job's result in this chat, so she can connect the two. A file sent as such a reply is the
@@ -122,15 +120,11 @@ terminal record and gets "already finished".
 
 **INV-BGJOB-026**: A job's direct-chat posts — its start line, its questions and its plugin's delivered posts — are filed on its engagement record as they land, without a cap while the record counts as live, persisted, and indexed by address (bot, chat and message id) again at load; a record counts as live while active or idle and while its strict terminal write is pending; the write that settles the terminal transition stores the record's questions empty and keeps its posts, which then leave the live index for the ended-post index keyed by the same address — rebuilt at load from terminal job records, joined by any post of the job that lands after the end, and left by a record pruned from the tombstone.
 
-**INV-BGJOB-012**: An authenticated operator's reply quoting a post the job record holds, while that record counts as live and is their job in that chat, is delivered into that job as an operator message — ahead of every other route — journaled and admitted synchronously at the seam's entry; it is never sent to another route, and if the job does not take it up its one notice comes from the ticket's holder (INV-ENG-029).
-
-A reply to a post of a job that has ended is INV-BGJOB-024's; a reply to a post no record
+A reply to a post no record
 holds is the chat's own agent's turn with its reply note (INV-DESK-004). The reply's words are admitted as they typed them —
 what the completion gate counts and what memory keeps (INV-MEM-044) — and the turn the job
 receives carries Casa's `[replying to «…»]` line before them. It is written into the running
-session as it arrives, never held for a turn to end (INV-BGJOB-016).
-
-**INV-BGJOB-024**: An authenticated operator's reply in their direct chat — text, or a file with a caption — quoting a post filed in that chat by a job they started that no longer counts as live, including a post that landed after the job ended, is, while the tombstone holds the record, the turn of that chat's own agent — the resident in the resident's chat — whose reply note names the job's agent, title, outcome and end time from its record; a reply from anyone else, or in another chat, is that chat's own agent's turn with the ordinary reply note.
+session as it arrives, never held for a turn to end.
 
 Checked in both the text path (`_handle_serialized`, through
 `_quoted_task` after the live route `_route_task_reply`, so a live or pending-terminal job still
@@ -138,8 +132,6 @@ takes its reply) and the file path (`_file_address`).
 What it does not cover: a file without a caption, which is stored in the chat's agent's inbox and
 acknowledged and starts no turn, so no note is attached; and a reply to an ended job whose
 record the tombstone has pruned, which gets the note any reply would.
-
-**INV-BGJOB-023**: A job is started, binds its protected calls to the operator in its origin, asks, takes the operator's replies and taps, and ends with its keyboards retired, all in the operator's direct chat; neither its launch, its grant identity nor its busy refusal opens or needs a forum topic.
 
 **INV-BGJOB-013**: A specialist job's question is a filed post whose option buttons carry the engagement id, a random question id redrawn until the record holds no question with it, and the option's index, and whose Cancel button carries the engagement id; job buttons are matched before the generic callback parser; a tap is resolved against the record only — the operator whose job it is, a record that counts as live, a question id it holds and an option it has — and takes the inbound reservation before its first await, so a successful completion is refused from that instant; a question id the record does not hold delivers nothing and answers "This question is no longer active — reply in words".
 
@@ -186,7 +178,7 @@ would post through the job's delivery (`rec.delivery`) and be filed through `rec
 like every job post, so a reply to it routes to the job. Its events are where the session
 already produces them: the launch (`tools._launch_interactive_engagement`, once the brief is
 queued), the session reader `InCasaDriver._read` (each message's words and each main-loop tool
-step), `report_job_progress`, the resume at boot (`JobRunner.resume_at_boot`) and the finalize
+step), `report_job_progress`, the resume at boot and the finalize
 funnel (`tools._finalize_engagement`).
 
 ## Source & test map
@@ -195,33 +187,17 @@ funnel (`tools._finalize_engagement`).
 <!-- generated by scripts/verify_docs.py --write-nav; do not hand-edit -->
 
 **Source**
-- `casa/rootfs/opt/casa/tools.py::ask_operator`
-- `casa/rootfs/opt/casa/channels/telegram_transport.py::TelegramTransport.react_job_request`
-- `casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel.deliver_operator_reply`
 - `casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel._route_task_reply`
-- `casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel.post_job_start_line`
-- `casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel._job_request_post`
-- `casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel.post_job_question`
-- `casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel._on_job_question_callback`
-- `casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel._on_job_cancel_callback`
-- `casa/rootfs/opt/casa/channels/telegram_transport.py::TelegramTransport.retire_job_keyboards`
-- `casa/rootfs/opt/casa/channels/telegram_transport.py::TelegramTransport.retire_ended_job_keyboards`
-- `casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel._retire_job_post`
-- `casa/rootfs/opt/casa/channels/telegram.py::_parse_job_callback`
 - `casa/rootfs/opt/casa/engagement_registry.py::EngagementRegistry.record_job_post`
 - `casa/rootfs/opt/casa/engagement_registry.py::EngagementRegistry.job_post_owner`
 - `casa/rootfs/opt/casa/engagement_registry.py::EngagementRegistry.ended_job_post_owner`
 - `casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel._quoted_task`
-- `casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel._ended_job_phrase`
 - `casa/rootfs/opt/casa/engagement_registry.py::EngagementRegistry.counts_as_live`
 - `casa/rootfs/opt/casa/engagement_registry.py::EngagementRegistry.take_ui_posts`
 - `casa/rootfs/opt/casa/engagement_registry.py::EngagementRegistry.new_job_question`
 
 **Tests**
-- `tests/test_job_dm_attention.py`
-- `tests/test_job_chat_feel.py`
 - `tests/test_job_dm_posts_registry.py`
-- `tests/test_ended_job_replies.py`
 
 **Related**
 - [`architecture/background-jobs.md`](../architecture/background-jobs.md)

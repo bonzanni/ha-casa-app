@@ -247,7 +247,7 @@ surface and runs as before.
 **INV-OWN-004**: Every landed post of a task is filed under that task, keyed by bot, chat and message, found again after a reload; an operator's reply or file quoting a live task's post goes into that task — queued in order while it is pending, never to a conversation — and a reply to an ended task's post, or any other message, is the chat's own agent's turn.
 
 A reply from anyone but the operator never reaches a task; a job's post must also be one
-the operator started in this chat (INV-BGJOB-012).
+the operator started in this chat.
 
 **INV-OWN-005**: A file sent to a live task is stored in the executor's own inbox and readable by that task alone — the grant is one exact path, asked at each Read, so a file granted while the task runs is readable at once — and a file whose task ended meanwhile stays in the inbox and the operator is told.
 

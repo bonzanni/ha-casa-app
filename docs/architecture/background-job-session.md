@@ -31,7 +31,7 @@ arrives. The pinned CLI absorbs input written mid-turn at its next tool boundary
 as the next turn when no boundary is left.
 
 **One writer, one reader.** `InCasaDriver` keeps, per live job, a delivery queue and one
-worker task (`InCasaDriver._work`) that is the only writer into the session: the seams journal,
+worker task that is the only writer into the session: the seams journal,
 admit and enqueue synchronously (`submit_operator`, `submit_casa`, `enqueue_brief`) and return
 without waiting on the session, so a slow resume never holds the next message back. The
 worker resumes the session when none is registered (under the per-engagement lifecycle lock
@@ -60,11 +60,11 @@ other turn end is
 a stop: the first since the operator's last input gets one nudge, the second parks the job.
 An API fault is continued once after a minute; a second in a row parks the job. **Parking**
 sets `awaiting = "stopped"` and posts one line to the operator's direct chat with the job's
-Cancel button (`TelegramChannel.post_job_parked`); the operator's reply to it continues the
+Cancel button; the operator's reply to it continues the
 job. Operator input resets the guard. Only Cancel, a failed resume and the stale-job reap end
 a job.
 
-**What a job is doing is one derived state.** `InCasaDriver.job_facts` gives, in one
+**What a job is doing is one derived state.** The driver gives, in one
 synchronous read, what the driver holds about a job: whether a turn is open in its live
 session, whether Casa is recovering it, and when the session last showed activity.
 `background_jobs.job_state` derives the state from those and the record; nothing stores it.
@@ -88,8 +88,7 @@ restart and go when the job ends. The launch opens it with a `## brief` section 
 context, and the operator's words when the launching turn has them); every change is written to
 `/data/job-pads/<id>.pad`, a resume loads that file, and after each compaction the hook adds the
 pad's shape and brief to the header. Every path that ends the job deletes the pad, and boot removes
-a file whose job has ended or is unknown ([`scratchpad.md`](scratchpad.md), INV-PAD-010,
-INV-PAD-011).
+a file whose job has ended or is unknown ([`scratchpad.md`](scratchpad.md)).
 
 **What survives what.** A Casa restart and an unexpected CLI exit both go through
 `InCasaDriver.recover`: the replacement session resumes the recorded transcript, the journal is
@@ -100,8 +99,6 @@ call that ran but whose result the model never saw, a fresh claim of its job aft
 compaction or a restart, and operator messages between any two steps.
 
 ## Contracts & invariants
-
-**INV-BGJOB-016**: A job's session receives Casa's brief once, at launch, and every later input — operator reply, tapped answer, approval continuation, nudge, continue line, restart line — as it arrives, from one writer per job and never held for a turn to end; each write is preceded synchronously by the registry's admission, and the brief and the post-compaction header carry `Started by:` immediately after their first `Job id:` line.
 
 The brief (`background_jobs.launch_prompt`) is the job's title and skill, `Job id: <engagement
 id>` — by which a plugin claims work and matches the job-end notice, whose delegation id is the
@@ -134,8 +131,6 @@ A delegated start reads the token of the turn that delegated. A record without t
 no line; nothing is inferred for it. A look-alike inside `Request:` or `Context:` is model text:
 a reader takes the line after the first `Job id:` line, never the first `Started by:` it finds.
 
-**INV-BGJOB-030**: When a job's turn ends with the record live, no input pending, and no question, approval or parking outstanding since the operator's last input, Casa writes one nudge, and a second such end with no operator input between parks the job — it waits for the operator, who gets one line in their direct chat with Cancel; a turn stopped at the step ceiling is continued, and the tenth such end with no operator input between parks the job; neither path ends the job, and cost never ends or parks one.
-
 The id replaces a retired predecessor (BGJOB 017) whose step-ceiling clause flipped: the old
 statement parked a job that had not reported progress since the previous ceiling, and such a
 job is now continued. A flipped assertion gets a fresh id.
@@ -146,7 +141,7 @@ nudge; both reach the model and the reply resets the guard. Its counters live in
 start over on any operator input and on restart; `awaiting` is persisted, because boot reads
 it. A parking post replies to the start line when the job has one and is otherwise a new post;
 either way it is filed as a job post, so a reply quoting it reaches the job
-([`background-job-direct-chat.md`](background-job-direct-chat.md), INV-BGJOB-012). The line is
+([`background-job-direct-chat.md`](background-job-direct-chat.md)). The line is
 Casa's own text (the job's title); the job's progress summaries are not part of it. At the
 step backstop it states Casa's own facts — "«title» has run 10,000 steps over 6 h 20 min
 without finishing, far more than a job normally needs. Reply to continue it, or Cancel." — the
@@ -156,8 +151,6 @@ reply continues the job for another ten ceilings. Whether the job called
 that parks stops being quiet ([`background-job-quiet-runs.md`](background-job-quiet-runs.md)).
 The nudge offers `ask_operator` only to a specialist's job; a resident's plugin worker has no
 question tool.
-
-**INV-BGJOB-028**: A job's state is derived in one place from its record and the driver's facts, first match winning — ended, recovering, working or silent while a turn is open, waiting, resting — with an open turn matched before waiting; an open turn's activity time is stamped by the write that opens it and by every frame of its stream, never carried over from the previous turn; and the idle suspension and the stale-job reap skip a job that is working, silent or recovering.
 
 `ended` reads the record's status alone. An open turn comes before `waiting` because a job may
 go on working in an open turn after it asked, and its session is then in use. The activity
@@ -169,11 +162,9 @@ reader. With no live session there is no open turn and no activity time; a job t
 holds nothing for reads as no open turn and not recovering. The two sweeps ask one helper
 (`background_jobs.session_in_use`), so they cannot disagree about a job.
 
-**INV-BGJOB-029**: A live job that reads silent is told to the operator once per silent episode — one line in their direct chat with Cancel, the episode named by the activity time it began at and recorded as told only once the line landed or the job has no delivery — and is otherwise left alone: not marked waiting, nothing written into its session, never interrupted and never ended.
-
 The line is "«title» has shown no activity for 1 h. It may be stuck on a slow step. It carries
-on by itself if the step returns; Cancel stops it.", posted like a parking line
-(`TelegramChannel.post_job_parked`), a quiet run being promoted first. The walk awaits nothing
+on by itself if the step returns; Cancel stops it.", posted like a parking line,
+a quiet run being promoted first. The walk awaits nothing
 per job: it spawns one attempt, at most one outstanding per job, and the attempt records the
 episode it was handed — so a failed send is tried again at a later walk, and an attempt that
 completes late cannot mark a later episode as told. A frame gives a later activity time, so a
@@ -183,14 +174,12 @@ timed out after Telegram accepted it repeats the line once, an attempt whose sen
 returns leaves that job without further silent lines, and Casa does not judge whether a job
 is looping or recover a step that hangs.
 
-**INV-BGJOB-018**: A job session whose message stream ends while the record is live, other than by Casa's own teardown, is removed from the driver and its client disconnected before a replacement opens, then resumed once with the restart line and every journaled message its transcript lacks; only a failed resume or a second unexpected end ends the job `error`, and then each message the transcript lacks is told as lost once.
-
 The dead reader marks the job recovering (the stale reap and the idle suspension skip a
-recovering job as they skip a running turn, INV-BGJOB-028), removes its own session from the map with an
+recovering job as they skip a running turn), removes its own session from the map with an
 identity check, and disconnects its client explicitly — the SDK's close cancels the session's
 outstanding hook and tool callbacks, which an EOF alone does not. Every path that opens a
 job's client goes through `InCasaDriver._open_session`, which first waits until no earlier
-client of that job is still disconnecting (`InCasaDriver._await_prior_clients`), whatever its
+client of that job is still disconnecting, whatever its
 caller waited on before — a lock, a transcript read, a resume. The driver keeps its own list of
 every client it registered for a job and has not yet seen retired, whatever took the client out
 — a death, the idle suspension, a cancel that ends the job — and no teardown path clears that
@@ -200,7 +189,7 @@ second client alongside the first. A write
 that fails because the CLI died stays at the head of the queue and is written once into the
 replacement. The recovery takes the lifecycle lock, re-checks the record, opens the
 replacement, reconciles the journal
-([`background-job-message-journal.md`](background-job-message-journal.md), INV-BGJOB-021) and
+([`background-job-message-journal.md`](background-job-message-journal.md)) and
 stages its items at the head of the queue; it then clears the recovering mark without waiting
 for a write. If the session it is reconciling dies while the transcript is read, it stages
 nothing and leaves the dead session's retirement in place: that death's own recovery runs next
@@ -210,7 +199,7 @@ funnel with "its session ended unexpectedly" and its last progress.
 At boot, `casa_core._resume_background_jobs` hands each job that was open when Casa stopped —
 the set is taken right after the registry loads, before the channels and agent loops start, so
 a job launched in the first seconds after start-up belongs to its launch and is never resumed or
-ended by boot — to `JobRunner.resume_at_boot`, which re-reads the live record first (a job
+ended by boot — to the job runner's boot resume, which re-reads the live record first (a job
 cancelled while boot was resuming earlier ones is skipped):
 the same recovery with Casa's restart
 line ("Casa restarted. Your conversation is intact up to the restart; a tool call that was
@@ -218,16 +207,12 @@ running may or may not have finished. Continue the job."). A job waiting for the
 nothing journaled is not resumed until their next input reaches it. One attempt: a failure ends
 the job `error` with "could not be resumed after a restart".
 
-**INV-BGJOB-019**: Every job session runs with the long-session auto-compaction window env, the step ceiling and the take-up echo flag, and after a compaction its `SessionStart` hook re-states the job header; any other session start adds nothing.
-
 The window is one shared constant (`claude_runtime.LONG_SESSION_COMPACT_WINDOW`) for every
-session meant to run long. After the header the hook adds the job's pad (INV-PAD-011). The SDK's hook type does not list `SessionStart`, but the pinned CLI
+session meant to run long. After the header the hook adds the job's pad. The SDK's hook type does not list `SessionStart`, but the pinned CLI
 accepts it as a callback hook, fires it with `source: "compact"` after manual and automatic
 compaction, and puts its `additionalContext` into the model's context. At every client open the
 driver logs the window and threshold the CLI actually applies (`get_context_usage`, no model
 call), which is where to read whether the env took effect on a given model.
-
-**INV-BGJOB-020**: A job's cost is recorded at each turn end as its cost before the client opened plus the CLI's cumulative total, persisted, and shown on its end notice; a completion from inside a running turn is torn down only after that turn ends or a bounded wait passes; and no code path reads the cost to stop or refuse anything.
 
 The CLI reports `total_cost_usd` cumulatively for its own process, which starts again at zero
 after a resume, so the job's cost is `cost_base` (the record's cost when this client opened)
@@ -240,11 +225,10 @@ to it is the one message the end leaves.
 
 A job usually finishes from inside a turn: it calls `emit_completion`, and that turn ends only
 after the tool returns. The completion's Casa-owned finalization therefore returns the tool
-result at once, waits for the completing turn's `ResultMessage` (`InCasaDriver.wait_turn_end`,
-at most 30 s), stores the cost it recorded, then closes the session;
+result at once, waits for the completing turn's `ResultMessage` (at most
+30 s), stores the cost it recorded, then closes the session;
 the registry's terminal observer leaves such a job's keyboards to that step. Past the bound it
-finalizes with the last cost known. Who owns finalization and the completion gate are unchanged
-(INV-ENG-003). Between turn ends the cost shown is the last one: no estimate is made.
+finalizes with the last cost known. Who owns finalization and the completion gate are unchanged. Between turn ends the cost shown is the last one: no estimate is made.
 
 ## Failure behavior
 
@@ -254,7 +238,7 @@ parks the job with "«title» stopped on an error (<kind>). Reply to continue it
 Operator input during the wait cancels the continue.
 
 **The CLI dies during a write.** The write raises; the ticket stays unwritten at the head of the
-queue and the session is treated as lost (INV-BGJOB-018).
+queue and the session is treated as lost.
 
 **A memory wipe.** A wipe removes every session transcript and marks each open engagement
 `context_rebuild_pending`. `InCasaDriver.resume` refuses such a record — there is no transcript to
@@ -265,11 +249,11 @@ resume — so a wiped job's next resume fails and the job ends as one that could
 nothing is reported as an error.
 
 **A step hangs.** The turn stays open and the job stays occupied; after an hour without a frame
-the operator gets the silent line (INV-BGJOB-029). Casa does not interrupt the step.
+the operator gets the silent line. Casa does not interrupt the step.
 
 ## Extension points
 
-A new kind of Casa write goes through `InCasaDriver.submit_casa`, never `client.query`
+A new kind of Casa write goes through the driver's Casa-write seam, never `client.query`
 directly — the worker is what keeps writes ordered and admitted. A new job-session option belongs
 in `background_jobs.job_session_options`, so launch, worker and resume builds stay identical.
 Anything new the header should carry after a compaction belongs in `job_header`. A new reader
@@ -279,38 +263,6 @@ of what a job is doing calls `background_jobs.job_state`, never the driver's fie
 
 <!-- BEGIN SOURCEMAP -->
 <!-- generated by scripts/verify_docs.py --write-nav; do not hand-edit -->
-
-**Source**
-- `casa/rootfs/opt/casa/drivers/in_casa_driver.py::InCasaDriver.submit_operator`
-- `casa/rootfs/opt/casa/drivers/in_casa_driver.py::InCasaDriver.submit_casa`
-- `casa/rootfs/opt/casa/drivers/in_casa_driver.py::InCasaDriver.enqueue_brief`
-- `casa/rootfs/opt/casa/drivers/in_casa_driver.py::InCasaDriver._work`
-- `casa/rootfs/opt/casa/drivers/in_casa_driver.py::InCasaDriver._read`
-- `casa/rootfs/opt/casa/drivers/in_casa_driver.py::InCasaDriver._end_segment`
-- `casa/rootfs/opt/casa/drivers/in_casa_driver.py::InCasaDriver._record_cost`
-- `casa/rootfs/opt/casa/drivers/in_casa_driver.py::InCasaDriver.wait_turn_end`
-- `casa/rootfs/opt/casa/drivers/in_casa_driver.py::InCasaDriver._begin_loss`
-- `casa/rootfs/opt/casa/drivers/in_casa_driver.py::InCasaDriver.recover`
-- `casa/rootfs/opt/casa/drivers/in_casa_driver.py::InCasaDriver.job_facts`
-- `casa/rootfs/opt/casa/background_jobs.py::JobRunner`
-- `casa/rootfs/opt/casa/background_jobs.py::job_state`
-- `casa/rootfs/opt/casa/background_jobs.py::session_in_use`
-- `casa/rootfs/opt/casa/background_jobs.py::job_session_options`
-- `casa/rootfs/opt/casa/background_jobs.py::job_header`
-- `casa/rootfs/opt/casa/background_jobs.py::launch_prompt`
-- `casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel.post_job_parked`
-- `casa/rootfs/opt/casa/tools.py::_await_completing_turn`
-- `casa/rootfs/opt/casa/casa_core.py::_resume_background_jobs`
-
-**Tests**
-- `tests/test_job_session_driver.py`
-- `tests/test_job_turn_guard.py`
-- `tests/test_job_session_declaration.py`
-- `tests/test_job_message_seams.py`
-- `tests/test_job_cost.py`
-- `tests/test_job_brief.py`
-- `tests/test_job_starter_line.py`
-- `tests/test_job_starter_regressions.py`
 
 **Related**
 - [`architecture/background-jobs.md`](../architecture/background-jobs.md)

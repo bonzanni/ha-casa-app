@@ -812,168 +812,40 @@ async def test_stop_work_reaches_work_she_asked_for_in_another_agents_chat(env):
     assert [c["args"] for c in _calls(rp)] == [{}, {"ref": "request:k1"}]
 
 
+async def test_stop_work_in_a_specialists_own_chat_stops_his_browsing(env, monkeypatch):
+    """His live message in a specialist's own chat, on that specialist's bot: the tool's
+    checks pass there as they do for the resident, and the browsing that chat asked for
+    is listed and stopped."""
+    own_bot = 222
+    bus = MessageBus()
+    bus.register("browser", _noop)
+    own = TelegramChannel(bot_token="B", chat_id=str(OPERATOR), default_agent="browser",
+                          bus=bus, is_casa=False, known_bot_id=own_bot)
+    own._app = types.SimpleNamespace(bot=_FakeBot())
+    monkeypatch.setattr(tools_mod, "_channel_manager", make_transport(env.ch, own),
+                        raising=False)
+    rp = env.use(_plugin(env.tmp / "p", listing={"requests": [
+        {"ref": "request:k2", "tasks": ["receipt: Hetzner"], "state": "running"}]}))
+    _admit_on(own_bot, chain=("browser",), request_key="k2", cid="conf-" + "2" * 32)
+    origin = {**ORIGIN, "role": "browser", "_tg_bot": own_bot}
+    assert await _stop_work(env, {}, origin) == "- request:k2: Fido — receipt: Hetzner (running)"
+    text = await _stop_work(env, {"ref": "request:k2"}, origin)
+    assert text.startswith("Stopped: invoice: get the RunPod invoice.")
+    assert [c["args"] for c in _calls(rp)] == [{}, {"ref": "request:k2"}]
+
+
 async def test_stop_work_by_an_unknown_ref_says_so(env):
     env.use(_plugin(env.tmp / "p", answer={"outcome": "unknown"}))
     text = await _stop_work(env, {"ref": "request:nope"})
     assert text.startswith("Error: nothing running has that ref")
 
 
-# -- stop_work stops his background jobs too -------------------------------------------------
-
-@pytest.fixture
-async def jobs(env, monkeypatch):
-    """An engagement registry with his jobs, and the finalize funnel recorded."""
-    from engagement_registry import EngagementRegistry
-    from tools import FinalizeResult
-    reg = EngagementRegistry(tombstone_path=str(env.tmp / "e.json"))
-    monkeypatch.setattr(tools_mod, "_engagement_registry", reg, raising=False)
-    tools_mod._agent_role_map["finance"] = _cfg("finance", "Finance")
-    finalize = AsyncMock(return_value=FinalizeResult.FINALIZED)
-    monkeypatch.setattr(tools_mod, "_finalize_engagement", finalize)
-
-    async def job(title="Q3 accounting", *, started_by="operator", user=OPERATOR):
-        return await reg.create(
-            "specialist", "finance", "in_casa", "t",
-            {**ORIGIN, "user_id": user, "job": {"title": title, "started_by": started_by}},
-            executor="finance", delivery=TgAddress(BOT, OPERATOR))
-    return types.SimpleNamespace(reg=reg, job=job, finalize=finalize)
-
-
-async def test_stop_work_lists_his_live_jobs_with_their_refs(env, jobs):
-    env.use(_plugin(env.tmp / "p", listing={"requests": [
-        {"ref": "request:k1", "tasks": ["invoice: RunPod"], "state": "running"}]}))
-    env.admit()
-    rec = await jobs.job()
-    eid = rec.id
-    listing = await _stop_work(env, {})
-    assert listing.splitlines() == ["- request:k1: Fido — invoice: RunPod (running)",
-                                    f"- job:{eid}: Finance — Q3 accounting (running)"]
-    assert f"- job:{eid}: Finance — Q3 accounting (running)" in listing
-
-
-async def test_stop_work_stops_his_job_through_the_cancel_funnel(env, jobs):
-    rec = await jobs.job()
-    text = await _stop_work(env, {"ref": f"job:{rec.id}"})
-    jobs.finalize.assert_awaited_once()
-    (got,), kwargs = jobs.finalize.call_args
-    assert got.id == rec.id
-    assert jobs.finalize.call_args.kwargs["outcome"] == "cancelled"
-    assert kwargs["text"] == tools_mod.STOP_WORK_CANCEL_TEXT and kwargs["next_steps"] == []
-    assert kwargs["driver"] is getattr(agent_mod, "active_engagement_driver", None)
-    assert text == "Stopped «Q3 accounting»."
-    assert env.bot.sent == []                    # the job's own end tells him
-
-
-async def test_stop_work_lists_and_stops_his_scheduled_and_agent_started_jobs_but_not_anothers(
-        env, jobs):
-    """Every live job whose origin names him is his to stop, whoever started it — he, a
-    schedule or an agent; a job of another operator is neither listed nor stopped."""
-    other = await jobs.job("Bank sync", user=7)
-    scheduled = await jobs.job("Morning news", started_by="scheduled")
-    by_agent = await jobs.job("Receipts", started_by="agent")
-    listing = (await _stop_work(env, {})).splitlines()
-    assert listing == [f"- job:{scheduled.id}: Finance — Morning news (running)",
-                       f"- job:{by_agent.id}: Finance — Receipts (running)"]
-    assert await _stop_work(env, {"ref": f"job:{other.id}"}) == "It had already ended."
-    jobs.finalize.assert_not_awaited()
-    assert await _stop_work(env, {"ref": f"job:{scheduled.id}"}) == "Stopped «Morning news»."
-    assert await _stop_work(env, {"ref": f"job:{by_agent.id}"}) == "Stopped «Receipts»."
-    assert [c.args[0].id for c in jobs.finalize.await_args_list] == [scheduled.id, by_agent.id]
-
-
-async def test_a_live_engagement_that_is_not_a_job_is_neither_listed_nor_stopped(env, jobs):
-    """A specialist engagement of his that is not a background job is not stop_work's to
-    list or cancel, though its origin names him."""
-    job = await jobs.job()
-    plain = await jobs.reg.create(
-        "specialist", "finance", "in_casa", "t", {**ORIGIN, "user_id": OPERATOR},
-        executor="finance", delivery=TgAddress(BOT, OPERATOR))
-    assert await _stop_work(env, {}) == f"- job:{job.id}: Finance — Q3 accounting (running)"
-    assert await _stop_work(env, {"ref": f"job:{plain.id}"}) == "It had already ended."
-    jobs.finalize.assert_not_awaited()
-
-
-async def test_stop_work_on_an_ended_job_says_it_had_already_ended(env, jobs):
-    from tools import FinalizeResult
-    ended = await jobs.job()
-    assert await jobs.reg.try_transition_terminal(ended.id, "completed", strict=True)
-    assert await _stop_work(env, {"ref": f"job:{ended.id}"}) == "It had already ended."
-    assert await _stop_work(env, {"ref": "job:no-such-job"}) == "It had already ended."
-    jobs.finalize.assert_not_awaited()
-    raced = await jobs.job("Bank sync")              # ended while the stop was asked
-    jobs.finalize.return_value = FinalizeResult.ALREADY_TERMINAL
-    assert await _stop_work(env, {"ref": f"job:{raced.id}"}) == "It had already ended."
-
-
-async def test_stop_work_whose_cancel_did_not_save_says_try_again(env, jobs):
-    from tools import FinalizeResult
-    rec = await jobs.job()
-    jobs.finalize.return_value = FinalizeResult.PERSIST_FAILED
-    tok = agent_mod.origin_var.set(dict(ORIGIN))
-    try:
-        out = await tools_mod.stop_work.handler({"ref": f"job:{rec.id}"})
-    finally:
-        agent_mod.origin_var.reset(tok)
-    assert out["content"][0]["text"] == "The job could not be stopped just now — try again."
-    assert out.get("is_error") is True
-
-
-async def test_a_cancel_that_raises_is_answered_by_what_the_record_shows(env, jobs):
-    rec = await jobs.job()
-    jobs.finalize.side_effect = RuntimeError("boom")
-    tok = agent_mod.origin_var.set(dict(ORIGIN))
-    try:
-        out = await tools_mod.stop_work.handler({"ref": f"job:{rec.id}"})
-    finally:
-        agent_mod.origin_var.reset(tok)
-    assert out["content"][0]["text"] == "The job could not be stopped just now — try again."
-    assert out.get("is_error") is True               # still live: he may ask again
-
-
-async def test_stop_work_in_a_specialists_own_chat_stops_his_job(env, jobs, monkeypatch):
-    """His live message in a specialist's own chat, on that specialist's bot: the tool's
-    checks pass there as they do for the resident, and his job is stopped."""
-    from two_endpoints import FINANCE_BOT
-    bus = MessageBus()
-    bus.register("finance", _noop)
-    own = TelegramChannel(bot_token="F", chat_id=str(OPERATOR), default_agent="finance",
-                          bus=bus, is_casa=False, known_bot_id=FINANCE_BOT)
-    own._app = types.SimpleNamespace(bot=_FakeBot())
-    monkeypatch.setattr(tools_mod, "_channel_manager", make_transport(env.ch, own),
-                        raising=False)
-    rec = await jobs.job()
-    origin = {**ORIGIN, "role": "finance", "_tg_bot": FINANCE_BOT}
-    listing = await _stop_work(env, {}, origin)
-    assert listing == f"- job:{rec.id}: Finance — Q3 accounting (running)"
-    assert await _stop_work(env, {"ref": f"job:{rec.id}"}, origin) == "Stopped «Q3 accounting»."
-    jobs.finalize.assert_awaited_once()
-
-
-async def test_stop_work_is_refused_for_a_job_off_his_own_live_turn(env, jobs):
-    rec = await jobs.job()
-    off = {k: v for k, v in ORIGIN.items() if k != "_operator_turn"}
-    text = await _stop_work(env, {"ref": f"job:{rec.id}"}, off)
-    assert "Only the person's own message can stop work." in text
-    jobs.finalize.assert_not_awaited()
-
-
-def test_a_job_stop_work_ended_tells_its_narration_the_person_was_already_told():
-    """The end notice of a job stopped through stop_work says he was told already, so the
-    narration need not say "Stopped." again where he asked."""
-    assert tools_mod.STOP_WORK_CANCEL_TEXT == (
-        "Cancelled by the operator.\n"
-        "(Casa: he asked for this stop himself and was told it stopped. If he asked in this "
-        "chat, what was said is enough: add nothing more, <silent/> is fine.)")
-
-
-def test_stop_work_describes_jobs_and_browsing():
+def test_stop_work_describes_browsing():
     assert tools_mod.stop_work.description == (
-        "Stop work that runs by itself: a background job, or a specialist's browsing. Without "
-        "ref: what is running, each with its ref. With a ref from that list: stops it at once. "
-        "Use it yourself whenever the person asks to stop or cancel such work; never delegate a "
-        "stop. Unless you must ask him which one, write nothing to the person between the two "
-        "calls.")
-    assert tools_mod.JOB_REF_PREFIX == "job:"
+        "Stop work a specialist carries on by itself, such as browsing. Without ref: what is "
+        "running, each with its ref. With a ref from that list: stops it at once. Use it "
+        "yourself whenever the person asks to stop or cancel such work; never delegate a stop. "
+        "Unless you must ask him which one, write nothing to the person between the two calls.")
 
 
 # -- no Stop key at the keyboard ---------------------------------------------------------------

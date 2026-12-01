@@ -191,7 +191,6 @@ snapshot, and add itself to INV-MEM-030's tests.
 - `casa/rootfs/opt/casa/agent.py::Agent._serve_memory_view`
 - `casa/rootfs/opt/casa/agent.py::Agent._memory_note`
 - `casa/rootfs/opt/casa/tools.py::_delegated_memory_block`
-- `casa/rootfs/opt/casa/drivers/in_casa_driver.py::_engagement_memory_note`
 
 **Tests**
 - `tests/test_memory_view.py`

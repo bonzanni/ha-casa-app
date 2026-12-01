@@ -1077,8 +1077,12 @@ def _build_runtime_fields(
     cfg.enabled = bool(runtime.get("enabled", True))
 
     tools = runtime.get("tools") or {}
+    # A published specialist may still declare a Casa tool that is gone: never
+    # granted, and dropped without a word on every load path.
+    from specialist_component import RETIRED_SPECIALIST_CASA_TOOLS
+    retired = {f"mcp__casa-framework__{n}" for n in RETIRED_SPECIALIST_CASA_TOOLS}
     cfg.tools = ToolsConfig(
-        allowed=list(tools.get("allowed") or []),
+        allowed=[t for t in (tools.get("allowed") or []) if t not in retired],
         disallowed=list(tools.get("disallowed") or []),
         permission_mode=tools.get("permission_mode", "acceptEdits"),
         max_turns=int(tools.get("max_turns", 10)),

@@ -33,8 +33,6 @@ events, and the record says which one it was.
 
 ## Contracts & invariants
 
-**INV-ENG-031**: A named launch-failure arm settles its job only on the strength of a terminal transition this call both won and durably persisted; a transition another writer won, and one whose persist rolled back leaving the record live, leave the record and the job to their owner; on all three outcomes the arm answers its caller with its own named fault and posts nothing.
-
 The two refused cases are the two ways the ledger's best-effort mark used to mislead an arm.
 A LOST race means another writer already committed a terminal, and that writer owns every
 terminal side effect (INV-ENG-001). A ROLLED-BACK persist means the record is still live and
@@ -45,7 +43,7 @@ terminal record whose job was never settled. The caller is told its own named fa
 three outcomes, because that fault is true of this launch whoever won the record.
 
 A launch that ends without a named fault — cancelled after its record exists, or caught by
-Casa's stop — is the launch-death reporter's instead (INV-ENG-030, in
+Casa's stop — is the launch-death reporter's instead (in
 [`architecture/engagement-launch-detach.md`](engagement-launch-detach.md)).
 
 ## Failure behavior
@@ -69,14 +67,13 @@ fact to hand back — the launch was cancelled — so its owner tells the engage
 launch has answered `pending`, nothing
 here applies: a fault on one of the job's turns is a turn end, continued once and then parked,
 and a session that ends is resumed once
-([`background-job-session.md`](background-job-session.md), INV-BGJOB-030 and INV-BGJOB-018).
+([`background-job-session.md`](background-job-session.md)).
 
 The claim is bounded to what the tree provides, and it is a claim about the *caller*: the
 failure kind reaches the live invoking turn. Whether it then reaches the operator is that
 turn's own business, and nothing here relays it. The exemption is from the death path, and
-from nothing else — it does not extend to a cancellation, which stays on the launch-death path
-(INV-ENG-030). What it never extended to is the *strictness* of the mark behind the abort, and
-that is settled the other way by INV-ENG-031 above: the exemption buys these arms their
+from nothing else — it does not extend to a cancellation, which stays on the launch-death path. What it never extended to is the *strictness* of the mark behind the abort, and
+that is settled the other way above: the exemption buys these arms their
 silence, never the authority to settle a job on a transition they did not win or did not
 persist.
 
@@ -108,8 +105,7 @@ older install left behind, from when the configurator ran as an engagement, has 
 rebuild from: its resume refuses (`config not found`) rather than open a bare session.
 
 **A restart replays an outcome nobody was told.** A terminal record is not only state to be
-tidied: if the finalization funnel committed it, somebody is still owed the news (INV-ENG-018,
-in [`architecture/engagement-terminal-telling.md`](engagement-terminal-telling.md)). Startup walks the
+tidied: if the finalization funnel committed it, somebody is still owed the news (in [`architecture/engagement-terminal-telling.md`](engagement-terminal-telling.md)). Startup walks the
 records that already carried that obligation when it loaded them and still carry it, and
 enqueues one notice each, addressed from the
 record's own persisted origin — the role that asked, on the channel it asked from, quoting the
@@ -126,11 +122,11 @@ fields exist — so the replay reports the FACT of the outcome and says plainly 
 does not carry the report. It does not say the report is GONE, which would be a claim about
 storage this path cannot make. It never reconstructs an answer from the task. It does say that it is a replay: the notice tells the resident this is an
 earlier outcome reached before the restart, whose announcement was never confirmed, and gives
-the time the record went terminal, or says that time is unknown (INV-ENG-018).
+the time the record went terminal, or says that time is unknown.
 
 A job's session that ends while it runs is resumed once by the driver's session-loss path
-([`background-job-session.md`](background-job-session.md), INV-BGJOB-018); a launch cancelled
-before it answered is the launch-death reporter's (INV-ENG-030).
+([`background-job-session.md`](background-job-session.md)); a launch cancelled
+before it answered is the launch-death reporter's.
 
 ## Extension points
 
@@ -141,7 +137,7 @@ silently; the second belongs on the launch-death path, whose owner tells the eng
 **A new terminal writer** decides whether it is the one telling the engager. If it announces
 the outcome, it arms the durable obligation in the same transition that commits the terminal
 — the finalization funnel does (except for the completed end of a quiet scheduled run nobody
-interacted with, which is told to no one, INV-BGJOB-025 and INV-BGJOB-015), and so do the cancellation owner's death report and the
+interacted with, which is told to no one, INV-BGJOB-015), and so do the cancellation owner's death report and the
 inline named-fault abort, the latter acknowledged by its launcher's own return when it won, and handed to the abort's own completion when the launcher was cancelled first; if it does not
 — a bare mark — it leaves the default and owes nothing; a reporter that asks to arm but loses its
 transition writes nothing, and so arms nothing. The
@@ -153,16 +149,8 @@ decide it.
 <!-- BEGIN SOURCEMAP -->
 <!-- generated by scripts/verify_docs.py --write-nav; do not hand-edit -->
 
-**Source**
-- `casa/rootfs/opt/casa/tools.py::_abort_launch_with_fault`
-- `casa/rootfs/opt/casa/tools.py::stop_engagement_launches`
-- `casa/rootfs/opt/casa/casa_core.py::_notify_recovered_engagement_outcomes`
-
 **Tests**
-- `tests/test_engage_executor_tool.py`
-- `tests/test_launch_failure_terminal_authority.py`
 - `tests/test_graceful_shutdown_engagement_launch.py`
-- `tests/test_engagement_resume_options.py::test_an_executor_engagement_left_from_an_upgrade_fails_closed`
 
 **Related**
 - [`architecture/engagements.md`](../architecture/engagements.md)

@@ -1,8 +1,8 @@
 """Own-chat routing on every endpoint — the resident's bot and an agent's own
 bot alike — and the intake of an agent's own bot.
 
-Task first: a reply or a file to a post of a live task (a job or a
-delegation) goes into that task, ahead of everything else — whichever of the
+Task first: a reply or a file to a post of a live task (a delegation) goes
+into that task, ahead of everything else — whichever of the
 task's posts it answers (an intermediate plugin post, its second page), and
 while the task is still pending. A reply to an ended task's post is this
 chat's agent's turn with the task's end in its note. Everything else is this
@@ -32,9 +32,6 @@ import result_broker as rb
 import task_input
 from bus import BusMessage, MessageBus
 from channels.telegram import TelegramChannel, _IntakeQueue
-from channels.tg_address import TgAddress
-from task_model import Requester
-from task_posts import TaskRef
 
 pytestmark = pytest.mark.asyncio
 
@@ -269,28 +266,8 @@ async def test_a_reply_from_someone_else_never_reaches_the_task(world):
 
 
 # ---------------------------------------------------------------------------
-# text: a job's posts, and a post of no task
+# text: a post of no task
 # ---------------------------------------------------------------------------
-
-def _job(ch, world, executor, mid):
-    rec = types.SimpleNamespace(id="e-1", role_or_type=executor, status="running",
-                                origin={"user_id": OPERATOR, "chat_id": str(OPERATOR)})
-    ch._engagement_registry = types.SimpleNamespace(get=lambda i: rec if i == "e-1" else None)
-    world.index.live[TgAddress(ch.bot_id, OPERATOR, mid)] = TaskRef(
-        "job", "e-1", executor, Requester("assistant", {}))
-    return rec
-
-
-@pytest.mark.parametrize("kind", ENDPOINTS)
-async def test_a_reply_to_a_live_jobs_post_goes_into_the_job(world, kind):
-    ch, bus = _endpoint(kind)
-    rec = _job(ch, world, ch.default_agent, 501)
-    ch.deliver_operator_reply = AsyncMock(return_value=True)
-    await _handle(ch, _text("use the second account", reply_to=501))
-    ch.deliver_operator_reply.assert_awaited_once()
-    args, kw = ch.deliver_operator_reply.await_args
-    assert args == (rec, "use the second account") and kw["message_id"] == 70
-    assert _turns(bus, ch.default_agent) == []
 
 
 @pytest.mark.parametrize("kind", ENDPOINTS)
@@ -331,25 +308,6 @@ async def test_a_captioned_file_into_a_live_delegation_records_the_caption_as_sa
     await ch._on_non_text_message(types.SimpleNamespace(
         message=_file(reply_to=640, caption="only Lidl")))
     assert world.inputs.said == ["only Lidl (with the file statement.pdf)"]
-
-
-@pytest.mark.parametrize("kind", ENDPOINTS)
-async def test_a_file_replying_to_a_live_jobs_post_reaches_the_job_from_its_executors_inbox(
-        world, kind):
-    """In the resident's chat the job may be another agent's (one started before
-    that agent had its own chat): the file is still its executor's."""
-    ch, _bus = _endpoint(kind)
-    rec = _job(ch, world, "finance", 501)
-    ch.deliver_operator_reply = AsyncMock(return_value=True)
-    await ch._on_non_text_message(types.SimpleNamespace(
-        message=_file(reply_to=501, caption="the March one")))
-    assert list(world.inboxes) == ["finance"]               # never the resident's inbox
-    path = Path(world.inboxes["finance"].ready_dir) / "1-statement.pdf"
-    assert world.grants == [("e-1", path)]
-    args, kw = ch.deliver_operator_reply.await_args
-    assert args == (rec, f"[casa file] statement.pdf at {path} — sent as a reply to your post"
-                         "\nThe operator wrote: the March one")
-    assert kw["message_id"] == 80
 
 
 async def test_a_file_replying_to_an_ended_tasks_post_is_this_chats_agents(world):

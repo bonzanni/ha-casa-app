@@ -30,8 +30,8 @@ pass "DE-0 container healthy"
 
 # ---------------------------------------------------------------------------
 # Helper: run_harness <label> <py>
-# Same pattern as test_engagement_E.sh — copies py source to /tmp inside the
-# container and executes it via the casa venv. Fails if the last line != "OK".
+# Copies py source to /tmp inside the container and executes it via the casa
+# venv. Fails if the last line != "OK".
 # ---------------------------------------------------------------------------
 run_harness() {
     local label="$1"; shift

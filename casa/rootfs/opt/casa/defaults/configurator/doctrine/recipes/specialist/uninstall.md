@@ -24,10 +24,6 @@
    `specialist_uninstall(slug=..., erase_data=...)` in place of `plugin_remove`.
    The specialist is uninstalled only when every bundled eraser reported its
    erasure complete; relay each report in `erase_reports` verbatim.
-   When it succeeds, Casa has tried to close every conversation of the specialist still open: relay
-   `closed_conversations` (name any flagged `opened_after_confirmation` — opened after the operator
-   confirmed), and if `conversations_still_open` is present, tell the operator those could not be
-   closed and are still open.
 3. Only now, unwire the delegate references step 1 found by applying ONLY the edit step of
    `recipes/delegate/unwire.md` (do NOT run its commit or answer — steps 5–6 below
    do that once). Remove it from every other specialist's list step 1 found too, with

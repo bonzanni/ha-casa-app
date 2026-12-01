@@ -89,7 +89,7 @@ directory in the private-state inventory) holds the job's notes as one JSON list
 rewritten atomically on every change; a resume loads it. An unreadable or invalid file is logged,
 left in place and read as an empty pad, which the next change overwrites. The file goes when the
 job ends, and boot removes one whose job is unknown or durably ended. Its contract is
-[`scratchpad.md`](scratchpad.md) (INV-PAD-010).
+[`scratchpad.md`](scratchpad.md).
 
 **Memory has a directory of its own, and a registry of everywhere else it lives.**
 `/data/memory/` (0700, in the private-state inventory) holds `memory.db`, a SQLite store in

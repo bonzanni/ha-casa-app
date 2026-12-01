@@ -36,12 +36,9 @@ the message into a turn — the take-up, which discharges the ticket. A message 
 worker has written and the CLI has not yet taken up still vetoes: the job has not read it. Casa's
 own writes (the brief, a nudge, the continue and restart lines) hold no ticket. A ticket that a
 terminal outcome strands is told by the job's message journal
-([`architecture/engagement-inbound-disclosure.md`](engagement-inbound-disclosure.md),
-INV-ENG-029).
+([`architecture/engagement-inbound-disclosure.md`](engagement-inbound-disclosure.md)).
 
 ## Contracts & invariants
-
-**INV-ENG-003**: A successful completion requested through the completion tool is refused while an operator message to the engagement is admitted, or written and not yet taken up, or an inbound reservation is held, when the driver exposes its inbound state.
 
 Enforced both as a pre-check and again as a hook inside the transition itself, so the
 condition is re-evaluated at the moment the state changes rather than only before it. The
@@ -53,7 +50,7 @@ completion *tool* arms it, so an operator's cancellation finalizes past unread i
 deliberately. The gate
 exists where the driver implements the inbound accessors, which the in-casa driver does. Its
 ticket ledger is in memory; after a restart or a session death it is rebuilt from the job's
-message journal for every message the session transcript lacks (INV-BGJOB-021, in
+message journal for every message the session transcript lacks (in
 [`background-job-message-journal.md`](background-job-message-journal.md)). It has no
 forced-boundary valve and needs none: the refusal is a tool result, so the message waiting for
 the job is taken up at the job's next step, and a message the job never reads is discharged
@@ -138,18 +135,6 @@ scoped to what a driver can evidence, which is why the accessors are the seam.
 **Source**
 - `casa/rootfs/opt/casa/engagement_registry.py::EngagementRegistry.try_transition_terminal`
 - `casa/rootfs/opt/casa/engagement_registry.py::TerminalPreconditionFailed`
-- `casa/rootfs/opt/casa/tools.py::_finalize_engagement`
-- `casa/rootfs/opt/casa/tools.py::emit_completion`
-- `casa/rootfs/opt/casa/drivers/in_casa_driver.py::InCasaDriver.inbound_unread_depth`
-- `casa/rootfs/opt/casa/drivers/in_casa_driver.py::InCasaDriver.reserve_inbound`
-- `casa/rootfs/opt/casa/drivers/in_casa_driver.py::InCasaDriver.release_inbound_reservation`
-- `casa/rootfs/opt/casa/drivers/in_casa_driver.py::InCasaDriver.inbound_reservations`
-
-**Tests**
-- `tests/test_emit_completion_tool.py`
-- `tests/test_answer_reservation.py`
-- `tests/test_in_casa_inbound_admission.py`
-- `tests/test_c1_continuation_admission.py`
 
 **Related**
 - [`architecture/engagement-inbound-disclosure.md`](../architecture/engagement-inbound-disclosure.md)

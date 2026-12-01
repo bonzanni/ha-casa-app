@@ -154,7 +154,7 @@ on every arm the live and replayed prompts still differ in exactly that block. T
 the notice's own flag, set only by a boot replay, never the presence of a time. An engagement
 outcome replayed at boot carries the same flag with its record's completion time, and so gets
 the same outcome statement and time on the answerless-success and failure arms; that is stated
-with INV-ENG-018 in [`engagement-terminal-telling.md`](engagement-terminal-telling.md), since an
+in [`engagement-terminal-telling.md`](engagement-terminal-telling.md), since an
 engagement replay differs from its live notice in more than the statement. The boot
 log names the same distinction: only a converted live row is logged as an orphan, and a row that
 went terminal before the restart is logged as an unannounced outcome being replayed. A live prompt can
@@ -227,7 +227,7 @@ Casa has not yet been able to tell its creator about carries a durable marker un
 notice reaches the transport (INV-JOB-010), and such a row is kept — with its content —
 past its deadline, so the boot replay still finds it. Its delivery still expires on time;
 only the record survives. The first pass after the notice is acknowledged deletes it. This
-is deliberately the same shape as INV-ENG-018's engagement-record exemption.
+is deliberately the same shape as the engagement record's exemption.
 
 **Deletion is opportunistic, and this is a stated limit rather than an oversight.** The
 passes are a delegation launch, the three voice job tools, and the delivery coordinator's
@@ -288,7 +288,6 @@ an answer passed on an arm that owes no notice is not stored.
 
 **Tests**
 - `tests/test_delivery_acked_announcements.py`
-- `tests/test_engagement_stays_open.py`
 - `tests/test_delegation_chain_root_1160.py`
 - `tests/test_delegation_chain_root_1160_regressions.py`
 

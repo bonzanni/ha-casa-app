@@ -169,7 +169,6 @@ class _FakeChannel:
         self.posts: list = []
         self.edits: list = []
         self.dispatches: list = []
-        self.eng_dispatches: list = []
         self.post_result: int | None = 55
         self.post_raises = False
         self.post_gate: asyncio.Event | None = None
@@ -199,9 +198,6 @@ class _FakeChannel:
         self.dispatches.append(kw)
         return self.dispatch_result
 
-    async def _dispatch_engagement_continuation(self, **kw):
-        self.eng_dispatches.append(kw)
-        return self.dispatch_result
 
 
 def _fresh_coord(monkeypatch, *, ttl=None):

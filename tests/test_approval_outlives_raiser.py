@@ -39,10 +39,8 @@ class _Channel:
         self.posts: list = []
         self.edits: list = []
         self.dispatches: list = []
-        self.eng_dispatches: list = []
         self.post_gate: asyncio.Event | None = None
         self.post_raises = False
-        self.eng_result = True
 
     def _user_id_is_operator(self, user_id) -> bool:
         return True
@@ -63,12 +61,6 @@ class _Channel:
     async def _dispatch_button_continuation(self, **kw):
         self.dispatches.append(kw)
         return True
-
-    async def _dispatch_engagement_continuation(
-            self, *, engagement_id, text, inbound_reservation=None,
-            notice_target=None):
-        self.eng_dispatches.append(engagement_id)
-        return self.eng_result
 
 
 def AuthzDeps(*, channel, **kw):
@@ -172,7 +164,7 @@ class TestEngagementEndRetiresItsChallenges:
         assert channel.edits == [WITHDRAWN]
         assert key not in coord._entries
         assert okey in coord._entries          # the live engagement keeps its own
-        assert channel.eng_dispatches == []     # nothing was ever resumed
+        assert channel.dispatches == []         # nothing was ever continued
 
     async def test_a_tap_right_after_the_transition_is_refused(
             self, env, tmp_path, monkeypatch):
@@ -192,20 +184,6 @@ class TestEngagementEndRetiresItsChallenges:
         claim = broker.claim(namespace="resident_ask", scope=ch.scope,
                              request_id=ch.rid, option_index=0, actor_id=7)
         assert isinstance(claim, str), claim     # refused: nothing live
-
-    async def test_an_engagement_delivery_failure_does_not_say_retry_in_chat(
-            self, env):
-        """A tap that committed before the end (so the cancel found nothing
-        live) reaches the delivery seam, which refuses a terminal record."""
-        broker, coord, channel = env
-        channel.eng_result = False
-        key, handle = _challenge(coord, channel, engagement_id="E1",
-                                 target_role="finance")
-        assert await handle.settled_post() == "posted"
-        _approve(broker, coord, key)
-        await _settle()
-        assert channel.edits[-1] == (
-            "⚠️ Approved, but finance couldn't be reached to do it — ask again.")
 
 
 # ---------------------------------------------------------------------------

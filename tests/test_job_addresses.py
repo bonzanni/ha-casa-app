@@ -2,12 +2,11 @@
 
 Telegram numbers messages per bot, and two bots' private chats with the
 operator share the chat id. So a job's posts are filed by ``(bot, chat,
-message)``, a job's journaled notice names the bot that received the message,
-and every stored origin keeps its route (``_tg_bot``). Each store round-trips
-its addresses and routes through a reload, and its loader refuses, loudly and
-without crashing, an entry that does not name its bot.
+message)``, and every stored origin keeps its route (``_tg_bot``). Each store
+round-trips its addresses and routes through a reload, and its loader refuses,
+loudly and without crashing, an entry that does not name its bot.
 
-REAL ``EngagementRegistry``, ``JobRegistry`` and ``job_inbox`` on tmp files.
+REAL ``EngagementRegistry`` and ``JobRegistry`` on tmp files.
 """
 
 from __future__ import annotations
@@ -33,10 +32,10 @@ CHAT = 100
 # ---------------------------------------------------------------------------
 
 def _job_state() -> dict:
-    import background_jobs as jobs
-    decl = jobs.JobDecl("sample:work", "sample", "work", "sample:work",
-                        "Process rows", None)
-    return jobs.initial_job_state(decl, started_by="operator")
+    """A job's stored state, as its launch wrote it on the record."""
+    return {"name": "sample:work", "title": "Process rows", "skill": "sample:work",
+            "brief_uuid": "b" * 32, "context": "", "last_summary": None,
+            "started_by": "operator"}
 
 
 def _origin(route=CASA_BOT, **extra) -> dict:
@@ -253,63 +252,6 @@ class TestEngagementStrictLoad:
         refused = [r for r in caplog.records if r.levelname == "ERROR"]
         assert len(refused) == 3 + 4
         assert again.job_post_owner(TgAddress(111, 100, 8)) is loaded
-
-
-# ---------------------------------------------------------------------------
-# The job journal's notice
-# ---------------------------------------------------------------------------
-
-@pytest.fixture
-def inbox(tmp_path, monkeypatch):
-    import job_inbox
-    monkeypatch.setattr(job_inbox, "INBOX_ROOT", tmp_path / "job-inbox")
-    return job_inbox
-
-
-class TestJournalNotice:
-    def test_an_addressed_notice_round_trips(self, inbox):
-        notice = {"address": [FINANCE_BOT, CHAT, 31], "answer": False}
-        inbox.append("e1", uuid="u1", text="go on", notice=notice)
-        [entry] = inbox.load("e1")
-        assert entry["notice"] == notice
-        assert inbox.notice_address(entry["notice"]) == TgAddress(
-            FINANCE_BOT, CHAT, 31)
-
-    @pytest.mark.parametrize("notice", [
-        {"chat_id": CHAT, "message_id": 31, "answer": False},
-        {"address": [None, CHAT, 31], "answer": False},
-        {"address": [CHAT, 31], "answer": False},
-        {"address": [FINANCE_BOT, CHAT, None], "answer": False},
-        {"address": [CASA, CHAT, 31], "answer": False},
-    ])
-    def test_a_notice_without_its_address_is_refused_at_append(
-            self, inbox, caplog, notice):
-        with caplog.at_level(logging.ERROR, logger="job_inbox"):
-            inbox.append("e1", uuid="u1", text="go on", notice=notice)
-        [entry] = inbox.load("e1")
-        # the message is still owed to the job; only its notice is refused
-        assert entry["text"] == "go on" and entry["notice"] is None
-        assert any(r.levelname == "ERROR" for r in caplog.records)
-
-    def test_a_stored_notice_without_its_address_is_refused_at_load(
-            self, inbox, caplog):
-        path = inbox.path_for("e1")
-        path.parent.mkdir(parents=True)
-        path.write_text(json.dumps([
-            {"uuid": "u1", "text": "a", "taken_up": False,
-             "notice": {"chat_id": CHAT, "message_id": 31, "answer": False}},
-            {"uuid": "u2", "text": "b", "taken_up": False,
-             "notice": {"address": [CASA_BOT, CHAT, 32], "answer": True}},
-            {"uuid": "u3", "text": "c", "taken_up": False, "notice": None},
-        ]))
-        with caplog.at_level(logging.ERROR, logger="job_inbox"):
-            entries = inbox.load("e1")
-        assert [e["uuid"] for e in entries] == ["u1", "u2", "u3"]
-        assert entries[0]["notice"] is None
-        assert entries[1]["notice"] == {"address": [CASA_BOT, CHAT, 32],
-                                        "answer": True}
-        assert entries[2]["notice"] is None
-        assert len([r for r in caplog.records if r.levelname == "ERROR"]) == 1
 
 
 # ---------------------------------------------------------------------------

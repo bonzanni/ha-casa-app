@@ -34,8 +34,7 @@ racing a cancellation from producing two endings and two notifications.
 Casa itself is one of those callers: removing a specialist closes its open conversations
 through the same funnel, outcome `cancelled`, exactly as a cancel does — after an uninstall
 commits and its reload removes the specialist (INV-SPEC-022), and when a reload or a boot
-reads the specialist disabled
-(INV-CFG-013).
+reads the specialist disabled.
 
 **The transition is strict about persistence.** If writing the terminal state fails, the
 in-memory record is restored and the call raises, so there is no state where the process
@@ -45,11 +44,10 @@ retry.
 **Completion is gated on unread input, and that gate is its own contract.** A *successful*
 completion requested through the completion tool is refused while inbound messages are
 unread or reserved; failure and cancellation deliberately bypass it. What the driver counts is in
-[`architecture/engagement-completion-gate.md`](engagement-completion-gate.md) (INV-ENG-003). No
+[`architecture/engagement-completion-gate.md`](engagement-completion-gate.md). No
 terminal outcome lists the messages it committed past: each one the job never read is told
 once by the job's message journal, whose terminal branch this funnel runs after the driver
-teardown ([`architecture/engagement-inbound-disclosure.md`](engagement-inbound-disclosure.md),
-INV-ENG-029).
+teardown ([`architecture/engagement-inbound-disclosure.md`](engagement-inbound-disclosure.md)).
 
 **Whether the engager is owed a telling is decided inside the transition.** The funnel passes
 the registry a decision it evaluates under its lock, from the record as the transition commits
@@ -59,7 +57,7 @@ interaction with a quiet run ends its quietness under that same lock
 the notification on that same decision, after one possible wait: a completed job its host
 specialist started for someone else is first handed to that specialist, whose turn may replace
 the notice's text or, by closing with `<silent/>`, settle the telling with nothing sent
-([`specialist-job-start.md`](specialist-job-start.md), INV-BGJOB-027). A cancellation during that
+([`specialist-job-start.md`](specialist-job-start.md)). A cancellation during that
 turn still sends the job's own result, shielded, and is raised again after the send, before the
 finalized log line.
 
@@ -82,8 +80,6 @@ won).
 
 What it does not cover: exclusivity covers the *post-transition* side effects only; what a
 caller does before it attempts the transition is its own.
-
-**INV-ENG-010**: Once the terminal transition is won, the funnel's tail — driver teardown, the completion notification and the finalized log — survives cancellation of the task that ran the funnel, and its payloads carry the record values frozen at the flip.
 
 An `in_casa` engagement's own `emit_completion` runs inside a child task of the very SDK
 client the teardown closes, so the close cancels the funnel's host. For that caller the tail
@@ -123,22 +119,21 @@ belongs to creation and the finalize path specifically. And the cancellation com
 itself best-effort on the disk side — if the compensating write fails, the on-disk ghost row
 remains until the boot reconcile and reap TTL retire it.
 
-**The completion gate is INV-ENG-003, and it lives in its own document.** A successful
+**The completion gate lives in its own document.** A successful
 completion requested through the completion tool is refused over unread or reserved inbound
 input when the driver exposes its inbound state; a cancellation is not gated and
 finalizes past it — see
 [`architecture/engagement-completion-gate.md`](engagement-completion-gate.md).
 
 **One terminal path deliberately stays outside this funnel.** A launch cancelled after its
-record exists and before it answered `pending` (INV-ENG-030,
-[`architecture/engagement-launch-detach.md`](engagement-launch-detach.md)) is reported by the
+record exists and before it answered `pending` ([`architecture/engagement-launch-detach.md`](engagement-launch-detach.md)) is reported by the
 launch-death reporter, not finalized here, and the exclusion is what makes it safe. This funnel tells the engager the outcome as the engagement reported it; a launch
 death recorded as a completion with empty text would tell it of a success that never
 happened. It also hard-codes a single completion error kind, which would erase the
 specific kind the report exists to name. So that path uses the strict terminal primitive
 directly, writes only `error`, and its cancellation owner tells the engager itself, over the
 same engagement-outcome envelope this funnel's notify step uses, with the fault's own kind and
-no result (INV-ENG-021). Nothing outside a completion or the operator's complete
+no result. Nothing outside a completion or the operator's complete
 command ever writes `completed`.
 
 Two properties of the primitive make that direct use correct rather than a shortcut, and
@@ -208,7 +203,7 @@ stop's launch step is described in
 engagement stays live and the caller sees a tool error.
 
 **Completion is refused for unread input.** The transition is vetoed and the record stays
-live; the outcome is INV-ENG-003's subject
+live; the outcome is the completion gate's subject
 ([`architecture/engagement-completion-gate.md`](engagement-completion-gate.md)).
 
 **The terminal write fails.** The record is rolled back to live and no side effects run.
@@ -226,7 +221,7 @@ design.
 
 **The notification is no longer among them.** It used to be: the outcome went to the bus
 fire-and-forget, so a resident that was never told stayed never told, across every restart,
-with no record anywhere that anything was owed. The outcome now carries INV-ENG-018's durable
+with no record anywhere that anything was owed. The outcome now carries a durable
 obligation, so a notification that does not reach the transport is not lost but outstanding,
 and the next boot replays it — at lower fidelity, because the record keeps no completion text.
 What is guaranteed is that the party who asked is told THAT their work ended and how; what is
@@ -247,14 +242,8 @@ gets none of that.
 - `casa/rootfs/opt/casa/engagement_registry.py::EngagementRegistry.create`
 - `casa/rootfs/opt/casa/engagement_registry.py::EngagementRegistry.try_transition_terminal`
 - `casa/rootfs/opt/casa/job_registry.py::JobRegistry`
-- `casa/rootfs/opt/casa/tools.py::_finalize_engagement`
-- `casa/rootfs/opt/casa/tools.py::_finalize_engagement_tail`
-- `casa/rootfs/opt/casa/tools.py::FinalizeResult`
-- `casa/rootfs/opt/casa/tools.py::cancel_engagement`
 
 **Tests**
-- `tests/test_emit_completion_tool.py`
-- `tests/test_cancel_engagement_tool.py`
 - `tests/test_engagement_registry.py`
 
 **Related**
