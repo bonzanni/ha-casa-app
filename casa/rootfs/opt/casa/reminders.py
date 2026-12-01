@@ -379,6 +379,7 @@ def spec_from_entry(entry: dict, *, prompt: "str | None" = None) -> "TriggerSpec
         job=str(entry.get("job", "") or ""),
         task=str(entry.get("task", "") or ""),
         context=str(entry.get("context", "") or ""),
+        to=str(entry.get("to", "") or ""),
     )
 
 

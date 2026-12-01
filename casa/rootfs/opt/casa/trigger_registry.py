@@ -167,6 +167,20 @@ class _WallClockCronTrigger(CronTrigger):
         return nxt
 
 
+def _not_run_reason(reason: str, to_role: str) -> str:
+    """Why a schedule's line for *to_role* was not written, as the person
+    reads it (``agent.schedule_line``'s reason)."""
+    if reason == "no_agent":
+        return "that agent is not installed."
+    import agent as agent_mod
+    import role_tree
+    found = (getattr(agent_mod.active_runtime, "agents", None) or {}).get(to_role)
+    name = role_tree.display_name(found.config) if found is not None else to_role
+    if reason == "not_open":
+        return f"{name}'s chat is not open yet."
+    return f"{name} could not be reached."
+
+
 @dataclass
 class TriggerSummary:
     name: str
@@ -292,6 +306,15 @@ class TriggerRegistry:
                         f"agent {role!r} trigger {trig.name!r}: a job trigger runs only "
                         f"on telegram (channel={trig.channel!r})"
                     )
+                if getattr(trig, "to", "") and trig.channel != "telegram":
+                    # A line into another agent's chat session runs only on
+                    # telegram; the schema and the typed upsert refuse it
+                    # first, this is the last guard. Whether the agent is
+                    # there is not checked: the fire tells.
+                    raise TriggerError(
+                        f"agent {role!r} trigger {trig.name!r}: a trigger with `to` "
+                        f"runs only on telegram (channel={trig.channel!r})"
+                    )
                 self._register_scheduled(role, trig)
             elif trig.type == "webhook":
                 # Release A: webhook triggers are served EXCLUSIVELY by the
@@ -332,6 +355,17 @@ class TriggerRegistry:
                 # by the launcher's caller, once, as a past event
                 import tools as tools_mod
                 await tools_mod.start_scheduled_job(role, trig)
+            elif getattr(trig, "to", ""):
+                # A line of Casa's into the named agent's own chat session —
+                # no scheduled turn; a line that cannot be written is told
+                # once, nothing is retried.
+                import agent as agent_mod
+                import tools as tools_mod
+                reason = await agent_mod.schedule_line(role, trig.to, trig.name, trig.prompt)
+                if reason is not None and reason != "no_operator":
+                    await tools_mod.tell_schedule_refusal(
+                        role, f'Schedule "{trig.name}" did not run: '
+                              f'{_not_run_reason(reason, trig.to)}')
             else:
                 await self._bus.send(BusMessage(
                 type=MessageType.SCHEDULED,
@@ -889,7 +923,9 @@ class TriggerRegistry:
     def list_jobs_for(
         self, role: str, within_hours: int,
     ) -> list[TriggerSummary]:
-        """Return summaries of this agent's scheduled jobs firing in the window.
+        """Return summaries of this agent's scheduled jobs firing in the window:
+        its own, and every resident's entry whose request goes into this
+        agent's chat session (``to``).
 
         Sorted by next fire time ascending. Does not include webhook
         triggers (they have no schedule).
@@ -901,13 +937,13 @@ class TriggerRegistry:
         out: list[TriggerSummary] = []
         prefix = f"{role}:"
         for job in self._scheduler.get_jobs():
-            if not job.id.startswith(prefix):
+            trig = self._specs_by_job_id.get(job.id)
+            if trig is None:
+                continue
+            if not job.id.startswith(prefix) and getattr(trig, "to", "") != role:
                 continue
             next_fire = job.next_run_time
             if next_fire is None or next_fire > cutoff:
-                continue
-            trig = self._specs_by_job_id.get(job.id)
-            if trig is None:
                 continue
             if trig.type == "interval":
                 schedule_desc = f"every {trig.minutes}m"

@@ -187,6 +187,26 @@ running a resident turn. It carries `job` and no prompt, its channel is
   delegates, the way is wiring that delegate (`recipes/delegate/wire.md`): say
   so and let the operator decide.
 
+## A schedule for another agent (`to`)
+
+An interval or cron trigger can hand its request to another agent instead of
+running a turn of the resident. The entry still lives in the resident's file;
+`to` names the agent whose own chat session gets the request at each fire, and
+that agent does the work there and posts only when there is news for the
+operator. It carries a `prompt` (or `prompt_file`), its channel is `telegram`,
+and it takes no `job`, `task`, `context` or `clearance`:
+
+    config_trigger_upsert(role="assistant", name="bank-sync", type="cron",
+                          schedule="0 7 * * *", channel="telegram",
+                          to="finance", prompt="Run the daily bank sync.")
+
+- **The agent's chat with the operator has to be open.** The upsert refuses an
+  agent that has no chat of its own (`to_has_no_chat`, listing the ones it can
+  name). A fire that finds the chat not open, or the agent not reachable, does
+  not run, and the operator is told once.
+- **interval and cron only.** A dated one-shot for another agent is not
+  available.
+
 ## Commit — MANDATORY before your answer
 
 The commit reloads the role's triggers, which registers the new one in the

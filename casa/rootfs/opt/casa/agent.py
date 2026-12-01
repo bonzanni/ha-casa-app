@@ -433,6 +433,45 @@ def carry_on_after_start(role: str) -> bool:
     return True
 
 
+async def schedule_line(owner_role: str, to_role: str, name: str, prompt: str) -> str | None:
+    """A schedule of *owner_role*'s, named *name*, fired for *to_role*: write
+    ``role_tree.SCHEDULE_LINE`` with its *prompt* into the main of the agent
+    Casa runs for *to_role* now, marked with the schedule and its owner.
+    ``None`` once the bus has taken the line (its turn is not waited for),
+    else why it was not written: ``"no_agent"`` (Casa runs no agent for the
+    role), ``"no_operator"`` (nobody to write for), ``"not_open"`` or
+    ``"unreachable"`` (its chat cannot be posted to now, as
+    :meth:`Agent.wake_main` checks it, or the bus did not take the line)."""
+    from authz_grants import _live_operator_identity
+
+    runtime = active_runtime
+    agent = (getattr(runtime, "agents", None) or {}).get(to_role)
+    if agent is None:
+        return "no_agent"
+    if _live_operator_identity() is None:
+        return "no_operator"
+    blocked = agent._chat_unreachable()
+    if blocked is not None:
+        return blocked
+    identity = agent._own_main()
+    bus = getattr(runtime, "bus", None)
+    if identity is None or bus is None:
+        return "unreachable"
+    line = note_message(identity, role_tree.SCHEDULE_LINE.format(name=name, prompt=prompt),
+                        schedule=name, schedule_owner=owner_role)
+    try:
+        taken = await bus.send_checked(line)
+    except Exception:  # noqa: BLE001 — told as a line that could not be written
+        logger.warning("schedule %s: the line for %s was not dispatched", name, to_role,
+                       exc_info=True)
+        return "unreachable"
+    if taken != "accepted":
+        logger.warning("schedule %s: the line for %s was not dispatched: %s",
+                       name, to_role, taken)
+        return "unreachable"
+    return None
+
+
 def _role_lookups(registry, live_names):
     """Return the ``(known, display_name)`` role lookups the prompt blocks use.
 
@@ -1762,7 +1801,10 @@ class Agent:
                     logger.exception("ending the reply stream failed")
 
         if is_note:
-            # Its failure was logged above; the person is told nothing of it.
+            # Its failure was logged above; the person is told nothing of it,
+            # unless the line was a schedule's and did not run to its end.
+            if msg.context.get("schedule"):
+                await self._tell_schedule_outcome(msg, turn_report)
             return None
 
         # #650 fix (a): a trusted-ingress turn that consumed SDK retries and
@@ -2138,6 +2180,27 @@ class Agent:
             channel=msg.channel,
             context=msg.context,
         )
+
+    async def _tell_schedule_outcome(self, msg: BusMessage, report: dict[str, Any]) -> None:
+        """The one place a schedule's line that did not run to its end is
+        told, once: by what ``_process`` reported in ``report["schedule"]``.
+        A turn that ended with a result the pool took as a success, one he
+        stopped, and one cut by Casa stopping tell nothing; a line that found
+        no main or no pooled session did not run; anything else, a missing
+        outcome included, did not finish."""
+        outcome = report.get("schedule", "failed")
+        if outcome in ("ran", "stopped", "shutdown"):
+            return
+        schedule = msg.context.get("schedule")
+        name = role_tree.display_name(self.config)
+        if outcome in ("no_main", "no_pool"):
+            line = f'Schedule "{schedule}" did not run: {name} could not be reached.'
+        else:
+            line = f'Schedule "{schedule}" did not finish: {name} hit an error.'
+        logger.warning("schedule %s: its line for %s ended %s", schedule,
+                       self.config.role, outcome)
+        import tools
+        await tools.tell_schedule_refusal(str(msg.context.get("schedule_owner") or ""), line)
 
     async def _ack_delivery(
         self, msg: BusMessage, error_kind: Any = None,
@@ -2603,6 +2666,13 @@ class Agent:
         # takes the chat's notes.
         carry_on = (msg.context.get("synthetic") == NOTE_MARK
                     and msg.context.get("carry_on") is True)
+        # A schedule's line (``schedule_line``): how it ended is reported in
+        # ``report["schedule"]`` and told by ``handle_message`` alone.
+        # ``"ran"`` is the pool's verdict on its finished turn; ``"stopped"``,
+        # ``"shutdown"``, ``"no_main"`` and ``"no_pool"`` are set where they
+        # happen; anything else (a missing value) is a failure.
+        schedule = (msg.context.get("synthetic") == NOTE_MARK
+                    and bool(msg.context.get("schedule")))
 
         # #1038: the turn's scope — minted by handle_message; a direct caller
         # of _process (tests, the setup-evidence turn) gets one minted here so
@@ -2737,6 +2807,8 @@ class Agent:
                 # wait for the next turn of the agent that owns the chat.
                 logger.info("line for the main of %s dropped: it has none",
                             self.config.role)
+                if schedule:
+                    report["schedule"] = "no_main"
                 return None
 
             # <current_time> rides on the per-turn query text (NOT the cached
@@ -2908,6 +2980,9 @@ class Agent:
                     stop_key=scope.stop_key,
                     binding_digest=self.config.binding_digest,
                     on_message=on_message,
+                    # The pool's verdict that the turn ended with a result it
+                    # took as a success, given before the session is published.
+                    on_ran=lambda: state.update(ran=True),
                     on_success=_publish,
                     # Finding 2 (final-review): fires for EVERY turn (warm
                     # reuse included), unlike _build above which the pool
@@ -3184,6 +3259,8 @@ class Agent:
                     logger.info("turn stopped where it waited for its session "
                                 "(role=%s)", self.config.role)
                     report["stopped"] = True
+                    if schedule:
+                        report["schedule"] = "stopped"
                     return None
                 # A specialist's conversation: this turn's session extras,
                 # keyed by its session key (its pad lives as long as its
@@ -3234,8 +3311,18 @@ class Agent:
                                 "(channel=%s, type=%s)",
                                 msg.channel, msg.type.value,
                             )
+                            if schedule:
+                                report["schedule"] = "shutdown"
                             raise asyncio.CancelledError(
                                 "casa is stopping") from None
+                        if schedule:
+                            # A schedule's line runs in the agent's main or
+                            # nowhere: the one-shot session has no helpers.
+                            logger.warning(
+                                "line of a schedule for %s not run: no pooled "
+                                "session (%s)", self.config.role, _refusal)
+                            report["schedule"] = "no_pool"
+                            return None
                         # Reachable from the primary attempt OR from the recovery
                         # retry after a clear (the clear is idempotent and guarded,
                         # so falling through to the bypass — which re-derives its
@@ -3253,6 +3340,10 @@ class Agent:
                     raise  # a cancelled turn is not health evidence
                 except Exception as exc:
                     terminal_kind = _classify_error(exc)
+                    if schedule and _failed_attempt().get("ran"):
+                        # The pool took the turn's result as a success before
+                        # what failed after it: the line has run.
+                        report["schedule"] = "ran"
                     # #1654: the attempt that failed ran a tool, so its
                     # session is kept for the conversation: the next turn
                     # resumes it and the model's transcript shows what
@@ -3312,6 +3403,13 @@ class Agent:
                     (turn_state.get("state") or {}).get("stopped"))
                 if report["stopped"]:
                     report["error_result"] = None
+                if schedule:
+                    # The WINNING attempt's verdict: the pool's, given before
+                    # anything after the result could fail.
+                    report["schedule"] = (
+                        "stopped" if report["stopped"]
+                        else "ran" if (turn_state.get("state") or {}).get("ran")
+                        else "failed")
                 # The WINNING attempt's turn, in a main, also took in a
                 # colleague's message or a helper's result: its reply may
                 # speak of what only the person's own chat should show.
