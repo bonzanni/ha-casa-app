@@ -1137,9 +1137,13 @@ def tree_matcher(
                        timeout=role_tree.WAKE_WAIT_S + TREE_HOOK_SPARE_S)
 
 
-#: What a main is told after its conversation was compacted while helpers of
-#: its own were running, ahead of one line per helper.
-STILL_RUNNING = "Still running for you: "
+#: What is added after a compaction while helpers of the conversation's main
+#: were running, ahead of one line per helper. The hook cannot tell whose
+#: context was summarised, so the sentence is true for a main and for a helper.
+COMPACTED_NOTE = (
+    "Your context was just summarised. If you are a helper doing one task, carry on with "
+    "that task from where you were. Helpers running in this conversation: "
+)
 
 
 def main_compaction_matcher():
@@ -1150,10 +1154,14 @@ def main_compaction_matcher():
 
     After a compaction, while helpers of the main are alive (``role_tree.
     tree_var`` is bound to the main whose stream the task reads), the main is
-    told which: :data:`STILL_RUNNING` and one line per helper,
+    told which: :data:`COMPACTED_NOTE` and one line per helper,
     ``<id>: <description>, started <HH:MM>`` (local time; the description
     on one line and bounded, ``role_tree.helper_label``). Any other source,
-    no helper alive, or a task bound to no main adds nothing."""
+    no helper alive, or a task bound to no main adds nothing.
+
+    The hook fires for a helper's own compaction too, with no id of the
+    helper, and what it returns is read by that helper: the note is worded
+    for either reader."""
     import time
 
     from claude_agent_sdk import HookMatcher
@@ -1172,7 +1180,7 @@ def main_compaction_matcher():
         ]
         return {"hookSpecificOutput": {"hookEventName": "SessionStart",
                                        "additionalContext":
-                                           STILL_RUNNING + "\n".join(lines)}}
+                                           COMPACTED_NOTE + "\n".join(lines)}}
 
     _still_running._casa_main_compaction = True  # type: ignore[attr-defined]
     return HookMatcher(matcher=None, hooks=[_still_running])
