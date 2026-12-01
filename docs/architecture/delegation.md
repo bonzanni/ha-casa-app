@@ -1,31 +1,25 @@
 ---
-last_reviewed: 2026-09-22
+last_reviewed: 2026-12-01
 ---
 
-# Delegation and the agent-spawn boundary
+# Delegation
 
 > Code is the source of truth. This file is a map; when it and the code disagree, the code wins.
 
 ## Scope
 
 How one agent addresses and launches another: the delegation ACL and its alias resolution,
-the `<delegates>` block, the delegation depth cap, and the global cap on agent-spawned
-engagements. Engagement lifecycle itself — creation, the driver
-protocol — lives in [`architecture/engagements.md`](engagements.md), what a launch failure
-rolls back and what a restart replays are in
-[`architecture/engagement-failure-and-restart.md`](engagement-failure-and-restart.md), terminal
-transitions are in
-[`architecture/engagement-finalization.md`](engagement-finalization.md), the completion gate
-is in [`architecture/engagement-completion-gate.md`](engagement-completion-gate.md).
+the `<delegates>` block, the delegation depth cap, the concurrency limit on delegations in
+flight, and the processes a delegated run leaves. Work an agent carries on by itself is a
+helper of its own main session, not a delegation: [`role-trees.md`](role-trees.md). How long
+a delegated run's transcript is kept is INV-ENG-028, in
+[`memory-lifecycle.md`](memory-lifecycle.md).
 
 ## Mental model
 
-**A delegated turn and an engagement are different things.** Delegation in its ordinary form
-is a task handed to a specialist that runs and returns — ephemeral. An engagement is a
-durable record, which outlives the call that created it. Specialist
-delegation, `sync` or `async`, runs ephemerally, and so does a delegation to the
-configurator, which always runs `async` ([`configurator.md`](configurator.md)); starting a
-background job creates an engagement. The retired `mode='interactive'` is refused
+**A delegation runs and returns.** It is a task handed to a specialist that runs and
+returns — ephemeral, `sync` or `async` — and so is a delegation to the configurator, which
+always runs `async` ([`configurator.md`](configurator.md)). The retired `mode='interactive'` is refused
 (`interactive_retired`) before any gate, with a message naming a `sync` delegation whose
 answer the resident tells the person in her own words, after which the person carries on by
 writing to her.
@@ -49,20 +43,13 @@ pending work applies: one short holding line such as "Alex is on it." A task sho
 the delegate's own chat is the exception: either `pending` result carries `own_chat_note`
 (`OWN_CHAT_PENDING_NOTE`, [`own-voice.md`](own-voice.md)), and no holding line is owed.
 
-**Two different limits bound agent-created work, and they deliberately divide the
-territory.** The *depth cap* stops delegation from chaining: an agent reached through
-delegation, or running a job hosted on it, cannot call the delegation tool again. The
-*agent-spawn cap* bounds fan-out: engagements created from agent context, whatever the
-path, draw from one small global pool of live slots. A specialist starting a job its own plugins declare, hosted on itself,
-is not a delegation either: it passes neither the ACL nor the depth cap, and it stays inside
-the spawn cap ([`specialist-job-start.md`](specialist-job-start.md)).
-
-**Operator exemption is positive, never inferred.** The spawn cap exempts a turn only when
-it carries the reserved `_operator_turn` origin marker, stamped exclusively by the Telegram
-channel for an authenticated operator sender (live message or button tap). Synthesized
-delegation-completion turns, scheduled and trigger turns, webhook and plugin-event turns
-carry no marker and count as agent context — a prompt-injected resident turn cannot
-classify itself as the operator, because absence fails closed.
+**Two limits bound delegations.** The *depth cap* stops delegation from chaining: an agent
+reached through delegation cannot call the delegation tool again. The *concurrency limit*
+(`specialist_limits.SpecialistLimiter`) bounds fan-out: at most `specialist_max_concurrency`
+(default 2) delegations in flight across the whole fleet, and one per calling session and
+target. A launch that finds either full gets the typed `busy` result from the pre-launch
+check, before the agent's lane is asked, so it creates no task and posts no start line; the
+permit is released once, when the delegation's task ends.
 
 **The caller's own declarations are the whole ACL.** A delegation target resolves only
 within the caller's declared delegates, by role id first and display name second, and every
@@ -97,8 +84,7 @@ goes into the running task; its route is [`inbound-files.md`](inbound-files.md).
 
 **A brief is text stored for a later turn to narrate, and its disclosure resolves at
 launch.** Every `delegate_to_agent` launch — synchronous ones included, since a synchronous
-wait degrades to pending — and the job launch owner's `create` resolve the launching turn's
-obligation against the brief now (`_launch_note`): when the launcher had listed inbound files
+wait degrades to pending — resolves the launching turn's obligation against the brief now (`_launch_note`): when the launcher had listed inbound files
 and neither opened nor shared any, the record's origin carries the resolved note as the plain string
 `_inherited_note`, which survives persistence where the live scope does not, and the pending
 result reports it as `casa_note` on either arm — async, or a synchronous wait that degraded. The
@@ -108,10 +94,8 @@ identity and markers plus the launch-time note, and — for a synchronous delega
 launcher's own list of what was committed to the operator, so its unconfirmed send keeps a
 narrating launcher's announcement owed (#1079, INV-JOB-010) — around `create_task`, the same pattern as
 the delegation quota key, so the pooled holder's next-turn rewrite cannot reach it and a
-parent `Read` after launch cannot un-annotate a brief written unread (INV-OUT-004). An
-engagement's own DM sends mint their scope from its persisted record,
-which carries the persisted note and nothing else; the
-synthesized completion turn copies `_inherited_note` from the completion origin, so the
+parent `Read` after launch cannot un-annotate a brief written unread (INV-OUT-004). The
+synthesized completion turn carries `_inherited_note` from the delegation's record, so the
 narration carries the line whatever the resident writes
 ([`output-boundary.md`](output-boundary.md)).
 
@@ -132,35 +116,12 @@ A wait that degraded to pending and an async delegation copy nothing.
 
 **INV-ENG-004**: An agent reached through delegation cannot delegate onward.
 
-Enforced in the pre-launch check for the delegation tool against the *effective* delegation
-depth: the ambient origin's stamped depth when present, else the depth persisted on the
-bound engagement record's origin — the fallback matters because an in-process engagement
-turn inherits the parent task's ambient origin rather than the record's. The depth is
-stamped when an ephemeral delegated child's origin is built AND when the job launch owner
-creates a job's engagement, so a job's specialist runs at depth one and is refused onward
-delegation exactly as an ephemeral delegate is.
+Enforced in the pre-launch check for the delegation tool against the delegation depth the
+turn's origin carries (`_effective_delegation_depth`, zero when it carries none), stamped
+when a delegated child's origin is built.
 
 What it does not cover: agent-created work in general. The guarantee is "delegated work
 cannot chain the delegation tool", not "agent-created work cannot exist".
-
-Agent context is anything that is not a positively-marked live operator turn: a bound
-engagement turn, a delegated turn, or any turn without the reserved `_operator_turn`
-marker. The engagement-creating call site, the job launch owner, acquires an occupancy reservation from one
-global limiter *synchronously, before any await with external effects* — before the record is
-created — so a refused spawn
-performs no Telegram traffic at all, and parallel calls cannot pass a shared count check
-(the reservation, not a count read, is the permit). The reservation transfers to the
-record at successful creation, rides a dedicated field distinct from the specialist
-concurrency permit, and is released exactly once by the terminal transitions. Boot
-reconciliation restores one reservation per live marked record — unconditionally, so more
-live marked records than the cap become *debt* that must drain below the cap before any
-new agent spawn is admitted.
-
-What it does not cover: operator-marked turns are never counted or refused — the cap
-bounds agents, not the operator. The marker rides the origin, so records created before
-the marker existed carry none and are not counted after a restart. The limiter is
-in-memory; the persisted marker plus boot restoration is what carries occupancy across a
-restart.
 
 **INV-ENG-006**: Accepting a delegate's display name never widens the delegation ACL.
 
@@ -229,22 +190,6 @@ publish a briefly partial role map, since the specialist registry is cleared and
 place off-loop while another reload snapshots it; and *tier* lookups still read a boot-time
 registry global no reload refreshes.
 
-A specialist-hosted `start_job` launch uses a role-wide `<role>:engagement` limiter
-scope. Before acquiring it, admission checks active and
-idle specialist records across all chats. An existing record produces `engagement_busy`
-with its engagement id and job title (or the first 80 task characters).
-Quick sync/async delegations retain their chat-and-role scope, independently of the
-engagement slot; the global cap still applies. Boot does not restore permits, so the
-record check also covers resumed engagements.
-
-`start_job` admits one job per installed plugin, and one per plugin manifest name, on top
-of that, for either host kind: a start refused because that plugin, or any installation
-sharing its manifest name, already has a job — live, still writing its end, or still inside the window before
-its record exists — answers `job_busy`. A resident-hosted job then takes a
-`plugin-job:<plugin>` scope under the same global cap rather than its host's
-`<role>:engagement` slot, so running one never makes the resident unavailable
-([`background-job-occupancy.md`](background-job-occupancy.md)).
-
 **INV-ENG-024**: A delegated run that the wall-clock ceiling ends, or that is cancelled from outside, leaves no proven descendant of its CLI running once the runner has raised — a process a plugin server started after the session began included — and a process it cannot confirm gone is logged at ERROR with the role and the pids.
 
 Every delegation, and every run Casa carries on for the configurator, goes through `_run_delegated_agent_bounded`, which owns a
@@ -285,9 +230,8 @@ is caller-supplied and the check runs before authorization.
 **A delegation names something that matches two declared delegates.** Refused with a
 distinct kind that lists the candidate roles, rather than picking one (INV-ENG-006).
 
-**An agent-context spawn arrives at the cap.** Refused with its own kind
-(`agent_spawn_cap_exceeded`) before any external side effect — no record is created. The remediation names the way out: finish or cancel a live
-engagement, or have the operator start it.
+**A delegation arrives at the concurrency limit.** Refused as `busy` before any launch side
+effect; the message asks to try again shortly.
 
 **A required plugin is withheld because its environment is unresolved.** The refusal names
 the cause, not only the absence: the payload carries per-plugin entries with the unresolved
@@ -306,14 +250,9 @@ credential is still a credential prefix.
 
 ## Extension points
 
-**A new engagement-creating call site** must classify the caller and acquire the spawn
-reservation before any await with external effects, pass it to `create()`, and rely on the
-terminal transitions for release — mirroring the two existing sites. A count check is not a
-permit; acquire the reservation.
-
-**A new authenticated live-operator ingress** must stamp `_operator_turn` server-side after
-context sanitization, or its turns will (correctly, but perhaps surprisingly) count against
-the agent-spawn cap. Never copy the marker into a synthesized or scheduled turn's context.
+**A new delegation launch path** goes through `_prelaunch`, so the depth cap, the ACL and the
+concurrency permit all apply before any launch side effect, and hands the permit to the task
+whose end releases it.
 
 ## Source & test map
 
@@ -324,21 +263,17 @@ the agent-spawn cap. Never copy the marker into a synthesized or scheduled turn'
 - `casa/rootfs/opt/casa/tools.py::delegate_to_agent`
 - `casa/rootfs/opt/casa/tools.py::_prelaunch`
 - `casa/rootfs/opt/casa/tools.py::_effective_delegation_depth`
-- `casa/rootfs/opt/casa/tools.py::_is_agent_context`
 - `casa/rootfs/opt/casa/tools.py::_reap_bounded_tree`
 - `casa/rootfs/opt/casa/pinned_run.py::ProcessTree`
 - `casa/rootfs/opt/casa/specialist_limits.py::SpecialistLimiter`
 
 **Tests**
-- `tests/test_delegate_to_agent.py::test_no_handoff_line_and_no_note`
+- `tests/test_delegate_to_agent.py`
+- `tests/test_delegate_to_agent_interactive.py`
 - `tests/test_bounded_run_processes.py`
 - `tests/test_delegation_acl.py`
 - `tests/test_delegates_block_live_names.py`
 
 **Related**
-- [`architecture/engagements.md`](../architecture/engagements.md)
-- [`architecture/engagement-finalization.md`](../architecture/engagement-finalization.md)
-- [`architecture/engagement-completion-gate.md`](../architecture/engagement-completion-gate.md)
 - [`architecture/agent-taxonomy.md`](../architecture/agent-taxonomy.md)
-- [`architecture/engagement-transcript-reaping.md`](../architecture/engagement-transcript-reaping.md)
 <!-- END SOURCEMAP -->

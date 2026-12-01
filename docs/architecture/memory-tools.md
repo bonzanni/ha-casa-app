@@ -9,11 +9,11 @@ last_reviewed: 2026-11-09
 ## Scope
 
 The four tools a memory role reads and corrects its memory with — `search_memory`,
-`browse_memory_day`, `open_memory` and `correct_memory` — the search index behind the first,
-and the engager query's read of an engager's memory. What each returns, at which clearance,
+`browse_memory_day`, `open_memory` and `correct_memory` — and the search index behind the
+first. What each returns, at which clearance,
 and what a caller may claim from it. The view of a ledger a session is served at its start,
 and the correction note, are [`memory-serving.md`](memory-serving.md); how clearance is
-resolved per channel, sender and engagement is [`memory-scoping.md`](memory-scoping.md); what
+resolved per channel and sender is [`memory-scoping.md`](memory-scoping.md); what
 a correction mark does to the pending predicate and the writer is
 [`memory-writer.md`](memory-writer.md); the store and its registry are
 [`memory-store.md`](memory-store.md).
@@ -28,18 +28,13 @@ a session is served it at its start, whole or as an index whose lines carry ids,
 its own; a model calls a tool.
 
 **Every object a tool returns is checked against the reader's clearance, one by one.** The
-clearance is the one the turn path uses: the turn's stamped origin, or for an engagement's
-call the markers its own record carries. A search hit and each of its window
+clearance is the one the turn path uses: the turn's stamped origin. A search hit and each of its window
 neighbours are kept only when that clearance reads the event's tier, read from the store at
 the time of the search; a browse filters every event of its days the same way. Both filter
 **before** anything is paged or counted, so a page break, a page count or an event count
 never moves because of an event the reader cannot read. `open_memory` reads only the ledger
 the reader's clearance is served (the highest maintained ledger at or below it): an id of
-another ledger gets exactly the answer an id that exists nowhere gets, `unknown`. The
-clearance is resolved again when a read returns, and a read whose clearance changed while
-it ran runs again at the new one before anything is returned; for a call bound to an
-engagement, that engagement's own record, read live, is the authority, not the origin its
-call inherited.
+another ledger gets exactly the answer an id that exists nowhere gets, `unknown`.
 
 **Which specialist's output is kept is decided when it is captured.** Output a specialist
 produces while it writes no memory is never stored (INV-MEM-032), so no tool can return it;
@@ -94,14 +89,8 @@ tool returns `queued` at once; a retried call changes nothing. The note carries 
 to every session from its next turn ([`memory-serving.md`](memory-serving.md)). The tool's
 `what` argument names what he corrected for the model's own call; his message is what is
 kept, and the writer files it as his right version (INV-MEM-041,
-[`memory-writer.md`](memory-writer.md)). A turn no message of his opened — a scheduled turn, an engagement, a delegation —
+[`memory-writer.md`](memory-writer.md)). A turn no message of his opened — a scheduled turn, a delegation —
 marks nothing, and says so.
-
-**The engager query reads the same memory.** An engagement's `query_engager` asks a
-synthesizer that sees only the engager's view of the ledger its engagement's clearance
-reads and the first page of a search for the question, read at that clearance. With
-nothing readable, or when the synthesizer says `UNKNOWN`, the engagement is told the
-readable memory had nothing — not that nothing exists.
 
 **Grants follow the roles.** The assistant holds all four tools. The butler, which serves
 the voice channel where nothing is captured, holds the three reads. A specialist may be
@@ -110,11 +99,10 @@ gets `search_memory` alone, at its declared clearance.
 
 ## Contracts & invariants
 
-**INV-MEM-010**: No memory read licenses a claim that Casa lacks something: every `search_memory` and `browse_memory_day` result, empty or not, carries one note, the same at every clearance, that what it returns is what is readable here and that finding nothing is not proof; a page with more behind it says so; a store that cannot be read is reported unavailable, never as an empty result; the engager query's synthesizer, the one reader handed an unframed slice, can only answer from it or return `UNKNOWN`, which reaches the engagement that asked with do-not-assert-absence guidance.
+**INV-MEM-010**: No memory read licenses a claim that Casa lacks something: every `search_memory` and `browse_memory_day` result, empty or not, carries one note, the same at every clearance, that what it returns is what is readable here and that finding nothing is not proof; a page with more behind it says so; and a store that cannot be read is reported unavailable, never as an empty result.
 
 Enforced in the search and browse tools, which attach `tools.MEMORY_READ_NOTE` to every
-`ok` result and report an unavailable or failing store as `unavailable`; and in the engager
-query's unknown and unavailable arms. The unavailable message
+`ok` result and report an unavailable or failing store as `unavailable`. The unavailable message
 says when to tell: a person who asked is told memory could not be checked, and an outage
 on a check nobody asked for is no reason to send anything (#1116).
 
@@ -135,13 +123,13 @@ happened.
 ## Failure behavior
 
 **The store is unavailable or a read fails.** Each tool returns `unavailable` with the
-message above; nothing is reported as empty. The engager query returns `unavailable` too.
+message above; nothing is reported as empty.
 
 **The index is missing or unreadable.** Boot rebuilds it from the store. A search rebuilds a
 missing one itself. An index that cannot be opened during a run makes that search report
 `unavailable` until the next boot rebuilds it.
 
-**A lock is held.** Every connection a memory tool or the engager query opens — the store's
+**A lock is held.** Every connection a memory tool opens — the store's
 reads, the index's catch-up and its reads, the correction mark — waits for another
 connection's lock no longer than the turn-path bound, `memory.view.BUSY_TIMEOUT_S` (50 ms),
 whatever the store's journal mode. No memory tool drains the spool or takes its lock. Past

@@ -57,8 +57,7 @@ every resolve, and the resolved paths hand the live artifact tree to the SDK wit
 revalidation. So a *registry* edit is invisible until a reload — deliberate, because
 validation is expensive and a long-lived agent should not see a half-written registry — while
 a mutation *inside a stored artifact* can become visible immediately and evades the cached
-checksum until an explicit verification, the next snapshot reload — or a specialist
-engagement's resume, which deep-validates its recorded artifacts automatically.
+checksum until an explicit verification or the next snapshot reload.
 
 **An assignment may hold a profile.** Beside `targets`, an entry may carry a sibling
 `profiles` map naming, per target, one of the plugin's manifest-declared tool subsets; a
@@ -120,12 +119,11 @@ as well where the runtime supports it, but it is defence in depth — the per-me
 what actually carries the guarantee, and the fallback exists because the shipped interpreter
 predates the filter.
 
-**INV-PLUG-021**: An operator-installed plugin — one whose registry entry's `source.type` is not the seeded-default type — cannot acquire an `executor:*` target through `plugin_add`, `plugin_assign` or `plugin_update`, each of which refuses the operation with a stated reason before any artifact is published, any system requirement is installed and any registry write; and an `executor:*` target already stored on such an entry is ignored when a fresh executor launch resolves its plugin set, is left in the registry document unchanged, and is reported to the operator as ignored. Outside this statement: bundled entries, an executor engagement resumed from recorded artifacts, and a registry file edited by hand outside the tools.
+**INV-PLUG-021**: An operator-installed plugin — one whose registry entry's `source.type` is not the seeded-default type — cannot acquire an `executor:*` target through `plugin_add`, `plugin_assign` or `plugin_update`, each of which refuses the operation with a stated reason before any artifact is published, any system requirement is installed and any registry write; and an `executor:*` target already stored on such an entry is ignored when a fresh executor launch resolves its plugin set, is left in the registry document unchanged, and is reported to the operator as ignored. Outside this statement: bundled entries and a registry file edited by hand outside the tools.
 
 Scoped deliberately to what the change guarantees. It says nothing about a registry file
 an operator edits by hand — that is their own act on their own machine, and the tools are
-the boundary this holds at — and nothing about an engagement already running, which
-resumes from the artifacts it recorded and never resolves again. It is a statement about
+the boundary this holds at. It is a statement about
 the operator's supported operations and about fresh, registry-derived executor launches,
 which together are the paths by which a plugin could otherwise reach a worker.
 

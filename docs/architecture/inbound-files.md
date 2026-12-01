@@ -145,8 +145,11 @@ text as a new message, and a send that fails is retried by the next file's updat
 A file follows the same rule as a reply. The non-text handler resolves where the file goes
 before it classifies it (`TelegramChannel._file_address`), task first: a file replying to a
 live task's post, or arriving after a `📎` tap on a live task's card, goes into that task, on
-any bot — stored in the executor's inbox and readable by that task alone
-(`agent_inbox.grant_task_file`, INV-OWN-005, [`own-voice.md`](own-voice.md)). Everything else
+any bot — stored in the executor's inbox and recorded as that task's
+(`agent_inbox.grant_task_file`, INV-OWN-005, [`own-voice.md`](own-voice.md)). A run reads it
+through its build's standing prefix for the executor's own `ready/` (INV-FILE-002), which only a
+build that carries the prefix and offers Read has; the task grant is a fallback lookup that adds
+no readable path beyond that folder. Everything else
 is the chat's default agent's, exactly as an unaddressed file is: a file replying to a
 specialist's post that belongs to no live task, a file replying to an ended task's post, and a file arriving under an arming whose card belongs to no live task or that
 has expired. The arming arms the next file, whichever way that file goes: it is spent before
@@ -166,7 +169,7 @@ What it does not cover: a process running as root in the same container can writ
 `ready/` directly, and in the window before the next sweep a planted link is admitted by the
 lexical prefix check. This is not a sandbox against such a process.
 
-**INV-FILE-002**: A role's hooks carry the inbound-file read grant exactly for its own `ready/` directory when that role has an inbox — the Telegram default agent and the specialists it declares as delegates — appended to every `path_scope` readable list it resolves, from the one constructor `agent_inbox.grants_for`; a specialist's delegated build takes the two inbound-file tools from the same constructor, with the framework server that exposes them, and its job or engagement build gets neither the grant nor the tools; a resident's two tools stay what its own configuration lists; no role's grant reaches another role's folder, the grant never adds a writable prefix, and a role without an inbox resolves with no path appended — a specialist then has neither tool selected, and a resident whose configuration lists the tools is answered that it has no inbound files.
+**INV-FILE-002**: A role's hooks carry the inbound-file read grant exactly for its own `ready/` directory when that role has an inbox — the Telegram default agent and the specialists it declares as delegates — appended to every `path_scope` readable list it resolves, from the one constructor `agent_inbox.grants_for`; a specialist's delegated build takes the two inbound-file tools from the same constructor, with the framework server that exposes them; a resident's two tools stay what its own configuration lists; no role's grant reaches another role's folder, the grant never adds a writable prefix, and a role without an inbox resolves with no path appended — a specialist then has neither tool selected, and a resident whose configuration lists the tools is answered that it has no inbound files.
 
 `staging/`, `meta/`, the role directory itself and paths that climb out of `ready/` stay
 denied, as does every other path the agent could not read before — the one separate

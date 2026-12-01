@@ -11,9 +11,7 @@ last_reviewed: 2026-09-02
 What happens to an installed specialist after its install: the upgrade, rollback and
 uninstall transactions, the owned-plugin generation each one publishes, the crash journal
 that makes a bundle transaction recoverable, and the boot pass that finishes or quarantines
-what a crash left. What each change does to the specialist's open conversations — the
-warning before it, and the close after an uninstall — is
-[`specialist-open-conversations.md`](specialist-open-conversations.md). It does not cover install identity, consent and materialization
+what a crash left. It does not cover install identity, consent and materialization
 ([`specialist-lifecycle.md`](specialist-lifecycle.md)), nor persona binding mechanics
 (`architecture/personality.md`).
 A handler's cancellation and the fence an outstanding journal puts on a slug's next
@@ -243,6 +241,7 @@ journal and be restorable by rollback, or a crash leaves it outside recovery.
 - `tests/test_specialist_rollback_model_flip.py`
 - `tests/test_specialist_lifecycle_lock.py`
 - `tests/test_specialist_rollback_persona_override.py`
+- `tests/test_1095_open_conversation_regressions.py`
 
 **Related**
 - [`architecture/specialist-bundle-recovery.md`](../architecture/specialist-bundle-recovery.md)
@@ -251,6 +250,5 @@ journal and be restorable by rollback, or a crash leaves it outside recovery.
 - [`architecture/plugin-mutation-tools.md`](../architecture/plugin-mutation-tools.md)
 - [`architecture/plugin-removal.md`](../architecture/plugin-removal.md)
 - [`architecture/persona-lifecycle.md`](../architecture/persona-lifecycle.md)
-- [`architecture/specialist-open-conversations.md`](../architecture/specialist-open-conversations.md)
 - [`architecture/specialist-bundle-journal-debt.md`](../architecture/specialist-bundle-journal-debt.md)
 <!-- END SOURCEMAP -->

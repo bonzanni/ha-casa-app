@@ -45,8 +45,7 @@ by the delivery — no tool of the plugin may name the slot in `consumes`.
 
 **A specialist's output the operator should see is posted by Casa, credited, verbatim.**
 Two more delivered kinds, `operator_message` and `operator_file`, let a plugin running
-inside a specialist — on a sync delegation, in a specialist engagement, or in a
-specialist-hosted job — show the operator its output with no model retelling it. The
+inside a specialist — on a delegation or in the specialist's own chat — show the operator its output with no model retelling it. The
 producer deposits the body (a message) or an outbox path with its media kind and an
 optional caption (a file), and returns the reference as for any capability. After the
 structural check the same hook posts it to the chat of the call's grant identity, credited
@@ -67,8 +66,7 @@ with the receipt (`pages` for a message, `kind` for a file); anything short with
 result and drops the deposit, exactly as for a link, and the producer's result stays
 delivery-neutral. The resident's conversation learns of a proven post as one body-free Casa
 line — the name, the kind, the page count or media kind — appended to the vehicle it already
-receives: a sync delegation's returned text, or a finished delegation's, engagement's or
-job's terminal notice. The line never quotes the body, the caption or the file name; the
+receives: a sync delegation's returned text, or a finished delegation's terminal notice. The line never quotes the body, the caption or the file name; the
 operator has the post, the resident has the fact of it.
 
 **Every physical message of a post is filed as it lands.** The hook hands the channel a
@@ -78,9 +76,7 @@ the link message under the task that posted it the moment its send returns — s
 operator's reply on any of them goes into that task while it lives, a message that landed
 before a later one failed included ([`own-voice.md`](own-voice.md), INV-OWN-004). A reply on a post
 of no live task is the chat's own agent's turn, its words unchanged, with Casa's note of what
-it replied to (INV-DESK-004). A background job's posts are also filed on the job's engagement
-record as they land, and while the job lives a reply to one goes into the job
-([`background-job-direct-chat.md`](background-job-direct-chat.md)).
+it replied to (INV-DESK-004).
 
 **The channel's part for a link.**
 When a plugin tool's result carries a slot declared `operator_link`, the result broker
@@ -217,14 +213,13 @@ A delivered file's own contract — `operator_file` (INV-PLUG-046) and its deliv
 
 **What the resident's conversation sees of a post.** On proven delivery of a message or
 file the hook appends one event — the call's tool-use id, plugin, slot, name, and page
-count or media kind — to an in-memory ledger keyed by the call's owner: the engagement id
-the grant identity carries, or for a sync delegation the delegation id the child origin
-carries, threaded onto the identity as advisory metadata that takes no part in identity
+count or media kind — to an in-memory ledger keyed by the call's owner: for a sync
+delegation the delegation id the child origin carries, threaded onto the identity as advisory metadata that takes no part in identity
 equality or binding. The ledger is a list, never a set — two tools of one plugin may each
 deliver the same slot name, and two proven posts are two lines — and the vehicle that echoes
 it drains the owner's list atomically, so a post is echoed once: a sync delegation appends
-the lines to its returned text after the delegate's answer; a finished delegation's,
-engagement's or job's terminal notice carries them after its text. The echo follows the
+the lines to its returned text after the delegate's answer; a finished delegation's
+terminal notice carries them after its text. The echo follows the
 post, not the work's outcome: a delegation that fails or is aborted after a proven post
 carries the lines on its error result or error notice, after the message. Each line is at most 120
 characters, at most five lines then a count, and carries only Casa-derived metadata. One

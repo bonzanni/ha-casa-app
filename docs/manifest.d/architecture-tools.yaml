@@ -1,13 +1,13 @@
 # Manifest shard: the tool interface and tool outcome documents (in their own shard so the
 # T-Z shard keeps room under the 40 KB index ceiling).
 - doc: architecture/tool-outcomes.md
-  summary: What a tool call reports — the two-layer result envelopes, what sending tools admit and report, the media policy table, how completion, a job launch and a delegated run end, and which failures roll back versus report.
+  summary: What a tool call reports — the two-layer result envelopes, what sending tools admit and report, the media policy table, how a delegated run ends, and which failures roll back versus report.
   when_changing: a tool's result contract, what send_message, send_media, ask_user or set_reminder admit and report, the media policy table, or completion and delegated-run failure semantics
   covers:
     - casa/rootfs/opt/casa/tool_result.py::_result
   tests:
     - tests/test_internal_handlers.py
-  related: [architecture/tools-interface.md, architecture/engagements.md, architecture/engagement-finalization.md, architecture/output-boundary.md, architecture/delegation.md, architecture/tool-questions.md]
+  related: [architecture/tools-interface.md, architecture/output-boundary.md, architecture/delegation.md, architecture/tool-questions.md]
   defines_invariants: [INV-TOOL-001, INV-TOOL-006]
   invariant_tests:
     INV-TOOL-001: [tests/test_internal_handlers.py::test_pin_inv_tool_001_result_marks_errors_only_for_error_status]

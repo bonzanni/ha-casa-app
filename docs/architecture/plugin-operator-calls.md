@@ -30,8 +30,8 @@ hook admits the call (`operator_calls.CALLS.open`), with the call's grant identi
 operator and chat, derived exactly as an approval's is — the operator's own words for the
 turn, the chain of requesters, the turn's key and, on a continuation turn, its binding.
 The chain always ends with the agent making the call (`handoff.child_chain` over the turn's
-origin and the call's role): a delegated run's origin already carries it, but an engagement
-turn runs under the ambient origin of the resident's turn that launched it, which does not.
+origin and the call's role), so a turn whose origin does not carry it still names the agent
+making the call.
 During the call the plugin's code presents its session's broker client id
 (`CASA_BROKER_CLIENT`) on the internal socket and may name the call it serves in the
 optional body member `tool_use_id`, the id the tool call itself carries
@@ -178,25 +178,21 @@ as `requested_through`.
 **The operator's words travel with the request.** The Telegram channel stamps the text
 of the message the configured operator sent (or a file's caption) on the reserved `_operator_words` key;
 nothing else does — not a button or approval continuation, a stored-call tap, a setup turn, a
-narration, a continuation, a scheduled, webhook, voice or engagement turn, nor a line Casa
+narration, a continuation, a scheduled, webhook or voice turn, nor a line Casa
 writes into a role's main. A child origin copies its parent's, so the words of the turn that
 started the chain reach every run in it. `handoff.operator_words` reads that key only, on an
 `_operator_turn` Telegram origin, and run admission keeps nothing else for the action check.
 
-**A task the operator started is marked as his along its whole path.** Two reserved origin
-keys (`provenance.OPERATOR_TASK_KEY`, `_operator_task`, and `OWNER_PASS_KEY`, `_owner_pass`)
-are set only by Casa, when it gives a job's end to the specialist that started the job
-([`specialist-job-start.md`](specialist-job-start.md)): the first only when the job's recorded
-starter is `operator`, the second as the count of such turns along the task. A child origin
-copies its parent's; a plugin binding keeps them among its plain markers and the continuation
-and relay turns rebuilt from it carry them on
-([`plugin-continuations.md`](plugin-continuations.md)); a job started from such a turn keeps
-them. Every origin built from a stored one takes them through `provenance.carry_task_proof`,
-which keeps the mark only as the literal `True` and the count only as an int of one or more.
-`background_jobs.job_started_by` reads the mark as `operator` (a schedule's fire still reads
-`scheduled`), and `handoff.helper_under_operator_task` — the mark on the origin and a chain
-longer than the resident and the agent itself, so the requester is a specialist — is what run
-admission and the result broker read for a helper's runs and posts. The chain is the caller's
+**A task the operator started can carry his mark.** Two reserved origin keys
+(`provenance.OPERATOR_TASK_KEY`, `_operator_task`, and `OWNER_PASS_KEY`, `_owner_pass`) can
+be carried in by no external context, and nothing in Casa sets them on a new turn. A plugin
+binding keeps them among its plain markers, and the continuation and relay turns rebuilt
+from it carry them on ([`plugin-continuations.md`](plugin-continuations.md)) through
+`provenance.carry_task_proof`, which keeps the mark only as the literal `True` and the count
+only as an int of one or more; a child origin copies its parent's. `handoff.helper_under_operator_task`
+— the mark on the origin and a chain longer than the resident and the agent itself, so the
+requester is a specialist — is what run admission and the result broker read for a helper's
+runs and posts. The chain is the caller's
 own: a recorded call's origin keeps scalars only.
 
 ## Contracts & invariants
@@ -242,14 +238,14 @@ What it does not cover: what the picture shows (the app captures it, with passwo
 fields and child frames black; text printed on a page stays readable, an accepted exposure), and a
 control whose text and DOM state nothing, where the picture alone can turn `look_first` into `go`.
 
-**INV-ENG-032**: The operator-task proof keys `_operator_task` and `_owner_pass` are reserved context keys no external context can carry in, and an origin derived from a stored one carries them only as the literal `True` and an int of one or more; Casa sets the mark at a job's end only when that job's recorded starter is `operator`.
+**INV-ENG-032**: The operator-task proof keys `_operator_task` and `_owner_pass` are reserved context keys no external context can carry in, and an origin derived from a stored one carries them only as the literal `True` and an int of one or more.
 
 Enforced by `provenance.RESERVED_CONTEXT_KEYS` (which `sanitize_external_context` strips), by
 `carry_task_proof`, used by `plugin_continuations.continuation_origin`, by the binding store's
-origin keys, and by `job_owner_turn.owner_origin`, which reads the starter from the job's state.
+origin keys.
 
 What it does not cover: whether the operator still wants the work — the mark lasts as long as
-the task's path does, bounded only by the owner-turn count.
+the stored binding that carries it.
 
 ## Failure behavior
 
@@ -295,7 +291,6 @@ and its own verdict set in `action_judgement.parse_reply`.
 **Related**
 - [`architecture/plugin-result-contract.md`](../architecture/plugin-result-contract.md)
 - [`architecture/plugin-continuations.md`](../architecture/plugin-continuations.md)
-- [`architecture/specialist-job-start.md`](../architecture/specialist-job-start.md)
 - [`architecture/telegram.md`](../architecture/telegram.md)
 - [`architecture/role-trees.md`](../architecture/role-trees.md)
 <!-- END SOURCEMAP -->

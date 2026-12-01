@@ -8,7 +8,7 @@ last_reviewed: 2026-09-26
 
 ## Scope
 
-The durable background-job ledger behind deferred and delegated work: what a job persists,
+The durable job ledger behind deferred and delegated work: what a job persists,
 how execution and delivery are tracked separately, what a restart reconciles, and what a
 graceful stop does and does not do to a live row. It does not cover what a finished
 delegation still owes its creator — the announcement, the answer retained for it, and how
@@ -119,9 +119,7 @@ cancellation — which cannot tell a barge-in from process death — is exactly 
 case this invariant exists for.
 
 Whether the *writer* of a terminal also needed authority to assert that outcome is a
-different question, and the answer is that neither persisting ledger checks it and no
-cross-ledger contract is owed — reasoned in
-[`architecture/engagement-finalization.md`](engagement-finalization.md).
+different question, which the ledger does not check.
 
 What it does not cover: the *announcement*. This invariant is about the durable row and
 its entry into recovery; whether anyone is ever told is INV-JOB-010's subject
@@ -134,8 +132,8 @@ which is the correct outcome, and the reason silence there is not a gap.
 
 **INV-JOB-011**: At the graceful stop's job-ledger close boundary, every delegation that has already produced a success or non-cancellation verdict has had its completion callback run, its terminal-write attempt made, and every resulting settle tail awaited — so a delegation that finished during the stop reaches the ledger as its real outcome, never as a live row the next boot converts to lost on restart — and a verdict that had already landed when the stop began is written, and its announcement enqueued, before any resident's `aclose()` is entered, while a resident can still tell it. A delegation still running at that boundary, and a terminal write whose registry-owned retry is still pending there (whenever the failed attempt occurred), are outside this guarantee and remain governed by INV-JOB-009's boot reconciliation.
 
-Enforced in the graceful stop's cleanup, at two points, by one drain: immediately after
-the engagement-launch step — while the bus consumers, every resident's SDK pool and the
+Enforced in the graceful stop's cleanup, at two points, by one drain: at the start of the
+cleanup — while the bus consumers, every resident's SDK pool and the
 channels are still up — and immediately before the job ledger closes, after every ingress
 surface is quiesced. The drain re-snapshots two things until both are empty: the anchored
 settle tails that are still pending, and the delegation runs that are already done but
@@ -222,6 +220,5 @@ compatibility is decided.
 - [`architecture/scheduled-asks.md`](../architecture/scheduled-asks.md)
 - [`architecture/persistent-state.md`](../architecture/persistent-state.md)
 - [`architecture/turn-loop.md`](../architecture/turn-loop.md)
-- [`architecture/engagement-finalization.md`](../architecture/engagement-finalization.md)
 - [`architecture/delegation-announcements.md`](../architecture/delegation-announcements.md)
 <!-- END SOURCEMAP -->

@@ -106,11 +106,9 @@ the next 5 minutes.`, `❌ Denied — {who} won't {action}.`, and for a retireme
 `🚫 Withdrawn — the request to {action} was withdrawn before you answered.` A fallback card has
 no action, so its lines say "this request" (`✅ Approved — {who} can go ahead with this request
 once, in the next 5 minutes.`). An approval whose continuation cannot be delivered reads
-`⚠️ Approved, but {who} couldn't be reached to do it — say "retry" in this chat.`, or for an
-engagement-bound grant `… — ask again.`; a denial whose notice cannot be delivered reads
+`⚠️ Approved, but {who} couldn't be reached to do it — say "retry" in this chat.`; a denial whose notice cannot be delivered reads
 `⚠️ Denied — {who} couldn't be told; nothing will run.` In both, `{who}` is, for a delegated
-call, the resident the decision goes back to. No such line names the tool, its id or an
-engagement id.
+call, the resident the decision goes back to. No such line names the tool or its id.
 
 **Every failure ends in Casa's own card.** A timeout, a backend error, a refusal and two
 invalid replies all return the request's fallback, and `write_card` never raises. A tool
@@ -130,7 +128,7 @@ text within the limit is unchanged.
 
 **Protected tools describe themselves ahead of time** (`tool_descriptions`). The plugin's
 server is never started on the approval path. When an options build resolves a role's
-plugins — a resident's, a specialist's, a delegated capture's, a plugin job's — it calls
+plugins — a resident's, a specialist's, a delegated capture's — it calls
 `schedule_fill`, which hands the work to Casa's main loop (bound once at boot) from whatever
 thread it runs on. For each resolved plugin that declares protected tools and has one stdio
 server (`plugin_continuations.sweep_server`), a background task starts that server, runs

@@ -21,7 +21,7 @@ and the run Casa carries on after Approve are [`configurator-approvals.md`](conf
 
 ## Mental model
 
-**The configurator ships with Casa and is a delegate, not an engagement.** It is built from
+**The configurator ships with Casa and is a delegate.** It is built from
 the image alone (`agent_loader.py::load_configurator`): kind `executor`, working directory
 `/config`, its prompt and doctrine under `defaults/configurator/`, its tools, hooks and
 model in the role artifact `defaults/roles/executor/configurator/role.yaml`. Nothing under
@@ -151,7 +151,7 @@ must not wait on the handler that asked for it), and a refused request is told i
 ([`scheduled-asks.md`](scheduled-asks.md)). Outside a delegated run — an operator-driven
 call — the tool still asks the Supervisor inline.
 
-**INV-CFG-017**: `config_git_commit`, `casa_reload`, `casa_restart_supervised`, `config_trigger_upsert`, `config_trigger_delete` and `casa_reload_triggers` authorise on the executing role — the `execution_role` Casa stamps on a delegated run's origin, else a bound engagement's role, else the origin's role — and refuse every role but the configurator with `not_authorized`.
+**INV-CFG-017**: `config_git_commit`, `casa_reload`, `casa_restart_supervised`, `config_trigger_upsert`, `config_trigger_delete` and `casa_reload_triggers` authorise on the executing role — the `execution_role` Casa stamps on a delegated run's origin, else the origin's role — and refuse every role but the configurator with `not_authorized`.
 
 On a delegated run `origin["role"]` is the caller, the assistant, so a gate reading it would
 admit any agent she delegates to and refuse the configurator; Casa stamps `execution_role`
@@ -216,10 +216,6 @@ replayed.
 
 **The Restart now button cannot be posted.** The answer has already gone out; the failure is
 logged and the restart is not asked for. The operator can ask again.
-
-**An `executor` engagement record from an older install.** It cannot resume
-([`engagement-failure-and-restart.md`](engagement-failure-and-restart.md)); the configurator
-it named runs only as described here.
 
 ## Extension points
 

@@ -51,24 +51,7 @@ as the operator's words, admitted through the text handler's own dispatch tail
 outside that chat it follows the text path ([`inbound-files.md`](inbound-files.md)). The two filters
 are disjoint, so each update reaches exactly one handler. Both take new messages only: an
 edited message, a channel post and a business message reach neither, so editing a message
-already sent never starts a second turn. For a job,
-the reply seam (`deliver_operator_reply`) and the system-continuation seam
-(`deliver_system_turn`) each hand the message over in one synchronous step — journaled,
-admitted as a ticket the completion gate reads, queued for the job's delivery worker — and
-return without waiting on the session, and a message the job does not accept, or never reads, draws one
-bounded notice ([`architecture/engagement-inbound-disclosure.md`](engagement-inbound-disclosure.md)
-owns that notice, and
-[`architecture/engagement-completion-gate.md`](engagement-completion-gate.md) what the gate
-does with a ticket it finds).
-
-A continuation dispatched from an operator's tap is admitted the same way, but its ticket
-cannot be the first thing that exists for it: the tap commits before the seam runs. That
-interval is covered by an ingress reservation taken at the tap and handed over to the ticket
-in the seam's own synchronous entry. The seam returns whether the job accepted the message —
-false when the record was terminal, the journal could not be written or shutdown had begun —
-which is what the tap's operator-facing message is selected from. It is an acceptance and not
-a delivery receipt; the delivery worker asks the registry again immediately before it writes
-the message ([`architecture/engagement-turn-admission.md`](engagement-turn-admission.md)).
+already sent never starts a second turn.
 
 **Update dispatch is concurrent; ordering is re-imposed per scope, not globally.** Handlers
 run non-blocking, so nothing about arrival order survives dispatch on its own. Direct
@@ -216,7 +199,7 @@ judgement and the rich send for a message, the kind's media method for a file �
 [`plugin-delivered-slots.md`](plugin-delivered-slots.md) (INV-PLUG-025, -045, -046); all
 three are Casa-composed notices under the output boundary.
 
-**A reply to a live task's post** — a job's or a delegation's, on any bot — is routed first in
+**A reply to a live task's post** — a delegation's, on any bot — is routed first in
 the serialised DM handler, into that task ([`own-voice.md`](own-voice.md)). Every other reply is
 the chat's own agent's turn: in the resident's chat a reply on a specialist's post is the
 resident's, and a `/new` sent as a reply resets the resident's conversation as any `/new` there
@@ -271,8 +254,6 @@ route's authentication, and the channel rebuild.
 **Related**
 - [`architecture/overview.md`](../architecture/overview.md)
 - [`architecture/telegram-rendering.md`](../architecture/telegram-rendering.md)
-- [`architecture/engagements.md`](../architecture/engagements.md)
-- [`architecture/engagement-completion-gate.md`](../architecture/engagement-completion-gate.md)
 - [`architecture/http-surface.md`](../architecture/http-surface.md)
 - [`architecture/telegram-keyboards.md`](../architecture/telegram-keyboards.md)
 <!-- END SOURCEMAP -->

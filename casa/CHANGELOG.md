@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.391.0] - 2026-12-01
+
+### Removed
+
+- Background jobs. Long work is done by a helper inside the agent's own chat session (see "Agents asking each other" in the documentation), and a schedule for another agent names that agent with `to` (see "A schedule for another agent").
+- A job, or a conversation with a specialist that an older version left open, that is still recorded when you upgrade is dropped. Let it finish, or settle it, before you upgrade.
+- The option `engagement_reap_days`. Its stored value draws a warning from Home Assistant until you remove it from the app's options.
+- The tools that change plugins, specialists and personas no longer warn about conversations you have open with a specialist, and no longer accept an acknowledgment of them.
+
+### Changed
+
+- A stored schedule that still names a job is skipped at start, with a warning in the log. Ask the Configurator to replace it with a schedule for the agent that does the work.
+- A plugin that still declares a job, and a specialist that still lists `query_engager` or `emit_completion`, keep installing and working; the job and the two tools are left out.
+- Casa no longer reads `/data/engagements.json`, `/data/engagements/`, `/data/job-inbox/` and `/data/job-pads/`, and does not delete them. They can hold task texts and page text: delete them by hand.
+- A plugin or specialist artifact that only an old job record named now counts as unnamed, and the store cleanup removes it at a start of Casa, once Casa has seen it unnamed for 30 days.
+
 ## [0.390.0] - 2026-12-01
 
 ### Added

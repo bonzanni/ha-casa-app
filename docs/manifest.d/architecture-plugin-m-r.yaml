@@ -4,7 +4,7 @@
 
 - doc: architecture/plugin-mutation-tools.md
   summary: What the plugin and specialist mutation tools guarantee — the commit-then-converge ordering and what an envelope may claim about an integration.
-  when_changing: plugin mutation sequencing, a plugin or specialist mutation envelope, what a result may say about an integration being live, re-issuing a plugin-consent DM on demand, or how a plugin change warns about a reached specialist's open conversations
+  when_changing: plugin mutation sequencing, a plugin or specialist mutation envelope, what a result may say about an integration being live, or re-issuing a plugin-consent DM on demand
   covers:
     - casa/rootfs/opt/casa/tools.py::plugin_add
     - casa/rootfs/opt/casa/tools.py::_to_thread_settled
@@ -150,7 +150,7 @@
     INV-PLUG-027: [tests/test_authz_grants_setup_identity.py::test_the_dispatched_setup_turn_carries_the_stamp_and_has_an_identity, tests/test_authz_grants_setup_identity.py::test_a_courier_turn_has_no_identity_of_its_own, tests/test_authz_grants_setup_identity.py::test_a_dispatch_whose_ids_are_not_the_live_operator_is_refused, tests/test_authz_grants_setup_identity.py::test_a_target_the_ingress_could_supply_is_stripped, tests/test_authz_grants_setup_identity.py::test_other_markers_still_yield_nothing, tests/test_authz_grants_setup_identity.py::test_the_target_absent_or_mismatched_yields_nothing, tests/test_authz_grants_setup_identity.py::test_a_non_telegram_shaped_setup_origin_is_unsupported, tests/test_delegate_setup_mode_gate.py::test_a_non_sync_delegation_on_a_setup_turn_is_an_error_before_any_side_effect, tests/test_delegate_setup_mode_gate.py::test_a_sync_delegation_on_a_setup_turn_proceeds, tests/test_delegate_setup_mode_gate.py::test_a_courier_turn_whose_delegation_hit_the_gate_returns_the_row_to_pending, tests/test_plugin_setup_episodes.py::test_dispatch_stamps_the_role_the_obligation_is_for, tests/test_provenance.py::TestTransportClassification::test_plugin_setup_marker_is_setup_transport, tests/test_plugin_erase_identity.py::test_the_dispatched_erase_turn_carries_its_stamps_and_has_an_identity, tests/test_plugin_erase_identity.py::test_a_courier_erase_turn_gives_only_the_named_specialist_an_identity, tests/test_plugin_erase_identity.py::test_an_erase_turn_for_another_operator_is_refused, tests/test_plugin_erase_identity.py::test_the_erase_stamps_are_reserved, tests/test_plugin_erase_identity.py::test_an_erase_turn_delegates_only_in_sync_mode]
 
 - doc: architecture/plugin-delivery-repeats.md
-  summary: A delivered slot's deposit that carries a key — a repeated delivery of a key Casa already delivered sends nothing and returns the original receipt, so a plugin job cut between posting and recording does not post twice.
+  summary: A delivered slot's deposit that carries a key — a repeated delivery of a key Casa already delivered sends nothing and returns the original receipt, so a plugin run cut between posting and recording does not post twice.
   when_changing: a deposit's delivery key, the remembered keyed deliveries or their file, a repeat receipt, or what a repeat still owes (a file's consumption, a More tell)
   covers:
     - casa/rootfs/opt/casa/delivery_keys.py

@@ -115,15 +115,14 @@ hold unchanged. The winning attempt's `turn_report["approval_cut"]` — how many
 before a call still waiting on an approval — is read with them on any turn, for the #1252 rule
 there, which also stops the stream at the cut (INV-TURN-009).
 
-**INV-TURN-012**: A conversation is resumed only while the structural surface of its system prompt — the delegates and background jobs the agent can reach; for a role whose Home Assistant tools the facade publishes, the names of the tools last published; the clearance the turn reads at; and, for a role's main, its rules and its list of colleagues — still digests to what the session was registered with. A surface that differs, or a session that never recorded one, starts a fresh session with the old one retained. The surface is rendered once per turn and the same render is what the resume decision gates on, what the prompt carries, the published tool servers the session connects with, and what the registration stores.
+**INV-TURN-012**: A conversation is resumed only while the structural surface of its system prompt — the delegates the agent can reach; for a role whose Home Assistant tools the facade publishes, the names of the tools last published; the clearance the turn reads at; and, for a role's main, its rules and its list of colleagues — still digests to what the session was registered with. A surface that differs, or a session that never recorded one, starts a fresh session with the old one retained. The surface is rendered once per turn and the same render is what the resume decision gates on, what the prompt carries, the published tool servers the session connects with, and what the registration stores.
 
 The CLI pins a session's system prompt when the session is created. Rebuilding options on a
 cold connect therefore does not reach a conversation that is being resumed: the prompt is
-re-rendered, handed over, and the resumed session keeps the one it already had. So a plugin
-that declares a new background job, or a delegate that gains one, became reachable for every
-*new* conversation and for none of the open ones — silently, because the model simply does
-not name a capability its prompt never listed, and the request falls back to an ordinary
-delegation that looks like a plausible answer. There is no error to see. The pool's own
+re-rendered, handed over, and the resumed session keeps the one it already had. So a delegate
+added to the agent's list would become reachable for every *new* conversation and for none of
+the open ones — silently, because the model simply does not name a delegate its prompt never
+listed, and it answers on its own with something that looks plausible. There is no error to see. The pool's own
 freshness machinery cannot close this: dropping a warm client only forces a cold connect,
 and the next connect resumes the same session and restores the same prompt.
 

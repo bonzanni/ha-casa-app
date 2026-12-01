@@ -55,7 +55,7 @@ waiting for approval" duplicates what the operator is already looking at. Words 
 before the call are sent with the turn's reply, when the turn ends (a draft may show them
 earlier). On an ordinary Telegram turn the approval message is posted right after that reply,
 so those words are above it (`architecture/plugin-authorization.md`, INV-PLUG-061); a call
-made inside a delegated run or a job posts its message at the call, and there a line that
+made inside a delegated run posts its message at the call, and there a line that
 points forward to it ("you'll get a card") lands under a card that is already there. A line
 worth saying is written to read right in either place. The install-consent
 flow is the deliberate exception — its inspect step hands you the details *so that* you can
@@ -70,8 +70,8 @@ narrated; a delegate's run is read whole, but its closing message is what surviv
 the length cap cut ([`delegate-closing-message.md`](../architecture/delegate-closing-message.md)), so a question belongs
 at the end of the run. A completion text is written for him too: it says in plain words what the agent
 found or changed and what is left for him, and a commit SHA, a result field or a reload scope stays
-out of it. It is also all the engaging agent reads of the
-engagement, so a task that only asks for information completes as soon as it is answered,
+out of it. It is also all the delegating agent reads of the
+run, so a task that only asks for information completes as soon as it is answered,
 with the findings in that text rather than in a turn's closing words, which no one reads.
 The configurator's prompt carries this rule (its Output discipline,
 `casa/rootfs/opt/casa/defaults/configurator/prompt.md`) and, for how a run ends, its
@@ -107,13 +107,7 @@ their budgets from it and refuse when too little remains; the transport's own co
 timeout is what ultimately ends a turn that ignores it. Long work belongs in something that
 outlives the turn, not in stretching the turn.
 
-**Read your messages before declaring success.** The engagement driver exposes inbound
-state: a successful completion is refused while inbound messages are unread, and that refusal is correct: it means someone said something you have not
-accounted for. Do not lean on the gate from the other side, though; it fails open on
-accessor errors and does not exist on every path, so reading your messages is your job
-either way. See `architecture/engagement-completion-gate.md`.
-
-**Finishing is not delivering.** An engagement can be terminally complete while its
+**Finishing is not delivering.** A run can be terminally complete while its
 completion message never reached anyone. If it matters that a person *knows*, confirm rather
 than inferring it from your own success.
 
@@ -166,7 +160,7 @@ nothing they can act on. Report the outcome in their terms, and when you need so
 them, name the thing they have rather than the setting you have to fill. A failure is still
 reported in full; what is withheld is the mechanism, never the fact. Where a role wants this
 stated as its own constraint, it belongs in that role's doctrine, because the surfaces
-differ: an engagement conversation is expected to be technical, and a household reply is not.
+differ: a delegated run's report is expected to be technical, and a household reply is not.
 
 **When you schedule something, say back the time you actually set.** A relative phrase is not
 a time: "tomorrow" said near midnight means the day that has just begun, and the reading you
@@ -312,8 +306,5 @@ the right action depends on something only the person knows, ask.
 
 **Related**
 - [`architecture/memory.md`](../architecture/memory.md)
-- [`architecture/engagements.md`](../architecture/engagements.md)
-- [`architecture/engagement-finalization.md`](../architecture/engagement-finalization.md)
-- [`architecture/engagement-completion-gate.md`](../architecture/engagement-completion-gate.md)
 - [`architecture/voice.md`](../architecture/voice.md)
 <!-- END SOURCEMAP -->

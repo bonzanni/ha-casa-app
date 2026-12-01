@@ -7,8 +7,7 @@ the contract's no-post shape. `offer_hang` deposits a one-button proposal naming
 `hang`, the stored call that never returns (never called here).
 
 S6 additions: every `offer`/`more` page carries a `📎 Add a document` arm button,
-`ingest_document` records a handed-off file, and the manifest declares the
-`fixture-check` job a scheduled job trigger can start.
+and `ingest_document` records a handed-off file.
 """
 from __future__ import annotations
 

@@ -15,8 +15,7 @@ become turns, the transports and their authentication are
 [`telegram.md`](telegram.md); which bot a tap arrives on and why a lane is per bot is
 [`telegram-bots.md`](telegram-bots.md). It does not cover what a namespace's own handler does
 once the tap is authorised: `proposal` is [`stored-call-buttons.md`](stored-call-buttons.md),
-`run_stop` [`plugin-stop.md`](plugin-stop.md), a job's buttons
-[`background-job-direct-chat.md`](background-job-direct-chat.md).
+`run_stop` [`plugin-stop.md`](plugin-stop.md).
 
 ## Mental model
 
@@ -30,11 +29,7 @@ its own chat is answered with one line naming that chat (`_refuse_moved_card`, I
 namespaces are `_CALLBACK_NAMESPACES`; `proposal` is
 [`stored-call-buttons.md`](stored-call-buttons.md). `run_stop`, an inline Stop on a browsing
 request's card from an earlier version, is no broker request: it reads the durable
-admission, so it still acts after a restart ([`plugin-stop.md`](plugin-stop.md)). A background job's
-buttons — its questions' options and its Cancel — are no broker requests either: their data (`v1|job_q|…`,
-`v1|job_cancel|…`) names the engagement and is resolved against its record, by the operator
-whose job it is, and is matched before the generic parser, whose four-field shape it does not
-have ([`background-job-direct-chat.md`](background-job-direct-chat.md)).
+admission, so it still acts after a restart ([`plugin-stop.md`](plugin-stop.md)).
 
 **A plain DM message retires the questions this conversation asked, and only those.** The
 order in the DM path is fixed and each step is there for a measured reason: `/new` is

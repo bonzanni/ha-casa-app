@@ -11,8 +11,8 @@
   defines_invariants: []
 
 - doc: architecture/memory-tools.md
-  summary: The memory tools — search the saved conversation (and the derived search index behind it), browse a day, open ledger entries by id, mark a correction — and the engager query's read, each filtered per object at the reader's clearance.
-  when_changing: search_memory, browse_memory_day, open_memory or correct_memory, the search index, or what the engager query reads
+  summary: The memory tools — search the saved conversation (and the derived search index behind it), browse a day, open ledger entries by id, mark a correction — each filtered per object at the reader's clearance.
+  when_changing: search_memory, browse_memory_day, open_memory or correct_memory, or the search index
   covers:
     - casa/rootfs/opt/casa/memory/search.py
     - casa/rootfs/opt/casa/memory/browse.py
@@ -59,8 +59,8 @@
     INV-MEM-030: [tests/test_memory_note.py::test_deferred_counts_as_pending, tests/test_memory_note.py::test_a_session_sees_every_correction_its_view_does_not_reflect, tests/test_memory_note.py::test_every_resident_turn_carries_the_note, tests/test_memory_note.py::test_a_delegated_specialist_gets_its_view_then_the_note, tests/test_memory_note.py::test_a_correction_filed_while_a_session_starts_is_never_lost, tests/test_memory_note.py::test_a_session_whose_view_could_not_be_bound_is_not_kept_warm, tests/test_memory_note.py::test_a_session_whose_view_could_not_be_recorded_is_not_kept_warm, tests/test_guest_run.py::test_a_guest_turn_touches_no_memory_session_or_pool]
 
 - doc: architecture/memory-scoping.md
-  summary: Which stored facts a given reader gets back — read clearance per channel and sender, one ledger per served clearance written only from what it can read, the per-object check on every read path, and who may steer a job at the clearance it inherited.
-  when_changing: read clearance, the per-sender origin stamp, which ledgers are maintained, what a lower ledger's writer job is given, a read path's per-object check, an engagement's inherited clearance, or who may steer a job
+  summary: Which stored facts a given reader gets back — read clearance per channel and sender, one ledger per served clearance written only from what it can read, and the per-object check on every read path.
+  when_changing: read clearance, the per-sender origin stamp, which ledgers are maintained, what a lower ledger's writer job is given, or a read path's per-object check
   covers:
     - casa/rootfs/opt/casa/memory/ledgers.py
     - casa/rootfs/opt/casa/sensitivity.py::clearances_served
@@ -74,7 +74,7 @@
     - tests/test_sensitivity.py::test_clearance_docstring_states_the_fail_closed_direction
     - tests/test_butler_friends_view.py
     - tests/test_memory_withdrawal.py
-  related: [architecture/memory.md, architecture/memory-lifecycle.md, architecture/engagements.md, architecture/memory-writer.md, architecture/memory-serving.md, architecture/memory-tools.md]
+  related: [architecture/memory.md, architecture/memory-lifecycle.md, architecture/memory-writer.md, architecture/memory-serving.md, architecture/memory-tools.md]
   defines_invariants: [INV-MEM-003, INV-MEM-029, INV-MEM-034, INV-MEM-039]
   invariant_tests:
     INV-MEM-029: [tests/test_memory_tier_isolation.py::test_a_private_canary_never_reaches_a_lower_ledger, tests/test_memory_tier_isolation.py::test_in_index_mode_a_lower_job_opens_only_its_own_ledger, tests/test_memory_tier_isolation.py::test_a_lower_job_cannot_write_an_object_of_another_ledger, tests/test_memory_tier_isolation.py::test_the_private_job_runs_before_a_lower_one, tests/test_memory_tier_isolation.py::test_an_unclassified_event_reaches_no_lower_ledger_whatever_its_tier, tests/test_memory_tier_isolation.py::test_a_lower_ledger_is_maintained_only_while_a_reader_is_served_it, tests/test_memory_tier_isolation.py::test_a_lower_ledger_never_records_a_private_event_as_a_source, tests/test_memory_tier_isolation.py::test_only_the_readable_sources_of_a_lower_ledger_patch_are_kept, tests/test_memory_tier_isolation.py::test_the_private_ledger_keeps_every_source_it_cites, tests/test_memory_tier_isolation.py::test_a_source_id_sqlite_cannot_hold_is_dropped_not_fatal]
@@ -93,6 +93,7 @@
     - casa/rootfs/opt/casa/session_registry.py::SessionRegistry.retirement_pending
     - casa/rootfs/opt/casa/session_sweeper.py::SessionSweeper._sweep_once
     - casa/rootfs/opt/casa/memory/transcript_runs.py
+    - casa/rootfs/opt/casa/tools.py::_register_delegated_run
   tests:
     - tests/test_retirement_claims.py
     - tests/test_reset_channel_retirement.py
@@ -101,16 +102,18 @@
     - tests/test_transcript_confirmation.py
     - tests/test_transcript_retention.py
     - tests/test_transcript_gate_uncertainty.py
-  related: [architecture/memory.md, architecture/memory-capture.md, architecture/memory-labelling.md, architecture/memory-wipe.md, architecture/turn-loop.md, architecture/sdk-client-pool.md, architecture/persistent-state.md]
-  defines_invariants: [INV-MEM-013, INV-MEM-021, INV-MEM-031]
+    - tests/test_delegated_transcript_retention.py
+  related: [architecture/memory.md, architecture/memory-capture.md, architecture/memory-labelling.md, architecture/memory-wipe.md, architecture/turn-loop.md, architecture/sdk-client-pool.md, architecture/persistent-state.md, architecture/delegation.md]
+  defines_invariants: [INV-MEM-013, INV-MEM-021, INV-MEM-031, INV-ENG-028]
   invariant_tests:
     INV-MEM-013: [tests/test_sdk_client_pool_pool.py::test_retirement_steers_turn_fresh, tests/test_sdk_client_pool_pool.py::test_no_retirement_resumes_normally_on_same_registry, tests/test_retirement_claims.py::TestClaimSet::test_pending_while_any_claim_live, tests/test_retirement_claims.py::TestRegisterRefusal::test_dying_sid_refused_other_sids_proceed, tests/test_reset_channel_retirement.py::test_racing_fresh_registration_survives_reset, tests/test_reset_channel_retirement.py::test_sidless_entry_rederives_and_retires_materialized_session, tests/test_reset_channel_retirement.py::test_claim_released_when_the_body_raises]
     INV-MEM-021: [tests/test_cross_session_tools.py::test_tier_classifier_options, tests/test_cross_session_tools.py::test_resident_options, tests/test_cross_session_tools.py::test_restricted_webhook_options, tests/test_cross_session_tools.py::test_specialist_and_executor_options, tests/test_cross_session_tools.py::test_memory_writer_options]
     INV-MEM-031: [tests/test_transcript_confirmation.py::test_kill_between_reply_and_capture_keeps_the_transcript_unresolved, tests/test_transcript_confirmation.py::test_transcript_content_is_never_captured, tests/test_transcript_confirmation.py::test_an_unconfirmed_run_holds_its_directory, tests/test_transcript_confirmation.py::test_a_fresh_session_is_named_before_its_first_capture, tests/test_transcript_confirmation.py::test_a_retry_into_a_new_session_moves_the_row, tests/test_transcript_confirmation.py::test_cancelled_and_failed_turns_confirm, tests/test_transcript_confirmation.py::test_a_capture_that_cannot_spool_leaves_the_run_unconfirmed, tests/test_transcript_confirmation.py::test_ineligible_turns_register_nothing, tests/test_transcript_confirmation.py::test_the_capture_path_list_is_complete, tests/test_transcript_confirmation.py::test_every_run_kind_registers_before_its_first_capture, tests/test_transcript_retention.py::test_a_resident_transcript_lives_its_retention_after_it_can_no_longer_resume, tests/test_transcript_retention.py::test_an_unconfirmed_resident_run_keeps_its_transcript, tests/test_transcript_retention.py::test_a_transcript_with_no_registered_run_follows_retention, tests/test_transcript_retention.py::test_the_retention_variable_is_read_at_each_use, tests/test_memory_capture.py::test_append_during_a_drain_is_kept, tests/test_transcript_gate_uncertainty.py::test_a_resumed_resident_run_killed_before_streaming_keeps_its_transcript, tests/test_transcript_gate_uncertainty.py::test_a_failed_naming_keeps_the_resident_transcript, tests/test_transcript_gate_uncertainty.py::test_a_run_that_moved_to_a_session_it_could_not_name_keeps_it, tests/test_transcript_gate_uncertainty.py::test_a_held_session_keeps_its_pointer_and_goes_on_a_later_sweep, tests/test_transcript_retention.py::test_registration_never_waits_on_a_saturated_default_executor, tests/test_transcript_retention.py::test_detached_run_writes_never_take_a_turns_thread, tests/test_transcript_gate_uncertainty.py::test_no_run_of_the_session_starts_between_the_sweeps_check_and_delete, tests/test_transcript_confirmation.py::test_a_run_cancelled_during_its_registration_confirms_its_row]
+    INV-ENG-028: [tests/test_delegated_transcript_retention.py::test_a_delegated_transcript_survives_the_run, tests/test_delegated_transcript_retention.py::test_confirmation_follows_the_answers_capture, tests/test_delegated_transcript_retention.py::test_a_failed_request_capture_leaves_the_run_unconfirmed, tests/test_delegated_transcript_retention.py::test_a_spooled_answer_confirms_the_run, tests/test_delegated_transcript_retention.py::test_kill_before_the_result_leaves_the_run_unresolved, tests/test_delegated_transcript_retention.py::test_kill_before_registration_starts_no_cli, tests/test_delegated_transcript_retention.py::test_cancelled_before_result_confirms_without_an_answer, tests/test_delegated_transcript_retention.py::test_a_non_memory_run_registers_confirmed, tests/test_delegated_transcript_retention.py::test_retention_counts_from_the_run_end, tests/test_delegated_transcript_retention.py::test_only_the_named_session_is_deleted, tests/test_cross_session_tools.py::test_one_shot_launches_persist_no_session, tests/test_transcript_confirmation.py::test_every_run_kind_registers_before_its_first_capture, tests/test_delegated_transcript_retention.py::test_a_delegated_run_launches_in_the_folder_its_row_names, tests/test_delegated_transcript_retention.py::test_retention_of_an_older_row_means_the_next_turn_is_fresh]
 
 - doc: architecture/memory-capture.md
   summary: Capture — how each turn's words are made durable in the memory store as they happen, with the spool fallback, and which text is eligible at all — write-trust, a delegated answer's completeness, and the specialists whose output is kept out.
-  when_changing: what a turn, a delegation or an engagement turn captures, capture eligibility or write-trust, the spool, or what keeps a no-memory specialist's output out
+  when_changing: what a turn or a delegation captures, capture eligibility or write-trust, the spool, or what keeps a no-memory specialist's output out
   covers:
     - casa/rootfs/opt/casa/memory/capture.py
     - casa/rootfs/opt/casa/memory/eligibility.py
@@ -159,8 +162,8 @@
     INV-MEM-012: [tests/test_sensitivity.py::test_parse_tier_rejects_a_tier_word_inside_a_chatty_reply, tests/test_sensitivity.py::test_parse_tier_accepts_labeled_final_line_after_verbose_reply, tests/test_sensitivity.py::test_parse_tier_answer_line_is_the_literal_labeled_form_only, tests/test_sensitivity.py::test_parse_tier_conflicting_answer_lines_are_ambiguous, tests/test_sensitivity.py::test_parse_tier_agreeing_prior_answer_lines_parse, tests/test_tier_classifier.py::test_classify_chatty_reply_with_tier_words_defaults_private, tests/test_tier_classifier.py::test_classify_verbose_reply_with_labeled_final_line_parses, tests/test_tier_classifier.py::test_classify_word_plus_answer_line_parses, tests/test_tier_classifier.py::test_classify_conflicting_answer_lines_still_default]
 
 - doc: architecture/memory-wipe.md
-  summary: The operator-consented memory wipe — its three doors and the consent each demands, the intent and the app restart, the container-start step that erases exactly the registry, notification-only boot after a failed attempt, the courtesy line in the window before the restart, and why a job open at the wipe ends rather than resumes.
-  when_changing: wipe consent or its doors, the maintenance intent, the init-memory-maintenance oneshot or its place in the s6 graph, the wipe loop, notification-only boot, the setup-configs guard, or what a wipe does to an open job's session
+  summary: The operator-consented memory wipe — its three doors and the consent each demands, the intent and the app restart, the container-start step that erases exactly the registry, notification-only boot after a failed attempt, and the courtesy line in the window before the restart.
+  when_changing: wipe consent or its doors, the maintenance intent, the init-memory-maintenance oneshot or its place in the s6 graph, the wipe loop, notification-only boot, or the setup-configs guard
   covers:
     - casa/rootfs/opt/casa/memory/maintenance.py
     - casa/rootfs/opt/casa/supervisor_restart.py

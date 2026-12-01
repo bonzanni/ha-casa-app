@@ -44,7 +44,7 @@ echo of what Casa writes (`main_extra_args`: `--name`, `--replay-user-messages`)
 definition, `<role>-worker`, a background sub-agent with the session's own tools, model and
 skills; the tree hook and the compaction hook (`hooks.tree_matcher`,
 `hooks.main_compaction_matcher`); the long-session compaction window
-(`claude_runtime.long_session_env`, the one a job's session runs with, so the CLI compacts a
+(`claude_runtime.long_session_env`, so the CLI compacts a
 long conversation well before its model's whole window), whatever the role's
 `session.long_runs`; and, for its plugins, `CASA_SESSION_KIND=main`
 (`result_broker.broker_env`). A specialist's main is also granted `send_message` in code

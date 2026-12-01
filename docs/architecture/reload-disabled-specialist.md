@@ -8,7 +8,7 @@ last_reviewed: 2026-11-23
 
 ## Scope
 
-What a reload, an `agents` sweep or a boot does when it reads a specialist's `enabled: false`: the shared retirement every file-reading scope calls, the named steps it reports, and the close of the specialist's open conversations. The reload scopes, their locks and what reload cannot pick up are [`configuration.md`](configuration.md).
+What a reload, an `agents` sweep or a boot does when it reads a specialist's `enabled: false`: the shared retirement every file-reading scope calls and the named steps it reports. The reload scopes, their locks and what reload cannot pick up are [`configuration.md`](configuration.md).
 
 ## Mental model
 
@@ -38,24 +38,6 @@ when a scope reads it, not when it is written; and the agent scope's own swap wi
 which a flip between its load and its re-scan installs an agent the registry calls disabled
 until the next reload that reads the file or the registry. The personality maps refreshed
 alongside the delegation map are not among the five states named.
-
-A disable cannot be confirmed beforehand — no tool disables a specialist, and Casa notices
-only when a reload or a boot reads the file — so its conversations are closed when it takes
-effect: the retirement's `close_engagements` step finalizes each through the same funnel an
-uninstall uses (outcome `cancelled`; its end is logged and the engager notified).
-Enforced by that step in `reload.py::_teardown_disabled_specialist`, which every retiring
-scope reaches; by the `agents` sweep also admitting a disabled role that has open
-conversations but no runtime Agent — boot constructs none for a specialist, so before any
-sweep backfilled one it is neither live nor residual — under the same disabled re-check and
-the same role lock; and by `casa_core.py::_close_disabled_specialist_engagements`, the boot
-pass for a specialist disabled while Casa was down, placed after the channels start (a
-closure armed in this process is told live) and before background jobs resume,
-so a disabled specialist's job is never resumed — the pass hands the resume the
-conversations it failed to close, and the resume skips them. A failed close is told to the
-operator at once, because that conversation got no closing telling. Keyed on "read as disabled", never
-on "absent from the registry": a load failure is not a disable and closes nothing. The step
-awaits the funnel inline under the locks its caller holds; the funnel takes neither the
-reload lock nor the plugin-tools lock.
 
 ## Failure behavior
 
@@ -109,6 +91,5 @@ A new reload scope that reads agent files reaches the same retirement (INV-CFG-0
 
 **Related**
 - [`architecture/configuration.md`](../architecture/configuration.md)
-- [`architecture/engagement-finalization.md`](../architecture/engagement-finalization.md)
 - [`architecture/agent-taxonomy.md`](../architecture/agent-taxonomy.md)
 <!-- END SOURCEMAP -->

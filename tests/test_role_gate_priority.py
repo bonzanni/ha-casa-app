@@ -12,8 +12,8 @@ pytestmark = pytest.mark.asyncio
 
 
 class TestEffectiveCallerRolePriority:
-    async def test_origin_var_used_when_engagement_var_none(self):
-        """origin_var is the fallback when no engagement is bound."""
+    async def test_origin_role_used_when_no_execution_role(self):
+        """The origin's own role is used when no execution role is stamped."""
         from tools import _effective_caller_role
         import agent as agent_mod
 

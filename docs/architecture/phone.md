@@ -167,7 +167,7 @@ line is on, the transfer number, the line's own number, the models, the voice pe
 each class's grant in a sentence and the login's check, and sets a voice (a two-letter
 language, a voice name or `voice_` id, a short description), a model per role, or a grant.
 Both refuse below private clearance; a change and a transcript also need a direct turn in
-the operator's own chat outside any engagement (`tools._operator_chat_refusal`, the contact
+the operator's own chat (`tools._operator_chat_refusal`, the contact
 tools' guards); both answer `unavailable` while the line is off or its store is not open
 (`phone.service.active_store`). They are granted to the resident assistant alone, by its
 shipped `runtime.yaml` and `role.yaml`, and are in neither `SPECIALIST_CASA_TOOL_ALLOWLIST`

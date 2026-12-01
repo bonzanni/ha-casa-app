@@ -57,9 +57,7 @@ fields — so it cannot become a way around prior rotation for a real generation
 
 What it does not cover: the retained prior, which is preserved as it was and re-derived
 the same way by the rollback that restores it (INV-SPEC-012). Nor the operational files:
-the marker they carry is rewritten by the next reconcile pass, not by the load. Nor
-engagement resume: nothing here compares a suspended engagement's recorded epoch against
-the definition it resumes under.
+the marker they carry is rewritten by the next reconcile pass, not by the load.
 
 ## Failure behavior
 

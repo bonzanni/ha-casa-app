@@ -18,7 +18,7 @@ wins where they drift.
 
 **The manifest declares; the boot scripts project.** The service run script reads every
 key at container start and exports the startup environment; the setup one-shot handles the
-special cases — pruning removed keys' stored values, minting and persisting the webhook
+special cases — minting and persisting the webhook
 secret when none is configured, and exporting model parity values for config-sync. The
 Python configuration module does *not* read add-on options: its only environment use is
 generic placeholder substitution, and model options enter through the role-slot layer.
@@ -35,7 +35,7 @@ system covers repository and plugin configuration, not the manifest.
 
 **Every option read is "null"-normalized.** bashio returns the literal string "null" for a
 key absent from the stored options; every read in the run script guards that sentinel
-before exporting. One group exports conditionally — the Telegram API base, the webhook secret, the timezone, the contacts country, the phone options, the log level and the reap TTL
+before exporting. One group exports conditionally — the Telegram API base, the webhook secret, the timezone, the contacts country, the phone options and the log level
 are exported only when set to a real value (`PHONE_ENABLED` only when the option is on); the public URL is normalized the same way but
 always exported, empty when unset. The rest export unconditionally after normalization —
 empty (or the script-side fallback) when the key is deleted, never the "null" literal.
@@ -78,16 +78,16 @@ non-`https` origin leaves the authorization-callback facility unavailable, surfa
 `callback_base_url_invalid` on every otherwise-routable plugin. **A failed `op://`
 resolution** warns and leaves the raw reference in place, so the downstream credential is
 rejected rather than the boot. **An invalid timezone** warns and falls back to the
-default. **An invalid reap value** falls back to seven days. **The specialist rails** are
+default. **The specialist rails** are
 the exception to schema-only validation: concurrency is clamped to its range and a
 malformed cost threshold falls back to the default at runtime (the schema rejects it at
 input time) — the other options trust the schema and the operator.
 
 ## Extension points
 
-**Adding or removing an option** means editing `options:` and `schema:` together; a
-removal additionally appends the key to the deprecated-keys prune list in the setup
-script, or the stored value survives and Home Assistant warns forever. The coverage
+**Adding or removing an option** means editing `options:` and `schema:` together. Nothing
+prunes a removed option's stored value: it stays in the stored options, Home Assistant
+warns about it, and Casa ignores it, until it is cleaned by hand. The coverage
 ledger enumerates every key mechanically, so a new option that no document claims fails
 CI until this file (or a better home) takes it.
 

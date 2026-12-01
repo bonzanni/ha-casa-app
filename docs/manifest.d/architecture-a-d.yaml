@@ -1,6 +1,5 @@
-# Manifest shard (#367) — architecture documents A-D, except the background-jobs documents,
-# which have their own shard (#1215). Loaded with the root docs/manifest.yaml by
-# scripts/verify_docs.py; same entry format.
+# Manifest shard (#367) — architecture documents A-D. Loaded with the root
+# docs/manifest.yaml by scripts/verify_docs.py; same entry format.
 
 - doc: architecture/agent-lane.md
   summary: Each executing agent's one lane, queue and fault — who has a lane, what is a use of it, the queue of three in reservation order, the deadline a use waits under, and the fault that refuses every use until Casa restarts.
@@ -144,7 +143,7 @@
     - tests/test_scheduled_ask_user.py
     - tests/test_session_gate.py
     - tests/test_session_key_authority.py
-  related: [architecture/turn-loop.md, architecture/turn-faults.md, architecture/sdk-client-pool.md, architecture/configuration.md, architecture/engagements.md, architecture/jobs-and-delivery.md]
+  related: [architecture/turn-loop.md, architecture/turn-faults.md, architecture/sdk-client-pool.md, architecture/configuration.md, architecture/jobs-and-delivery.md]
   defines_invariants: [INV-CONC-001, INV-CONC-002, INV-CONC-003, INV-CONC-004, INV-CONC-006]
   invariant_tests:
     INV-CONC-001: [tests/test_bus.py::test_handlers_dispatch_concurrently, tests/test_bus.py::test_priority_ordering]
@@ -213,7 +212,7 @@
     - casa/rootfs/opt/casa/reload.py::_teardown_disabled_specialist
   tests:
     - tests/test_reload_disabled_specialist_scopes.py
-  related: [architecture/configuration.md, architecture/engagement-finalization.md, architecture/agent-taxonomy.md]
+  related: [architecture/configuration.md, architecture/agent-taxonomy.md]
   defines_invariants: [INV-CFG-012]
   invariant_tests:
     INV-CFG-012: [tests/test_reload_disabled_specialist_scopes.py::test_agents_sweep_retires_a_disabled_specialist_it_reports, tests/test_reload_disabled_specialist_scopes.py::test_policies_cascade_retires_instead_of_constructing, tests/test_reload_disabled_specialist_scopes.py::test_config_sync_inherits_the_agents_retirement, tests/test_reload_disabled_specialist_scopes.py::test_full_retires_once_and_never_constructs, tests/test_reload_disabled_specialist_scopes.py::test_triggers_unroutes_instead_of_registering, tests/test_reload_disabled_specialist_scopes.py::test_race_a_triggers_arm_reads_and_retires_under_the_role_lock, tests/test_reload_disabled_specialist_scopes.py::test_race_b_sweep_revalidates_under_the_role_lock_and_skips, tests/test_reload_disabled_specialist_scopes.py::test_failed_scheduled_ask_revoke_is_named_and_unroute_still_runs, tests/test_reload_disabled_specialist_scopes.py::test_failed_registry_rebuild_is_a_named_error_after_the_teardown]
@@ -253,25 +252,25 @@
     INV-JOB-017: [tests/test_delegation_chain_root_1160.py::test_three_hop_root_survives, tests/test_delegation_chain_root_1160.py::test_narration_launch_persists_root, tests/test_delegation_chain_root_1160.py::test_empty_or_missing_root_stays_empty, tests/test_delegation_chain_root_1160_regressions.py::test_ordinary_turn_after_narration_records_its_own_text, tests/test_delegation_chain_root_1160_regressions.py::test_invoke_context_cannot_choose_the_recorded_question]
 
 - doc: architecture/delegation.md
-  summary: How one agent addresses and launches another — the delegation ACL and aliases, the depth cap, and the agent-spawn cap.
-  when_changing: the delegation ACL or alias resolution, the delegates block, the delegation depth cap, or the agent-spawn cap
+  summary: How one agent addresses and launches another — the delegation ACL and aliases, the depth cap, the concurrency limit on delegations in flight, and the processes a delegated run leaves.
+  when_changing: the delegation ACL or alias resolution, the delegates block, the delegation depth cap, the delegation concurrency limit, or what a delegated run's teardown kills
   covers:
     - casa/rootfs/opt/casa/tools.py::delegate_to_agent
     - casa/rootfs/opt/casa/tools.py::_prelaunch
     - casa/rootfs/opt/casa/tools.py::_effective_delegation_depth
-    - casa/rootfs/opt/casa/tools.py::_is_agent_context
     - casa/rootfs/opt/casa/tools.py::_reap_bounded_tree
     - casa/rootfs/opt/casa/pinned_run.py::ProcessTree
     - casa/rootfs/opt/casa/specialist_limits.py::SpecialistLimiter
   tests:
-    - tests/test_delegate_to_agent.py::test_no_handoff_line_and_no_note
+    - tests/test_delegate_to_agent.py
+    - tests/test_delegate_to_agent_interactive.py
     - tests/test_bounded_run_processes.py
     - tests/test_delegation_acl.py
     - tests/test_delegates_block_live_names.py
-  related: [architecture/engagements.md, architecture/engagement-finalization.md, architecture/engagement-completion-gate.md, architecture/agent-taxonomy.md, architecture/engagement-transcript-reaping.md]
+  related: [architecture/agent-taxonomy.md]
   defines_invariants: [INV-ENG-004, INV-ENG-006, INV-ENG-007, INV-ENG-024]
   invariant_tests:
-    INV-ENG-004: [tests/test_delegation_context_wrapper.py::test_child_origin_extends_parent_with_execution_role, tests/test_delegate_to_agent.py::test_delegate_to_agent_depth_cap]
+    INV-ENG-004: [tests/test_delegation_context_wrapper.py::test_child_origin_extends_parent_with_execution_role, tests/test_delegate_to_agent.py::TestMergedRoleMap::test_delegate_to_agent_depth_cap]
     INV-ENG-006: [tests/test_delegation_acl.py::TestDelegationAliasResolution::test_undeclared_persona_name_still_denied, tests/test_delegation_acl.py::TestDelegationAliasResolution::test_ambiguous_persona_name_denied, tests/test_delegation_acl.py::TestDelegationAliasResolution::test_exact_role_id_wins_over_another_delegates_name, tests/test_voice_delegation_budget.py::TestConciergeVoiceHandoffPolicy::test_handoff_policy_applies_when_addressed_by_display_name]
     INV-ENG-007: [tests/test_delegates_block_live_names.py::test_per_role_reload_refreshes_a_live_agents_delegates_block, tests/test_delegates_block_live_names.py::TestRenderWithLiveNames::test_live_names_win_over_a_stale_construction_registry, tests/test_delegates_block_live_names.py::TestRenderWithLiveNames::test_live_names_decide_membership_not_the_stale_registry, tests/test_delegates_block_live_names.py::TestLiveAgentDirectory::test_none_when_the_role_map_is_empty, tests/test_delegation_context_wrapper.py::test_caller_name_follows_a_rename_without_a_full_restart, tests/test_reload_delegates_prompt_refresh.py::test_rename_drops_warm_clients_of_agents_that_declare_the_role, tests/test_reload_delegates_prompt_refresh.py::test_a_reload_that_changes_no_name_refreshes_nobody, tests/test_reload_delegates_prompt_refresh.py::test_refresh_is_scheduled_not_awaited_by_the_reload, tests/test_reload_delegates_prompt_refresh.py::test_policies_cascade_refreshes_the_role_map_it_changed]
     INV-ENG-024: [tests/test_bounded_run_processes.py::test_a_ceiling_kills_the_helper_a_plugin_server_started_after_the_session_began, tests/test_bounded_run_processes.py::test_an_outer_cancel_kills_the_helper_too, tests/test_bounded_run_processes.py::test_a_teardown_overrun_and_a_cli_ignoring_sigterm_still_end_every_process_through_a_recancel, tests/test_bounded_run_processes.py::test_a_nested_bounded_run_owns_its_own_tree_and_each_pins_only_its_own_cli, tests/test_bounded_run_processes.py::test_a_run_ended_while_its_client_is_still_being_entered_leaves_no_helper]

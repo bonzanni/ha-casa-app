@@ -295,7 +295,8 @@ PLUGIN_DOC = "architecture/plugin-triggers.md"
 RESIDENT_SCHEMA_PASSAGES = [
     "v2 forbids a webhook `path` (the wildcard route provides it), while legacy "
     "v1 required one",
-    "a scheduled trigger takes exactly one of an inline prompt, a prompt file or a plugin job",
+    "an `interval` or `cron` trigger takes exactly one of an inline prompt or a prompt file, "
+    "and a `date` trigger takes its text inline only (`prompt`)",
 ]
 
 TRIGGER_CONSENT_MODULE = "casa/rootfs/opt/casa/trigger_consent.py"
@@ -383,16 +384,11 @@ def test_trigger_consent_ownership_agrees_with_plugin_triggers():
     assert routed == [TRIGGER_CONSENT_OWNER]
 
 
-# #687. The reload/launch explanation in `architecture/engagement-launch-detach.md`
-# and `architecture/sdk-client-pool.md` answers an investigation: why an `in_casa`
-# engagement turn appeared to end seconds after a mid-task reload. Three of its
-# claims are the ones a future edit could drop or reverse while the paragraph
-# still reads well, and each is the load-bearing half of the answer — that a
-# job's first turn runs in its own session AFTER the launching tool call has
-# answered, never inside the launching resident's turn; that the pool drain
-# timeout is a caller-overridable DEFAULT rather than a fixed number; and that
-# the benign completion is eliminated FIRST before an ended session is
-# attributed to a reload at all.
+# #687. The reload explanation in `architecture/sdk-client-pool.md` answers an
+# investigation: why a turn appeared to end seconds after a mid-task reload. Its
+# claim that the pool drain timeout is a caller-overridable DEFAULT rather than a
+# fixed number is the one a future edit could drop or reverse while the paragraph
+# still reads well.
 #
 # WHY EXACT CLAUSES rather than a wording-tolerant matcher. The tolerant shape
 # was built first — bounded-gap token-order regexes over the normalized
@@ -420,26 +416,10 @@ def test_trigger_consent_ownership_agrees_with_plugin_triggers():
 # reviewer — and it is the opposite failure from the silent one above.
 RELOAD_LAUNCH_CLAIMS = [
     (
-        # The job's first turn runs after the launching call has answered, in
-        # the session the launch opened — never inside the launching
-        # resident's own tool call, where a reload could cut it.
-        "first-turn-runs-in-the-session-reader-after-pending",
-        "architecture/engagement-launch-detach.md",
-        "The job's first turn runs in its session's reader, on the job's own "
-        "client, after the launching tool call has already answered "
-        "`pending`",
-    ),
-    (
         "drain-timeout-is-a-caller-overridable-default",
         "architecture/sdk-client-pool.md",
         "each entry's lock is awaited up to a drain timeout — a default the "
         "caller may override",
-    ),
-    (
-        "benign-case-eliminated-before-blaming-a-reload",
-        "architecture/engagement-launch-detach.md",
-        "Before attributing an ended session to a reload at all, eliminate the "
-        "benign case first",
     ),
 ]
 
@@ -458,9 +438,9 @@ def _text_corpus():
 
 
 def test_reload_launch_explanation_keeps_its_reviewed_claims():
-    """#687: three reviewed claims of the reload/launch explanation are each
-    present exactly once across the manifested text corpus, in the document
-    that must carry it.
+    """#687: the reviewed claim of the reload explanation is present exactly
+    once across the manifested text corpus, in the document that must carry
+    it.
 
     What this pins is DECLARED and narrow: presence, uniqueness and ownership
     of three exact affirmative clauses. It does not claim the paragraph is
@@ -473,14 +453,12 @@ def test_reload_launch_explanation_keeps_its_reviewed_claims():
     reworded (total 0), the claim copied elsewhere (total 2), and the claim
     moved off the document a reader is routed to (the wrong owner).
 
-    Red case demonstrated at 51e8a64f, the pre-fix parent: none of the three
-    clauses exists anywhere in the corpus, so every marker counts 0 and each
-    assertion fails on its own.
+    Red case demonstrated at 51e8a64f, the pre-fix parent: the clause exists
+    nowhere in the corpus, so the marker counts 0.
 
-    Mutation-checked separately, each with the other two left intact: a
-    polarity reversal of each clause fails that marker alone; copying one
-    clause into another manifested document fails that marker alone on the
-    total; moving one clause fails that marker alone on the owner.
+    Mutation-checked: a polarity reversal of the clause fails; copying it into
+    another manifested document fails on the total; moving it fails on the
+    owner.
     """
     corpus = _text_corpus()
     normalized = {doc: _normalized((DOCS / doc).read_text()) for doc in corpus}
@@ -790,7 +768,7 @@ def test_turn_limit_stop_and_turn_conduct_are_separate():
         "share",
         "Where the line goes is decided by the server-stamped origin route",
         "The assistant's limit is `tools.max_turns` in its `runtime.yaml`, 80",
-        "What it does not cover: a delegated or job turn's limit",
+        "What it does not cover: a delegated turn's limit",
     ):
         total = sum(text.count(lead) for text in texts.values())
         owned = texts[owner].count(lead)
@@ -893,9 +871,16 @@ PLUGIN_SHARD_RANGES = {
 # document (#1670): INV-EV-002 and INV-EV-004 with their bindings, the fold,
 # nudge and orphan-GC anchors, the attempts module's anchors and its test
 # file went to the plugin-event-spool row, which the row now names as related.
+# The plugin-authorization row was re-pinned when background jobs were removed:
+# its `when_changing` no longer names what a finished engagement does to its
+# challenges, and its related list no longer names the deleted
+# engagement-finalization document, and its INV-PLUG-004 bindings name the
+# test classes their methods live in. The plugin-access-profiles row was
+# re-pinned at the same time: its related list no longer names the deleted
+# background-jobs document.
 PLUGIN_SHARD_ROW_DIGESTS = {
     "architecture/plugin-authorization.md":
-        "0a230d7eade4a852c3baac42f1217abee7cc81119b9ec366f578f34a727cdab6",
+        "640085f28e9f21bfda154b8c708ab5b6075727a24beac7c4a9ecbbfd6b95d149",
     "architecture/plugin-delivered-files.md":
         "06be628ad8c9cd6134135f26b8eb4c8e5934a528e1946133b419997878f9328e",
     "architecture/plugin-delivered-slots.md":
@@ -903,7 +888,7 @@ PLUGIN_SHARD_ROW_DIGESTS = {
     "architecture/plugin-events.md":
         "e6b2cf59c2df3b6de7969ff434b59d62959461b5f972fcf88dc5ad8ea4698fd2",
     "architecture/plugin-access-profiles.md":
-        "e1040ab7f0c4adddac0e3696d0e1425854a5d014512e2a80e682155e1fa524e8",
+        "07f88e44001c29f2ccfb7ee886c608199ecc90bfadc335c7a48327429ca926ab",
     "architecture/plugin-handoff.md":
         "83914c68bf237085ef09f7ff8937b9bbf9dac214c3a769b40e7308850975a4f2",
     "architecture/plugin-health.md":

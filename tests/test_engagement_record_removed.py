@@ -1,19 +1,21 @@
 """The record of jobs and conversations is gone.
 
 Nothing in the image names it, and what an older install left behind under
-``/data`` (``engagements.json``, ``job-inbox/``, ``job-pads/``) is neither read
-nor removed by a start: the steps that walk ``/data`` at boot leave those
-paths byte for byte and mode for mode as they found them, and a fresh install
-gets none of them. A memory store that still holds rows written under the
+``/data`` (``engagements.json``, ``engagements/``, ``job-inbox/``, ``job-pads/``)
+is neither read nor removed by a start: the steps that walk ``/data`` at boot
+open none of those paths and leave them byte for byte and mode for mode as they
+found them, and a fresh install gets none of them. A memory store that still holds rows written under the
 retired run kind keeps working.
 """
 from __future__ import annotations
 
 import collections
+import contextlib
 import json
 import os
 import sqlite3
 import stat
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -80,27 +82,116 @@ def _snapshot(root: Path) -> dict:
 
 
 ARTIFACT = "a" * 64
+STALE = "b" * 64
+
+
+ENGAGEMENT_ID = "e1" * 16
 
 
 def _leave_behind(data: Path) -> None:
-    """What a release that still ran jobs wrote under ``/data``."""
+    """What a release that still ran jobs wrote under ``/data``: a record row
+    with every field the previous version's writer put in it (its Telegram
+    origin carrying its bot), and the three folders."""
     record = data / "engagements.json"
     record.write_text(json.dumps([{
-        "id": "e1" * 16, "kind": "specialist", "role_or_type": "finance",
-        "driver": "in_casa", "status": "active", "task": "Sort the invoices",
-        "origin": {"channel": "telegram", "chat_id": "42"},
-        "plugin_artifacts": [{"name": "probe", "artifact_id": ARTIFACT}]}]))
+        "id": ENGAGEMENT_ID, "kind": "specialist", "role_or_type": "finance",
+        "driver": "in_casa", "status": "active", "started_at": 1_790_000_000.0,
+        "last_user_turn_ts": 1_790_000_100.0, "completed_at": None,
+        "sdk_session_id": "0b7c5c8e-6f1a-4b8e-9d1e-2f6a7b8c9d0e",
+        "origin": {"channel": "telegram", "chat_id": "42", "user_id": "42",
+                   "role": "assistant", "cid": "c1", "_tg_bot": 111,
+                   "job": {"name": "probe:sort", "started_by": "operator"}},
+        "task": "Sort the invoices", "tools_allowed": [],
+        "permission_mode": "acceptEdits",
+        "plugin_artifacts": [{"name": "probe", "artifact_id": ARTIFACT,
+                              "path": f"/config/plugins/store/probe/{ARTIFACT}"}],
+        "context_rebuild_pending": False, "terminal_notification_pending": False,
+        "transcripts_reaped": False, "dm_posts": [[111, 42, 7]], "ui_posts": [],
+        "questions": {}, "executor": "finance",
+        "requester": {"role": "assistant", "route": {"_tg_bot": 111}},
+        "delivery": [111, 42, None]}]))
     os.chmod(record, 0o644)
-    for folder, name, body in (("job-inbox", "e1.json", b'[{"text": "and the rest"}]'),
-                               ("job-pads", "e1.pad", b'["## brief", "Sort the invoices"]')):
+    work = data / "engagements" / ENGAGEMENT_ID / "plugin-job"
+    work.mkdir(parents=True)
+    (work / "notes.txt").write_bytes(b"page text the job kept")
+    os.chmod(work / "notes.txt", 0o644)
+    for folder, name, body in (("job-inbox", f"{ENGAGEMENT_ID}.json", b'[{"text": "and the rest"}]'),
+                               ("job-pads", f"{ENGAGEMENT_ID}.pad", b'["## brief", "Sort the invoices"]')):
         (data / folder).mkdir()
         (data / folder / name).write_bytes(body)
         os.chmod(data / folder / name, 0o644)
         os.chmod(data / folder, 0o755)
 
 
+#: What the audit hook records while a start's steps run; ``None`` when idle.
+_opened: "list[str] | None" = None
+
+#: The four names an older install left under ``/data``.
+OLD_NAMES = ("engagements.json", "engagements", "job-inbox", "job-pads")
+
+
+def _fd_path(fd: int) -> "str | None":
+    try:
+        return os.readlink(f"/proc/self/fd/{fd}")
+    except OSError:
+        return None
+
+
+def _audit(event: str, args: tuple) -> None:
+    if _opened is None or event not in ("open", "os.listdir", "os.scandir"):
+        return
+    path = args[0] if args else None
+    if isinstance(path, bytes):
+        path = os.fsdecode(path)
+    if isinstance(path, int):                  # an fd-based listing: its directory
+        path = _fd_path(path)
+    if isinstance(path, (str, os.PathLike)):
+        # resolved now, against the working directory of this moment; an open
+        # relative to a directory descriptor is also resolved against that
+        # directory by _resolving_os_open
+        _opened.append(os.path.abspath(os.fspath(path)))
+
+
+sys.addaudithook(_audit)
+
+
+def _resolving_os_open(real):
+    """``os.open`` that also records a descriptor-relative open resolved
+    against its directory."""
+    def wrapped(path, flags, mode=0o777, *, dir_fd=None):
+        if _opened is not None and dir_fd is not None:
+            base = _fd_path(dir_fd)
+            if base is not None:
+                _opened.append(os.path.normpath(
+                    os.path.join(base, os.fsdecode(os.fspath(path)))))
+        return real(path, flags, mode, dir_fd=dir_fd)
+    return wrapped
+
+
+@contextlib.contextmanager
+def _recording_opens(monkeypatch):
+    """Every path opened or listed while the block runs, as an absolute path."""
+    global _opened
+    monkeypatch.setattr(os, "open", _resolving_os_open(os.open))
+    _opened = []
+    try:
+        yield _opened
+    finally:
+        _opened = None
+
+
+def _touching(opened: list, data: Path) -> list:
+    """The recorded paths that are, or are under, one of the four leftovers of
+    the two monitored roots: the fixture's data directory and ``/data``."""
+    old = [os.path.join(root, name)
+           for root in (os.path.abspath(data), "/data") for name in OLD_NAMES]
+    return sorted({p for p in opened
+                   if any(p == o or p.startswith(o + os.sep) for o in old)})
+
+
 @pytest.mark.parametrize("install", ["fresh", "upgraded"])
-def test_a_start_neither_reads_nor_removes_what_an_older_install_left(tmp_path, install):
+def test_a_start_neither_reads_nor_removes_what_an_older_install_left(
+        tmp_path, monkeypatch, install):
     root = tmp_path / "root"
     data = root / "data"
     data.mkdir(parents=True)
@@ -108,22 +199,36 @@ def test_a_start_neither_reads_nor_removes_what_an_older_install_left(tmp_path, 
         _leave_behind(data)
     before = _snapshot(data)
 
-    # the steps of a start that walk /data and the stores
-    report = private_state.enforce(root=str(root))
-    assert report.credential_failures == [] and report.skipped_symlinks == []
-    assert maintenance.run(root=str(root)) == "none"
     paths = store_gc.Paths(
         registry=root / "config" / "plugins" / "registry.json",
         plugin_store=root / "config" / "plugins" / "store",
         specialists_dir=root / "config" / "specialists",
         ledger=root / "config" / "plugins" / ".store-gc.json")
     (paths.plugin_store / "probe" / ARTIFACT).mkdir(parents=True)
+    # an artifact whose wait is over, holding a folder of its own that bears
+    # one of the leftovers' names: removing it touches nothing under /data
+    stale = paths.plugin_store / "probe" / STALE / "job-pads"
+    stale.mkdir(parents=True)
+    (stale / "notes.pad").write_bytes(b"[]")
     paths.specialist_store.mkdir(parents=True)
     paths.registry.write_text(json.dumps({"plugins": []}))
-    removed = store_gc.run_boot_sweep(
-        registry_valid=True, reconcile_ok=True, paths=paths, now=1_800_000_000.0)
+    now = 1_800_000_000.0
+    paths.ledger.write_text(json.dumps({
+        "plugins": {STALE: now - 31 * 86400}, "specialists": {},
+        "last_observed": now - 60}))
 
-    assert removed == {"plugins": [], "specialists": []}
+    # the steps of a start that walk /data and the stores
+    with _recording_opens(monkeypatch) as opened:
+        report = private_state.enforce(root=str(root))
+        maintained = maintenance.run(root=str(root))
+        removed = store_gc.run_boot_sweep(
+            registry_valid=True, reconcile_ok=True, paths=paths, now=now)
+
+    assert report.credential_failures == [] and report.skipped_symlinks == []
+    assert maintained == "none"
+    assert removed == {"plugins": [STALE], "specialists": []}
+    assert opened, "the audit hook recorded nothing: the steps were not observed"
+    assert _touching(opened, data) == []
     assert _snapshot(data) == before
     if install == "fresh":
         assert not any((data / name.strip("/")).exists() for name in LEFT_BEHIND)

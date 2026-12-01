@@ -1,8 +1,8 @@
 # Manifest shard: the scratchpad document (born in its own shard: the S shard stands just under
 # the index ceiling).
 - doc: architecture/scratchpad.md
-  summary: The scratchpad tool of a delegated client and of a background job's session — whose pad it reaches, when a pad goes, a job pad's file, its plain line operations and the bound on its replies.
-  when_changing: the scratchpad tool, the casa-pad server, the pad broker route a plugin's code fills and reads it through, a pad's brief, what a delegated client's or a job's system prompt is told about its pad, a job pad's file, what a job is told of its pad after a compaction, or when a pad is moved or deleted
+  summary: The scratchpad tool of a delegated client — whose pad it reaches, when a pad goes, its plain line operations and the bound on its replies.
+  when_changing: the scratchpad tool, the casa-pad server, the pad broker route a plugin's code fills and reads it through, a pad's brief, what a delegated client's system prompt is told about its pad, or when a pad is moved or deleted
   covers:
     - casa/rootfs/opt/casa/specialist_session.py
     - casa/rootfs/opt/casa/scratchpad.py
@@ -14,7 +14,7 @@
     - tests/test_scratchpad_lifetime.py
     - tests/test_scratchpad_route.py
     - tests/test_specialist_session.py
-  related: [architecture/background-job-session.md, architecture/plugin-operator-calls.md, architecture/delegation.md, architecture/plugin-continuations.md, architecture/mcp-and-tools.md, architecture/tools-interface.md, architecture/stored-call-buttons.md, architecture/persistent-state.md]
+  related: [architecture/plugin-operator-calls.md, architecture/delegation.md, architecture/plugin-continuations.md, architecture/mcp-and-tools.md, architecture/tools-interface.md, architecture/stored-call-buttons.md, architecture/persistent-state.md]
   defines_invariants: [INV-PAD-001, INV-PAD-002, INV-PAD-003, INV-PAD-004, INV-PAD-005, INV-PAD-006, INV-PAD-007, INV-PAD-008, INV-PAD-009]
   invariant_tests:
     INV-PAD-001: [tests/test_scratchpad.py::test_no_argument_selects_a_pad, tests/test_scratchpad.py::test_a_clients_pad_is_the_key_it_was_built_with, tests/test_scratchpad.py::test_two_clients_have_two_pads, tests/test_scratchpad_lifetime.py::test_a_delegated_client_holds_a_pad_under_its_own_session, tests/test_scratchpad_lifetime.py::test_two_delegated_runs_have_two_pads, tests/test_scratchpad_lifetime.py::test_a_resumed_turn_reads_its_requests_pad, tests/test_scratchpad_lifetime.py::test_a_relay_turn_never_sees_the_workers_pad]

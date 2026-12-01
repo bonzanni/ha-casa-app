@@ -27,7 +27,7 @@ recover something there, check the whitelist first.
 
 **Not everything a turn keeps is state.** A delegated run's [scratchpad](scratchpad.md) is memory
 alone: no file, no inventory entry, no corrupt-file policy, and every such pad is gone after a
-restart. A background job's pad is the exception, below.
+restart.
 
 **A missing file is usually a valid empty state, not an error.** Most loaders treat absence
 as "nothing yet" and carry on. That is why a fresh install and a wiped state directory both
@@ -50,12 +50,12 @@ write. Some repair paths — including one that rewrites a corrupt file — are 
 non-atomic.
 
 **Some state is produced by things this application does not control.** Plugin outbox
-directories and a plugin job's working folder receive content from child processes and
+directories receive content from child processes and
 plugins. There is no
 closed inventory of what appears there.
 
 **A stored Telegram message names its bot.** Every record that keeps a Telegram message —
-a job's posts, a scheduled question, a stored confirmation's card, the job journal's notice —
+a task's posts, a scheduled question, a stored confirmation's card —
 stores its address as `[bot_id, chat_id, message_id]`, and every stored Telegram origin or
 delegation row keeps its route (`_tg_bot`). Those loaders are strict: an entry without its bot
 is refused and logged, and the rest of the file loads. State written without the bot is not
@@ -77,19 +77,6 @@ relocates the tree. An hourly sweep deletes a file seven days after the time in 
 removes anything that does not follow the layout, and reclaims a publication a crash left
 half-done after an hour; it never deletes for space, so a full folder refuses the next
 publication instead. Its contract is [`plugin-handoff.md`](plugin-handoff.md).
-
-**A background job's unread operator messages have a file each.** `/data/job-inbox/<id>.json`
-(0700 directory, in the private-state inventory) holds the operator messages handed to one job
-until its session has read them, or until they were told as lost; the file goes with the job,
-and boot settles one a crash left behind. Its contract is
-[`background-job-message-journal.md`](background-job-message-journal.md).
-
-**A background job's scratchpad has a file too.** `/data/job-pads/<id>.pad` (0600, in a 0700
-directory in the private-state inventory) holds the job's notes as one JSON list of lines,
-rewritten atomically on every change; a resume loads it. An unreadable or invalid file is logged,
-left in place and read as an empty pad, which the next change overwrites. The file goes when the
-job ends, and boot removes one whose job is unknown or durably ended. Its contract is
-[`scratchpad.md`](scratchpad.md).
 
 **Memory has a directory of its own, and a registry of everywhere else it lives.**
 `/data/memory/` (0700, in the private-state inventory) holds `memory.db`, a SQLite store in
@@ -180,16 +167,10 @@ without the same protection.
 
 This is the pattern that keeps a process from believing something that was never persisted.
 The job registry is the genuine example: it builds a detached candidate snapshot, writes it,
-and only then assigns it to live memory. The engagement registry's *strict* terminal
-transition achieves a related guarantee by the opposite means — it mutates the shared record
-provisionally, writes, and rolls the mutation back on failure — so a lock-free reader can
-observe the provisional state during the write there; what is guaranteed is restoration, not
-disk-first visibility.
+and only then assigns it to live memory.
 
-What it does not cover: the pattern is opt-in per write path, and the engagement registry's
-legacy direct status mutators write their tombstone non-strictly — a failed write there is
-swallowed with a warning, leaving memory terminal while disk is not. Where disk-leads
-matters, check which of the three shapes the path you are on actually has.
+What it does not cover: the pattern is opt-in per write path. Where disk-leads matters,
+check which shape the path you are on actually has.
 
 **INV-STATE-005**: Private runtime state has one declared inventory of paths and modes, and is repaired to it once on every boot, from `casa_core.main()` before any channel starts.
 
@@ -229,14 +210,11 @@ and the much shorter `WEBHOOK_SESSION_TTL_DAYS` (default 1). And a boot-time pur
 unconditionally, so webhook conversation continuity deliberately does not survive a
 restart even though the registry file does.
 
-**Engagement transcripts are reaped by the engagement's record, not by a pointer.** Once an
-`in_casa` engagement's terminal status is on disk and the retention has passed, a separate
-pass deletes the CLI sessions that record names
-(`architecture/engagement-transcript-reaping.md`), and a delegated session goes by its run's
-row (INV-ENG-028, `architecture/engagement-transcript-reaping.md`); sessions nothing names are not touched.
+**A delegated session is deleted by its run's row, not by a pointer** (INV-ENG-028,
+[`memory-lifecycle.md`](memory-lifecycle.md)); sessions nothing names are not touched.
 
 An entry also records the digest of the structural prompt surface the session was
-created with — the delegates and background jobs the agent could reach at
+created with — the delegates the agent could reach at
 that moment, and for the butler the names of the Home Assistant tools the facade had
 published, the read clearance the session was created for when it is not `private`, and a
 role's main's rules and list of colleagues. It
@@ -311,7 +289,6 @@ the code writes.
 
 **Related**
 - [`architecture/configuration.md`](../architecture/configuration.md)
-- [`architecture/engagements.md`](../architecture/engagements.md)
 - [`architecture/memory.md`](../architecture/memory.md)
 - [`architecture/memory-store.md`](../architecture/memory-store.md)
 <!-- END SOURCEMAP -->

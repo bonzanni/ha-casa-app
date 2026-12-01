@@ -56,7 +56,7 @@ then reaches the assistant. The accepted labels are documentation, not runtime t
 
 **The assistant chooses; code never searches on its own.** `connect_login`, granted to the
 resident assistant alone, refuses unless the turn reads at private clearance and is a direct
-turn in the operator's own chat outside any engagement (the contact tools' guards). Without
+turn in the operator's own chat (the contact tools' guards). Without
 `item` it answers `connected`, or `not_connected` with the problem and the candidates:
 `logins.candidates`, the items whose title contains one of the login's search terms
 (`icloud` or `apple`; `openai`), at most five items tried in all (an item whose document

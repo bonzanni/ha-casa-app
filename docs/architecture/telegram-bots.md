@@ -41,8 +41,7 @@ three rules, and then calls that endpoint's own method:
 An agent's own bot ([`own-voice-lifecycle.md`](own-voice-lifecycle.md)) is an endpoint the own-chat lifecycle adds
 and removes while Casa runs: `add_agent_endpoint` registers it by bot id before its role is
 known, `set_endpoint_role` binds or releases the role (Casa's endpoint keeps its own), and
-`remove_endpoint` forgets a stopped one. A job's posts are address-bound to the job's
-delivery (`_job_endpoint`), decided at its birth; a job with no delivery posts nothing. Each
+`remove_endpoint` forgets a stopped one. Each
 endpoint states the update types it asks Telegram for on every `setWebhook` and `getUpdates`:
 Casa's bot adds `managed_bot` to `message` and `callback_query`, an agent's own bot
 `guest_message`, and both ask for `stopped_message_generation`, the Stop on a reply's draft
@@ -66,11 +65,11 @@ returns its usual callable from `create_on_token`, exactly as a lone channel doe
 
 **A route is decided once, where the turn is born.** An inbound update gets the id of the
 endpoint it arrived on. A turn born with no parent (a trigger, a reminder, `/invoke`, a voice
-turn, a webhook turn, a scheduled job's launch) asks `TelegramTransport.route_for(role)`: the
+turn, a webhook turn) asks `TelegramTransport.route_for(role)`: the
 bot of the endpoint bound to that role, else Casa's route. A plugin-setup turn is Casa's own
 conversation and is born on Casa's bot. From then on the route is copied, never re-derived:
 `provenance.carry_route` spreads it into every derived origin, context and record, and it is
-persisted with engagement origins, plugin bindings and the delegation row's `route`. A
+persisted with plugin bindings and the delegation row's `route`. A
 derivation whose source had no route has none either, and fails at delivery with
 `RouteMissing` rather than being given a guessed bot. Binding a role to another bot later does
 not move a turn already born.
@@ -87,13 +86,12 @@ when the id or the digest changed. A write failure is logged and only costs the 
 head start.
 
 **Identities that two bots could produce equal carry the bot.** A chat lane of the verdict
-broker (`dm`, `authz`, `ask`, `proposal`), a chat's notes, the job post indexes, a
+broker (`dm`, `authz`, `ask`, `proposal`), a chat's notes, the task post indexes, a
 scheduled question's record, a plugin request's dedupe key, a stop in flight, a delivery key, a
-run reference, the operator's words recorded for a plugin, the run card and the journal's
-notice address, and the memory key of an operator message (`occurrence.message_key(channel,
+run reference, the operator's words recorded for a plugin, the run card, and the memory key of an operator message (`occurrence.message_key(channel,
 bot, chat, message)`). So `/new` on one bot cancels only that bot's lanes, a typed reply
 retires only that bot's pending question, and a reply to message 5 on one bot never reaches a
-job that posted message 5 on another.
+task that posted message 5 on another.
 
 **An answer replies only to a message of its own bot, in its own chat.** Two reserved context
 keys hold addresses: `_tg_request`, the operator's own message, stamped by the receiving
@@ -112,7 +110,7 @@ lives on the answer's own text, so Casa's other sends under the same context sta
 
 **Persisted shapes are strict.** A stored record or key that should carry its bot and does not
 (a post written as a bare message id, a scheduled question without `bot_id`, a delivery key
-without a bot, a Telegram engagement origin or delegation row without a valid route) is refused
+without a bot, a Telegram delegation row without a valid route) is refused
 at load and logged, never assigned to some bot. Earlier state written without the bot is not
 read; there is no conversion inside Casa.
 
@@ -129,9 +127,7 @@ persisted id takes updates on its route even before it is ready.
 **INV-TG-017**: Every outbound Telegram call through the transport resolves to exactly one endpoint — the bot of the address it names, the route its context carries, or Casa's endpoint for Casa's own cards — and a context with no route raises `RouteMissing`, a malformed route or address raises `AddressError`, and a bot with no endpoint raises `EndpointUnavailable`, with no call on any other endpoint.
 
 Enforced in `TelegramTransport.endpoint`, `endpoint_for_route` and `casa_endpoint`, which every
-route-bound reply method and every job post method goes through, and in the keyboard
-retirement, which edits each post through the bot that posted it and leaves the keyboards of a
-bot with no endpoint as they are.
+route-bound reply method goes through.
 
 What it does not cover: a send made with a raw bot outside the transport, of which one is
 deliberate: the pre-boot maintenance line (`memory/maintenance.send_operator_line`) runs before
@@ -140,20 +136,19 @@ any channel exists and posts with Casa's token.
 **INV-TG-018**: A turn's route is set where the turn is born — the receiving endpoint's bot for an inbound update, `route_for(role)` for a turn with no parent — and every derived origin, context or stored record carries that same value, so a later change of which bot serves the role does not move it.
 
 Enforced by the stamping at each ingress, by `carry_route` at each derivation, and by the
-persisted `_tg_bot` on engagement origins and binding origins and the `route` of a delegation
+persisted `_tg_bot` on binding origins and the `route` of a delegation
 row, which `specialist_registry.origin_from_job` returns unchanged at the boot replay.
 
 What it does not cover: a derivation that never copied its source's route. It has none and
 fails at delivery with `RouteMissing`; nothing finds that before the send.
 Nor is the route where a task's posts go: that is the task's delivery, decided once at its birth
-([`own-voice.md`](own-voice.md)). A job of an agent behind the resident carries its route and has
-no delivery, so its lines are not posted anywhere.
+([`own-voice.md`](own-voice.md)).
 
 **INV-TG-019**: A stored Telegram message is addressed by bot, chat and message, and an address, a lane scope or a memory key refuses a bot that is not an integer bot id; a stored record or key that lacks its bot is refused at load and logged, and the rest of the file still loads.
 
-Enforced in `TgAddress`, `scope`, `occurrence.message_key` and `engagement_key`, and in the
-strict loaders of the engagement registry, the delegation registry, the scheduled questions,
-the plugin delivery keys, the stored confirmations, the bindings and the job journal.
+Enforced in `TgAddress`, `scope` and `occurrence.message_key`, and in the
+strict loaders of the delegation registry, the scheduled questions,
+the plugin delivery keys, the stored confirmations and the bindings.
 
 What it does not cover: state written by an earlier version without the bot. It is refused
 like any other malformed entry, not converted.
@@ -188,7 +183,7 @@ answering as when its post fails before it touches a store.
 
 What it does not cover: a message sent in that window. It is reported not delivered, as it was
 with one channel, and is not queued for later.
-A task's own posts — its start line, progress, job lines — follow its delivery, decided once at
+A task's own posts — its start line, its answer — follow its delivery, decided once at
 its birth ([`own-voice.md`](own-voice.md), INV-OWN-002); a resident task born before Casa's bot
 has an id gets none, so they are never posted.
 
@@ -196,9 +191,7 @@ has an id gets none, so they are never posted.
 
 - **No route in a delivery context**: `RouteMissing`, naming the call site. No endpoint is
   called.
-- **A route or address naming a bot with no endpoint**: `EndpointUnavailable`. A job keyboard
-  on such a bot keeps its buttons (a tap on one reads the terminal record); the boot pass logs
-  it and goes on.
+- **A route or address naming a bot with no endpoint**: `EndpointUnavailable`.
 - **An endpoint read for its id before it has one** (`EndpointNotReady`): only a writer that
   must form an identity before it posts meets it — a broker registration, a grant identity, a
   scheduled question's record, a plugin key — and each returns the outcome the site gives when

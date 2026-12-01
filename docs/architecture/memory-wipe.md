@@ -23,7 +23,7 @@ intent and asks the Supervisor to restart the app; the wipe itself runs in
 `init-memory-maintenance`, an s6-rc oneshot that starts before every service that can read
 or write memory. `casa-main` never runs it. It erases every row of the registry: `memory.db`
 whole, the capture spool, the search index, local exports, every SDK
-transcript of every role and engagement, the session pointers and the explanation records.
+transcript of every role, the session pointers and the explanation records.
 Reminders, triggers, files, settings and prompts,
 pending tasks, plugin data and logs stay; a kept item can still mention something erased.
 
@@ -59,10 +59,9 @@ is pending. The doors' check-then-write of the intent is serialized, so two cons
 once cannot overwrite each other.
 
 **The window before the restart has no admission guarantee.** Nothing is refused, drained
-or fenced: turns, reminders, triggers, jobs, delegations and engagements run as usual, and
+or fenced: turns, reminders, triggers and delegations run as usual, and
 whatever they write to memory is erased at the next container start. One courtesy check
-remains: once the restart is requested, an operator message on the DM path or a reply into
-a job gets "Restarting to wipe memory — send it again in a minute." and no
+remains: once the restart is requested, an operator message on the DM path gets "Restarting to wipe memory — send it again in a minute." and no
 turn, for at most five minutes. The Supervisor answers a restart only after it has stopped
 the container, so the request is sent detached: the door answers at once (the terminal
 door included) and the in-process flag is set when the request is sent. If the
@@ -118,24 +117,7 @@ so a real directory stays where it is for the next step to delete. No other ones
 any program one runs, touches a registry path's content.
 
 **After the restart.** Session pointers are empty, so every resident conversation starts
-fresh. A background job does not continue. It is one long session, the CLI resumes that
-session from its transcript, and the wipe deleted the transcript, so the step itself sets
-`context_rebuild_pending` on every active or idle engagement record, with or without a
-session id yet. The driver refuses to resume a record so marked
-(`casa/rootfs/opt/casa/drivers/in_casa_driver.py::InCasaDriver.resume`), and the in-process
-tool fence refuses its tool calls (`casa/rootfs/opt/casa/tools.py::_engagement_rebuild_fence`).
-What the operator sees depends on what the job was doing:
-
-- **Working**: at boot the resume is refused, and the job ends as an error, "could not be resumed after a restart",
-  with its last reported progress, if any.
-- **Waiting for the operator with nothing journaled**: boot leaves it alone, as it leaves
-  any such job. Their next message is accepted, the resume it needs is refused, and the job
-  ends as an error, "its session ended unexpectedly".
-
-The step reads `/data/engagements.json` strictly and never repairs it — a file it cannot
-read or parse, or one holding a malformed row, is left byte for byte as it is and nothing is
-marked — and it writes the marks back as the same parsed rows with only that field added, atomically, so no
-record or field is lost.
+fresh.
 
 ## Contracts & invariants
 
@@ -166,11 +148,7 @@ and a staging file each producer's atomic helper leaves when a real process is k
 plus one captured after consent, all at 0 bytes after the step, with kept items
 byte-identical. What it does not cover: a kept item may still mention something erased, and
 copies outside Casa (a Home Assistant backup, a downloaded export) are untouched. A
-transcript root an engagement replaced with a symlink is not followed.
-
-Pinned through the real step over a record file, then the real registry, driver and job
-runner wired as boot wires them, with no session opened for the job on either path. What
-it does not cover: a record file the step cannot read strictly is left unmarked (above).
+transcript root replaced with a symlink is not followed.
 
 ## Failure behavior
 

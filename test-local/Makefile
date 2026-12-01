@@ -19,8 +19,8 @@ DOCKER_PULL ?= --pull
 help:
 	@echo "Tiered targets (preferred):"
 	@echo "  test-tier1      Tier 1 smoke (~3 min): smoke + voice"
-	@echo "  test-tier2      Tier 2 functional (~10 min): unit pytest + invoke + memory + delegation + scheduling + engagement E-block"
-	@echo "  test-tier3      Tier 3 hardening (nightly): slow pytest + concurrency + MCP restart"
+	@echo "  test-tier2      Tier 2 functional (~10 min): unit pytest + invoke + memory + delegation + scheduling"
+	@echo "  test-tier3      Tier 3 hardening (nightly): slow pytest + concurrency"
 	@echo "  test-all        tier1 -> tier2 -> tier3 sequentially"
 	@echo ""
 	@echo "Legacy targets:"

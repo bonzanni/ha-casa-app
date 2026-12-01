@@ -98,7 +98,7 @@ its client closed.
 
 **A guest run's options are built apart** (`tools._build_guest_options`). Nothing of the
 specialist's own grant set is read — not its allowed tools, hooks document or server list,
-nor the inbox or job grants. The allow-list is the tools of the specialist's
+nor the inbox grants. The allow-list is the tools of the specialist's
 resolved plugins whose author marked them `guest` and that are not protected
 (`guest_run.guest_tool_names`), narrowed by its access profile and never widened by it: the
 intersection is computed last. Every other tool the plugins name, the setup tool included, is
@@ -174,7 +174,7 @@ turn of a delegation's completion carries neither.
 
 **Allowing a group** (`tools.guest_access`, action `allow`, `revoke`, `status` or `list`). A
 Casa tool the specialist builds are granted in code (`tools._guest_grants`: a specialist's
-own-chat, delegated and pinned builds, never an engagement's), so it is present in the
+own-chat, delegated and pinned builds), so it is present in the
 agent's own chat as well and refuses there itself. In a summoned turn the group comes only
 from the origin's `_guest_chat`; the arguments carry the action alone. Outside a summoned turn
 of the operator ("I can only do that from inside the group concerned."), and in a run another
@@ -206,7 +206,7 @@ An operator's summons the rate limit refuses, or one that arrives with no operat
 is not answered either; a friend's summons past the cap is answered with the busy line and
 runs nothing.
 
-**INV-GUEST-002**: A guest run's options offer only the guest-flagged, non-protected tools of the specialist's own plugins, narrowed by its access profile and never widened by it: no Casa MCP server and so no casa-framework tool — no delegation, inbox or job grant — no built-in tool, skill or setting source, at most `GUEST_MAX_TURNS` turns, no session resumed and none persisted; the guest pin, the first PreToolUse matcher, and the result broker's admission hook each deny every plugin tool outside that list, and the pin every other tool.
+**INV-GUEST-002**: A guest run's options offer only the guest-flagged, non-protected tools of the specialist's own plugins, narrowed by its access profile and never widened by it: no Casa MCP server and so no casa-framework tool — no delegation or inbox grant — no built-in tool, skill or setting source, at most `GUEST_MAX_TURNS` turns, no session resumed and none persisted; the guest pin, the first PreToolUse matcher, and the result broker's admission hook each deny every plugin tool outside that list, and the pin every other tool.
 
 What it does not cover: what an offered tool itself does with its arguments; that is the
 plugin author's contract, declared with the `guest` member (INV-GUEST-008).
@@ -215,7 +215,7 @@ plugin author's contract, declared with the `guest` member (INV-GUEST-008).
 
 **INV-GUEST-004**: In a summoned turn `guest_access` acts only on the chat of the turn's server-stamped `_guest_chat`, ignoring any chat its arguments name, and only on the operator's summoned turn of the summoned specialist itself; on the resident's own operator turn it only lists every allowed group or revokes the one its role and chat id name; in a specialist's direct-message turn, without the operator marker, or in a run another agent executes it refuses and records nothing, and `allow` records only a group or a supergroup.
 
-**INV-GUEST-005**: `guest_access` is granted in code only to a specialist's own-chat, delegated and pinned builds — never to an engagement or job build — and the resident has it only from its shipped role files, for `list` and `revoke`; Casa's own bot neither asks Telegram for guest updates nor registers a handler for them.
+**INV-GUEST-005**: `guest_access` is granted in code only to a specialist's own-chat, delegated and pinned builds, and the resident has it only from its shipped role files, for `list` and `revoke`; Casa's own bot neither asks Telegram for guest updates nor registers a handler for them.
 
 **INV-GUEST-006**: The operator's summons answers the guest query with its placeholder before its turn is queued — a placeholder Telegram refuses queues no turn — and every way the turn ends makes the reply's one terminal edit: its final text, Casa's failure line for a classified error, an unadmitted text or a turn the queue refuses, a decline for an empty or silent end, or the pointer to the operator's chat when it ended on a question asked there; only the first terminal call edits.
 

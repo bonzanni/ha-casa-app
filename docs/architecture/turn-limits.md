@@ -62,8 +62,8 @@ captured, as every turn's is. The restricted options every webhook-channel turn 
 takes — a webhook trigger, and a schedule declared on `channel: webhook` — pass the fixed
 `_RESTRICTED_WEBHOOK_MAX_TURNS` instead. The butler (10) and the concierge (6) keep theirs.
 
-What it does not cover: a delegated or job turn's limit, which stays the specialist's
-`specialist_turn_limit` failure; the in-Casa engagement driver; a failure independent of the
+What it does not cover: a delegated turn's limit, which stays the specialist's
+`specialist_turn_limit` failure; a failure independent of the
 stop — persistence, delivery, cancellation — which keeps its own handling, the line being
 best-effort with its own failure logged; a cut narration whose partial narration reached
 the chat, which is acknowledged as today

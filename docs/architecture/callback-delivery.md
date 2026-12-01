@@ -167,7 +167,7 @@ a message from the operator, and that the handle is casa's non-secret name for t
 credential: unframed, it read as something the operator pasted, and the assistant refused to
 carry the handle in a delegation brief. A specialist-target nudge reaches the assistant through
 `plugin_dispatch.compose`, whose courier wrap is marked as a casa notice and names
-`mode='sync'` — the one mode the specialist's own open engagement does not refuse as busy.
+`mode='sync'`.
 One thing comes before that order: when an agent's capability delivered the plugin's latest
 unexpired sign-in link (`callback_owner.operation_for`, memory-only, bounded by the link's
 life), the nudge answers that agent's operation — it goes to that agent while the entry still

@@ -127,11 +127,11 @@ an index that has reloaded calls that slug active — and, more sharply, nothing
 index for a pending candidate at all, because such a candidate is deliberately not loadable
 and only a reload republishes. An index asked WHETHER there is a candidate therefore answers
 no for the ordinary first install that lands pending, which is exactly the case a later
-engagement comes here to recover, so presence is read from the tree with the values. Each member is reported as null rather than raised on: a pending slug
+run comes here to recover, so presence is read from the tree with the values. Each member is reported as null rather than raised on: a pending slug
 predating the marker has none, an abandoned receipt is swept, and a staged tree can be
 reclaimed under a still-standing candidate — the operator diagnosing exactly that must still
 get an answer. The staged directory is named only while it still exists, since a reclaimed
-path would send the next engagement to a route that refuses.
+path would send the next run to a route that refuses.
 
 Which tool takes them is part of the answer, not a detail for the reader to infer: a pending
 upgrade keeps its active tuple, and a fresh commit refuses any slug that has one, so a pending

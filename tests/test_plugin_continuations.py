@@ -229,20 +229,20 @@ async def test_a_chain_started_in_a_specialists_own_chat_answers_that_specialist
 
 
 @pytest.mark.asyncio
-async def test_a_run_started_in_an_engagement_is_continued_as_its_specialist(
+async def test_a_run_started_under_the_residents_origin_is_continued_as_its_specialist(
         roles, lanes, announce, monkeypatch):
-    """Phone round 7: the call made inside an interactive engagement runs under
-    the launching resident's turn origin; the sweep's continuation of its run
+    """A call made by a specialist under the resident's turn origin (role
+    ``assistant``, delegation depth one): the sweep's continuation of its run
     must be a turn of the specialist that runs it, never of the resident."""
     import operator_calls
     monkeypatch.setattr(operator_calls, "CALLS", operator_calls.OperatorCalls())
-    engagement_turn = {**ORIGIN, "cid": "ellen-turn", "delegation_depth": 1,
+    resident_turn = {**ORIGIN, "cid": "ellen-turn", "delegation_depth": 1,
                        "_operator_words": "order the pizza"}
     ident = GrantIdentity(operator_id=100, chat_id=42, enforcement_role="browser",
                           artifact_id="1" * 64, bot_id=BOT)
     call = operator_calls.CALLS.open(
         client_id="c1", tool_use_id="tu", tool_name="mcp__plugin_browser_api__start_runs",
-        role="browser", plugin="browser", identity=ident, origin=engagement_turn)
+        role="browser", plugin="browser", identity=ident, origin=resident_turn)
     ref = operator_calls.requester_facts(call)["binding_ref"]
     binding = plugin_bindings.BINDINGS.peek(ref)
     seen: list = []

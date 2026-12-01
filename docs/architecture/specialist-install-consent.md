@@ -14,17 +14,19 @@ What the operator is asked before a specialist is installed or updated: the tool
 
 **A bundle's tool grants are ceilinged before an approval is asked for, and told to the
 card's model when it is.** A specialist role may declare casa-framework tools only from a
-code-owned consumer-safe allowlist — the loader refuses anything else (the bare
-server-level grant included) before a consent prompt exists to approve it — and the grants
-that remain are among the facts the approval card is written from. The request tool reads
+code-owned consumer-safe allowlist, plus the retired names a published component may still
+declare (`specialist_component.RETIRED_SPECIALIST_CASA_TOOLS`) — the loader refuses anything
+else (the bare server-level grant included) before a consent prompt exists to approve it. What
+the role is granted is narrower than what it may declare: a retired name is accepted and never
+granted, and the grants that remain are among the facts the approval card is written from. The request tool reads
 them from the staged role (`specialist_install.role_tool_grants`) and hands them to the card's
 model as `casa_tools_granted`, with each bundled plugin's protected tools and the summaries
 its staged manifest declares; the model is told to keep every granted power on the card
 ([`approval-cards.md`](approval-cards.md)). That is an instruction, not a check; the card's
 fallback carries them too, as the consent text below lists `Casa tools:` from the inspection
 the request tool rebuilds from the checked staged component (`tools._inspection_from_checked`),
-just as the inspect tool's own inspection does. Two further layers back the ceiling
-at load and at dispatch, for installs that predate it.
+just as the inspect tool's own inspection does. A further layer backs the ceiling at
+load, for installs that predate it.
 
 **The consent text reads in the order the operator decides by**
 (`specialist_install_consent.render_install_consent_message`). Cut to fit the challenge size
@@ -54,17 +56,19 @@ not already list the specialist — and to wire a yes as an ordinary request thr
 
 ## Contracts & invariants
 
-**INV-SPEC-008**: A specialist component whose role declares a casa-framework tool outside the consumer-safe allowlist never reaches consent.
+**INV-SPEC-008**: A specialist component whose role declares a casa-framework tool outside the consumer-safe allowlist and the tolerated retired names never reaches consent, and a retired name it declares is never granted.
 
 Enforced in the component loader itself, which every lifecycle entry point — install
 inspect, upgrade, rollback restage — goes through: the violation is a load error naming
 the offending grants, raised before an inspection result (and therefore a consent prompt)
-can exist. The allowlist is a frozen code constant; no loadable artifact can widen it.
+can exist. The allowlist and the retired names are frozen code constants; no loadable artifact
+can widen them. A retired name is left out of the grants at install
+(`specialist_install.role_tool_grants`) and at load, so a published component that still
+declares one installs and runs without it.
 
 What it does not cover: an install materialized before the ceiling existed — its
 runtime.yaml is clamped at load with a warning (the specialist keeps running minus the
-forbidden grants), and a live engagement record that already pinned such a grant is
-refused at dispatch. Non-casa entries — CC built-ins, plugin servers — are
+forbidden grants). Non-casa entries — CC built-ins, plugin servers — are
 governed by the role schema and the bundled-plugin consent surfaces, not this list.
 
 **INV-SPEC-017**: The environment names a specialist install consent lists as required, and the `required_env_vars` its commit reports, are exactly the names Casa would withhold the bundled plugin on — a reference the withhold gate exempts is disclosed as referenced and never presented as an ask.

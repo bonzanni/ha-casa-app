@@ -94,9 +94,9 @@ class TestCasaReloadRoleGuard:
     """Role guard still applies — a non-configurator caller is refused
     even if they pass a valid scope."""
 
-    async def test_no_origin_no_engagement_refused(self):
+    async def test_no_origin_refused(self):
         from tools import casa_reload
-        # No origin_var, no engagement_var bound — refuse.
+        # No origin_var bound — refuse.
         result = await casa_reload.handler({"scope": "full"})
         payload = json.loads(result["content"][0]["text"])
         assert payload["status"] == "error"

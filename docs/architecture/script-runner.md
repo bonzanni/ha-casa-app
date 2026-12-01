@@ -47,8 +47,8 @@ zoneinfo, `/etc/localtime`,
 
 What the profile does not mediate, the prelude's seccomp **denylist** refuses with `EPERM`
 (the table below), and the uid, the limits and the empty capability sets close the rest. The
-uid is one of two slots, 199000 and 199001, above every image uid and below the engagement
-band; `uid_kill.UID_FLOOR` is the floor the ladder looks at.
+uid is one of two slots, 199000 and 199001, above every image uid;
+`uid_kill.UID_FLOOR` is the floor the ladder looks at.
 
 **The prelude proves every refusal on its own process, every run, before the script.** In
 order (`child.check_box`): the parent-death signal, then the parent is Casa's pid; real,
@@ -178,9 +178,6 @@ Enforced by `pad_run.run` (the no-frame rule, the status mapping, `_well_formed`
 `lines_from_result`), `PadStore.snapshot`, `PadStore.apply` and the stamp every creation and
 change path moves, and `child.run_script` with its ASCII write.
 
-What it does not cover: a bound job pad whose file write fails after a successful apply keeps
-the change in memory, as every operation on it does.
-
 **INV-PAD-013**: The box runs no script unless its label is Casa's with `//pyrun (enforce)`, the sentinel named by the child profile text's digest opens, a socket, a world-readable file, a user namespace, an exec, a SysV segment and a session key are refused, no descriptor above 2 is open, its parent is Casa, and its identity is the slot's uid with empty capabilities; and a run with no ready frame is the box's failure whatever its status.
 
 Enforced by `child.check_box` before the frame, by `pad_run._reply`'s frame rule, by
@@ -250,5 +247,4 @@ closed: a new reach is answered by naming what mediates it, or recorded as a res
 - [`architecture/scratchpad.md`](../architecture/scratchpad.md)
 - [`architecture/overview.md`](../architecture/overview.md)
 - [`architecture/delegation.md`](../architecture/delegation.md)
-- [`architecture/background-job-session.md`](../architecture/background-job-session.md)
 <!-- END SOURCEMAP -->

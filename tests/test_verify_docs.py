@@ -1824,18 +1824,18 @@ def test_impact_accepts_an_empty_diff_piped_as_a_newline():
     assert r.stdout.strip() == ""
 
 
-def test_engagement_finalization_is_named_when_job_registry_changes():
-    """The terminal-authority ruling published in `engagement-finalization.md`
-    is about BOTH persisting ledgers, and the job half is the one whose home is
-    furthest from its subject. `related` links do not participate in impact
-    resolution, so without a `covers` claim a job-terminal change could update
-    or waive `jobs-and-delivery.md` alone while the ruling went stale.
+def test_the_job_ledger_documents_are_named_when_job_registry_changes():
+    """A change to the job registry names the documents whose rules it carries:
+    the ledger's own (`jobs-and-delivery.md`) and what a finished delegation
+    still owes its creator (`delegation-announcements.md`). `related` links do
+    not participate in impact resolution, so each is named only through a
+    `covers` claim.
     """
     impact = sorted(verify_docs.impacted_docs(
         REPO_ROOT, ["casa/rootfs/opt/casa/job_registry.py"]))
 
-    assert impact.count("architecture/engagement-finalization.md") == 1, impact
     assert impact.count("architecture/jobs-and-delivery.md") == 1, impact
+    assert impact.count("architecture/delegation-announcements.md") == 1, impact
 
 
 # --- #707 + #646: a document's declared ownership expressed as a `covers` claim ------

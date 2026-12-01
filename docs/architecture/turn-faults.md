@@ -72,12 +72,7 @@ a channel already showed while streaming, before the fault, is not recalled;
 and this is a statement about the *turn* boundary. The other read loops that fold assistant
 text apply the same suppression and then report *their own* failure rather than a turn error:
 a delegated specialist run raises, so all four of its consumers fail the delegation with the
-carried kind through the exception paths they already had; engager synthesis raises rather
-than answering with an empty string that would read as "the engager remembers nothing"; and
-a job's session reader records the fault's kind on the turn and hands it to the job's
-turn-end handler at the turn's result, which waits and continues the job once and parks it on
-a second consecutive fault — never ends it, because one declined turn is not the job's verdict
-([`background-job-session.md`](background-job-session.md)). Its detection runs however much
+carried kind through the exception paths they already had. Its detection runs however much
 the turn has already written.
 
 **INV-TURN-008**: A turn carrying server-stamped trusted user ingress that consumes SDK retries and still ends in silence ends as a classified error instead of silence, unless it stopped at its turn limit (INV-TURN-014); and a conversation whose resumed trusted-ingress turns repeatedly evidence SDK faults is not resumed past a bounded streak — it starts fresh with the old session retained.

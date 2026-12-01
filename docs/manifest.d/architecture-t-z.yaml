@@ -31,7 +31,7 @@
     - tests/test_telegram_reconnect.py
     - tests/test_telegram_surrogate_boundary.py
     - tests/test_telegram_bot_api_debug_line.py
-  related: [architecture/overview.md, architecture/telegram-rendering.md, architecture/engagements.md, architecture/engagement-completion-gate.md, architecture/http-surface.md, architecture/telegram-keyboards.md]
+  related: [architecture/overview.md, architecture/telegram-rendering.md, architecture/http-surface.md, architecture/telegram-keyboards.md]
   defines_invariants: [INV-TG-001, INV-TG-006, INV-TG-009, INV-DESK-004]
   invariant_tests:
     INV-DESK-004: [tests/test_reply_note.py::test_a_reply_carries_casas_note, tests/test_reply_note.py::test_the_quote_is_clipped_and_a_caption_or_nothing_stands_in, tests/test_reply_note.py::test_a_reply_to_a_specialists_post_is_the_residents_turn_with_the_note, tests/test_reply_note.py::test_an_unrecorded_casa_message_claims_no_lost_record_and_no_author, tests/test_reply_note.py::test_no_external_context_can_set_the_note, tests/test_reply_note.py::test_a_message_that_is_not_a_reply_carries_no_note, tests/test_ellen_chat_replies.py::test_a_reply_to_anything_but_a_live_tasks_post_is_the_residents_turn, tests/test_ellen_chat_replies.py::test_a_new_sent_as_a_reply_resets_the_residents_conversation, tests/test_telegram_rich_readback.py::test_reply_note_carries_the_rich_text]
@@ -118,6 +118,7 @@
   tests:
     - tests/test_schedule_lines.py
     - tests/test_webhook_trigger_prompt_refused.py
+    - tests/test_file_handoff_job_schema.py
     - tests/test_config_triggers_schema.py
     - tests/test_agent_loader_trigger_auth.py
     - tests/test_casa_reload_triggers_resident.py

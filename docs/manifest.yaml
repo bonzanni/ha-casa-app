@@ -14,23 +14,11 @@
 
 - doc: manifest.d/architecture-a-d.yaml
   kind: meta
-  summary: Manifest shard — architecture documents A-D, except the background-jobs documents.
+  summary: Manifest shard — architecture documents A-D.
 
-- doc: manifest.d/architecture-background-jobs.yaml
+- doc: manifest.d/architecture-retired.yaml
   kind: meta
-  summary: Manifest shard — the background-jobs documents (split from A-D at the 40 KB index ceiling).
-
-- doc: manifest.d/architecture-e.yaml
-  kind: meta
-  summary: Manifest shard — architecture documents E.
-
-- doc: manifest.d/architecture-e-launch.yaml
-  kind: meta
-  summary: Manifest shard — the engagement launch, turn-outcome and telling documents (split from E at the 40 KB index ceiling).
-
-- doc: manifest.d/architecture-e-files.yaml
-  kind: meta
-  summary: Manifest shard — the engagement documents about files root handles from outside an engagement (born in their own shard so the E shard keeps headroom under the 40 KB index ceiling).
+  summary: Manifest shard — retired documents left as stubs until a docs-only change deletes them.
 
 - doc: manifest.d/architecture-memory.yaml
   kind: meta
@@ -83,14 +71,6 @@
 - doc: manifest.d/architecture-role-trees.yaml
   kind: meta
   summary: Manifest shard — the document on a role's main session, its helpers and its colleagues, born in its own shard because the shards it would join stand near the index ceiling.
-
-- doc: manifest.d/architecture-specialist-job-start.yaml
-  kind: meta
-  summary: Manifest shard — the specialist job-start document, born in its own shard because the S shard stands just under the 40 KB index ceiling.
-
-- doc: manifest.d/architecture-specialist-open-conversations.yaml
-  kind: meta
-  summary: Manifest shard — the specialist open-conversations document, born in its own shard because the S shard stands just under the 40 KB index ceiling.
 
 - doc: manifest.d/architecture-trigger-file-writers.yaml
   kind: meta
@@ -258,7 +238,7 @@
     - tests/test_authz_grants.py
     - tests/test_assistant_prompts.py
     - tests/test_specialist_recovery_advice.py
-  related: [architecture/memory.md, architecture/engagements.md, architecture/engagement-finalization.md, architecture/engagement-completion-gate.md, architecture/voice.md]
+  related: [architecture/memory.md, architecture/voice.md]
   defines_invariants: [INV-OPS-001]
   invariant_tests:
     INV-OPS-001: [tests/test_specialist_recovery_advice.py::test_pending_read_failure_advice_preserves_resume_state, tests/test_specialist_recovery_advice.py::test_pending_read_recovery_rule_is_shipped]

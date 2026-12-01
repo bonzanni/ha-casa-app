@@ -24,8 +24,8 @@ more, in two kinds of pass.
 **Naming is textual.** An entry is *named* when its 64-hex id occurs anywhere in the bytes
 of a reference file: the plugin registry; any regular file directly inside
 `/config/specialists` or directly inside one of its child directories (a specialist's
-active, prior and desired tuples, its owned-plugin sidecars, the bundle journals); and the
-engagement records in `/data/engagements.json`. No field is parsed — the registry is only
+active, prior and desired tuples, its owned-plugin sidecars, the bundle journals). No field
+is parsed — the registry is only
 checked to be a JSON object — so a file added later in those places that names an id is
 covered without a change here. A reference file that does not exist counts as empty.
 
@@ -48,9 +48,8 @@ exists because the registry is tracked in the config git repository and can be r
 to name a superseded artifact, while git holds no artifact bytes.
 
 What this means for an operator: after a plugin update, or after a plugin or specialist is
-removed, the old entry stays at least 30 days and is removed at a start after that. An
-entry a recorded engagement names stays while that record stays, and a specialist's
-previous generation stays while its prior tuple file names it.
+removed, the old entry stays at least 30 days and is removed at a start after that. A
+specialist's previous generation stays while its prior tuple file names it.
 
 ## Contracts & invariants
 
@@ -114,5 +113,4 @@ is covered as it is. A reference kept anywhere else must be added to the bytes
 - [`architecture/plugins.md`](../architecture/plugins.md)
 - [`architecture/specialist-lifecycle.md`](../architecture/specialist-lifecycle.md)
 - [`architecture/specialist-bundle-recovery.md`](../architecture/specialist-bundle-recovery.md)
-- [`architecture/engagements.md`](../architecture/engagements.md)
 <!-- END SOURCEMAP -->

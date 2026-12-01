@@ -10,8 +10,7 @@ last_reviewed: 2026-11-24
 
 What a call to one of Casa's tools reports and how it ends: the two-layer result every
 wrapped tool returns, what the sending tools — `send_message`, `send_media`, `ask_user` and
-`set_reminder` — admit and report, and how engagement completion, a job launch and a
-delegated specialist run end, including which failures roll back versus which merely
+`set_reminder` — admit and report, and how a delegated specialist run ends, including which failures roll back versus which merely
 report. How the tool surface is assembled and gated, and the configurator's own tools, are
 in [`tools-interface.md`](tools-interface.md); what `ask_user`'s operator-DM arm and
 `wipe_memory`'s consent keyboard report about their question is in
@@ -51,8 +50,7 @@ extension table that borrows only these content predicates
 
 **A tool that emits or stores model text admits it first, and says what it added.**
 `send_message`, `ask_user`, `send_media`'s caption and `set_reminder` resolve the scope this
-call commits under — a bound engagement's, else the turn scope on the handler's entry
-snapshot — and refuse when none is bound (`send_message` with an error result, the others
+call commits under — the turn scope on the handler's entry snapshot — and refuse when none is bound (`send_message` with an error result, the others
 with `unsupported_origin`), never defaulting to plain text. `send_message`'s result then
 names the exact line — `Message sent via telegram. Casa prefixed: “…”`; `ask_user` admits
 the body before its plain and scheduled arms branch, so the keyboard, the stored record and
@@ -67,11 +65,6 @@ it lists; `delegate_to_agent` resolves the brief's note at every launch and repo
 INV-OUT-005 in [`output-boundary.md`](output-boundary.md). Each call of `send_message`,
 `send_media` or `ask_user` is also recorded as a send attempt on that scope, refusals
 included, by a wrapper outside the registered handler that changes no result (#1075).
-
-**Engagement mutation is a funnel, not parallel paths.** Completion and cancellation
-converge on one finalize path whose strict registry transition picks a single winner;
-everything observable — permits, brokers, notifications, retention —
-happens after, best-effort, and is not transactional.
 
 ## Contracts & invariants
 
@@ -100,41 +93,19 @@ question first: a row the creator had already cancelled ends CANCELLED — as it
 is not told it was answered. The notice it does enqueue carries a delivery
 acknowledgement, so the obligation to announce it outlives a restart (INV-JOB-010).
 
-What it does not cover: specialist engagements (a specialist's jobs), which run under the in-casa
-driver and its own finalize funnel, and the voice arms, whose abort handling predates this
+What it does not cover: the voice arms, whose abort handling predates this
 rule and is unchanged. Nor does it cover a creator-cancelled row, per the paragraph above.
 It also says nothing about *retries of the run itself* — nothing retries a delegated run;
 the kind is diagnostic, not routing.
 
 ## Failure behavior
 
-**A completion is invalid or refused.** Bad arguments and the unread-inbound veto both leave
-the engagement active; a duplicate completion is acknowledged as already terminal; a failed
-strict persist reports retryable.
-
-**An `in_casa` completion's own acknowledgement can be lost.** A winning in_casa
-`emit_completion` tears down the client hosting the tool call itself, and the control
-transport can close before the tool result is written; the durable finalization side
-effects still complete, detached (in
-[`engagement-finalization.md`](engagement-finalization.md)).
-The pre-terminal refusals above all precede the teardown and always return their results.
-
-**A launch ends before it answers.** The job-launch tools answer `pending` once the job's
-session is open and its brief is queued; the job's first turn runs after that, in the
-session's reader ([`engagement-launch-detach.md`](engagement-launch-detach.md)).
-A launch that fails before that answer with a named fault returns that fault's kind to the
-calling turn; one cancelled after its record exists records `launch_cancelled` and tells the engager over the bus, since no envelope carries it (same document). From the answer on, nothing is reported to the
-launching call: a first turn that ends with nothing visible is a turn end the job's
-turn-end handler nudges or parks, and a session that ends is resumed once
-([`background-job-session.md`](background-job-session.md)).
-
 **A delivery is uncertain.** The send classifiers separate definitive refusal from
 uncertainty, and an uncertain Telegram send is deliberately not retried — a duplicate
 message is worse than a missing one that the operator can see is missing.
 
 **A specialist context exhausts its media-send budget.** `send_media` in specialist
-context — a specialist engagement, or a delegated turn keyed by its server-stamped
-delegation id — carries a code-owned lifetime budget per context, debited synchronously
+context — a delegated turn keyed by its server-stamped delegation id — carries a code-owned lifetime budget per context, debited synchronously
 before the delivery await so parallel calls cannot overrun it. Attempts count; failed and
 uncertain deliveries are not refunded (a refund path would let delivery errors mint
 budget). Over budget is its own typed refusal telling the agent to reference remaining
@@ -170,10 +141,6 @@ text is withheld from memory, audibly (INV-MEM-016, and see
 
 ## Extension points
 
-**A new terminal side effect** for engagements goes after the winner is decided in the
-finalize path, and must tolerate running on a record whose other side effects partially
-failed.
-
 **A new delivery medium** touches the media policies, filename validation and the send
 classifier together — the classifier is where refusal-versus-uncertainty is decided, and
 that distinction is the contract.
@@ -191,8 +158,6 @@ that distinction is the contract.
 
 **Related**
 - [`architecture/tools-interface.md`](../architecture/tools-interface.md)
-- [`architecture/engagements.md`](../architecture/engagements.md)
-- [`architecture/engagement-finalization.md`](../architecture/engagement-finalization.md)
 - [`architecture/output-boundary.md`](../architecture/output-boundary.md)
 - [`architecture/delegation.md`](../architecture/delegation.md)
 - [`architecture/tool-questions.md`](../architecture/tool-questions.md)

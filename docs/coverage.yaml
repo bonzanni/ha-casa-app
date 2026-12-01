@@ -640,7 +640,7 @@
 - item: casa/rootfs/opt/casa/claude_runtime.py
   doc: architecture/turn-loop.md
 - item: casa/rootfs/opt/casa/drivers/__init__.py
-  doc: architecture/engagements.md
+  doc: architecture/configurator.md
 - item: casa/rootfs/opt/casa/error_kinds.py
   doc: architecture/turn-faults.md
 - item: casa/rootfs/opt/casa/markdown_sections.py

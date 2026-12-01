@@ -20,8 +20,7 @@ callbacks* share that shape but produce no turn and grant no access, and are
 registration, firing and one-shot cleanup described here — not the webhook, overlay or
 consent machinery. Who may write one, how a due one is delivered, and what happens to one
 whose moment passed while Casa was down are their own subject:
-[`architecture/reminders.md`](reminders.md). A scheduled entry whose target is a plugin job
-instead of a prompt is [`job-triggers.md`](job-triggers.md)'s. A scheduled entry addressed
+[`architecture/reminders.md`](reminders.md). A scheduled entry addressed
 to another agent's chat session (`to`) is described here; the session its line is written
 into is [`role-trees.md`](role-trees.md)'s.
 Who may write a resident's trigger file, and the lock its writers share, is
@@ -72,7 +71,7 @@ why: the configurator cannot delete a file itself.
 
 **A scheduled entry can hand its request to another agent (`to`).** An `interval` or `cron`
 entry in a resident's file may carry `to: <role>`, the role of an agent that has a chat. Its
-fire runs no scheduled turn of the resident and starts no job: `agent.schedule_line` writes
+fire runs no scheduled turn of the resident: `agent.schedule_line` writes
 one line of Casa's own (`role_tree.SCHEDULE_LINE`, carrying the entry's name and its prompt)
 into that role's main session ([`role-trees.md`](role-trees.md)), marked `schedule` (the
 entry's name) and `schedule_owner` (the resident whose file holds it). The agent works on it
@@ -82,7 +81,7 @@ something and to say nothing otherwise. The fire does not wait for that turn. Th
 checked where it is written: the schema admits `to` on `interval` and `cron` only (a dated
 entry has a second dispatch path, the overdue sweep, which sends a scheduled turn to the
 owning resident), on `telegram`, with exactly one of `prompt` and `prompt_file`, and with
-none of `job`, `task`, `context`, `clearance` or `managed_by`; the typed upsert also refuses
+neither `clearance` nor `managed_by`; the typed upsert also refuses
 a role that is not loaded or has no chat (`to_has_no_chat`, listing the roles that have one),
 and its `ok` names the agent. The only check registration adds for `to` is the Telegram
 channel; it does not look up the role, so an agent removed later cannot stop Casa from
@@ -303,10 +302,13 @@ registration, receipted, reported per slot — is
 [`trigger-secrets.md`](trigger-secrets.md)'s subject.
 
 **A resident trigger file has its own schema rails**: v2 forbids a webhook `path` (the
-wildcard route provides it), while legacy v1 required one, and a scheduled trigger takes
-exactly one of an inline prompt, a prompt file or a plugin job (`job`; see
-[`job-triggers.md`](job-triggers.md)). `to` rides only on an `interval` or `cron` entry that
-carries a prompt.
+wildcard route provides it), while legacy v1 required one; an `interval` or `cron` trigger
+takes exactly one of an inline prompt or a prompt file, and a `date` trigger takes its text
+inline only (`prompt`). `to` rides only on an `interval` or `cron`
+entry. An entry on disk that still names `job` is skipped when the file is read
+(`agent_loader.validate_persisted`), and the resident loader logs one warning for each,
+telling the operator to ask the configurator to replace it; the typed upsert refuses a call
+that names `job`, `task` or `context` (`jobs_are_gone`).
 
 **A new plugin trigger** is not this document's. What such a trigger must declare, the
 rails on that declaration, how its secret is backed, the operator approval that gates it
@@ -334,6 +336,7 @@ there is none today.
 **Tests**
 - `tests/test_schedule_lines.py`
 - `tests/test_webhook_trigger_prompt_refused.py`
+- `tests/test_file_handoff_job_schema.py`
 - `tests/test_config_triggers_schema.py`
 - `tests/test_agent_loader_trigger_auth.py`
 - `tests/test_casa_reload_triggers_resident.py`
