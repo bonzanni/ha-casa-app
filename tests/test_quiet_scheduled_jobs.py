@@ -35,9 +35,11 @@ def _origin(*, scheduled: bool) -> dict:
 
 
 async def _launch(runtime, decl, *, scheduled: bool):
-    host = jobs.JobHost("specialist", "finance", decl, SimpleNamespace(name="ledger"))
-    envelope = await tools._start_job_on_host(
-        host, "Check the quarter", "", _origin(scheduled=scheduled))
+    """*decl*'s job hosted on finance, launched on the real launcher from a
+    scheduled fire's origin or from the operator's own turn."""
+    origin = {**_origin(scheduled=scheduled), "plugin_job": {"plugin": "ledger"}}
+    envelope = await tools._launch_interactive_engagement(
+        "finance", "Check the quarter", "", origin, job=decl)
     import json
     result = json.loads(envelope["content"][0]["text"])
     assert result["status"] == "pending", result

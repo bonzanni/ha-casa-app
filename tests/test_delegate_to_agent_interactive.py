@@ -61,8 +61,8 @@ def _job(title="Plan Q2"):
 
 async def launch_job(task="Plan Q2", context="", *, origin=None, job=None,
                      agent="finance"):
-    """Launch a specialist-hosted job exactly as ``_start_job_on_host`` hands
-    it to the launch owner (the plugin pin stamped on the origin first)."""
+    """Launch a specialist-hosted job on the launch owner (the plugin pin
+    stamped on the origin first)."""
     import agent as agent_mod
     import tools
 

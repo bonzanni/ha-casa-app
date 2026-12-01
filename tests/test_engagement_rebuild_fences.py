@@ -40,7 +40,6 @@ class TestInProcessToolFence:
         ("browse_memory_day", {"date": "2026-10-05"}),
         ("open_memory", {"ids": ["o0000000000000000"]}),
         ("query_engager", {"question": "the topic?"}),
-        ("start_job", {"job": "finplan:plan", "task": "t"}),
         ("delegate_to_agent", {"agent": "finance", "task": "t"}),
         ("send_media", {"path": "/tmp/x.pdf", "kind": "document"}),
     ])

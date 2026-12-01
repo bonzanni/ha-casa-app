@@ -376,9 +376,6 @@ def spec_from_entry(entry: dict, *, prompt: "str | None" = None) -> "TriggerSpec
         one_shot=bool(entry.get("one_shot", False)),
         managed_by=str(entry.get("managed_by", "") or ""),
         output_note=str(entry.get("output_note", "") or ""),
-        job=str(entry.get("job", "") or ""),
-        task=str(entry.get("task", "") or ""),
-        context=str(entry.get("context", "") or ""),
         to=str(entry.get("to", "") or ""),
     )
 
@@ -433,6 +430,14 @@ def _agent_owned(entry) -> bool:
     """True iff *entry* is one the reminder tools may touch."""
     return (isinstance(entry, dict)
             and entry.get("managed_by") == OWNER_AGENT)
+
+
+def _selectable(entry) -> bool:
+    """True iff the sweep may deliver or register *entry*: agent-owned,
+    well-formed, and not one that names a background job. Background jobs no
+    longer exist; such an entry is skipped, as the loader skips it, and left
+    in the document."""
+    return _agent_owned(entry) and _wellformed(entry) and "job" not in entry
 
 
 def _emit(doc: dict, path: str) -> str:
@@ -1023,7 +1028,8 @@ def _remove_trigger_prompt(path: str, name: str, text: str) -> "dict | None":
 
 
 def agent_entries(path: str) -> "list[dict] | None":
-    """Every agent-owned, well-formed entry in the file at *path*.
+    """Every agent-owned, well-formed entry in the file at *path*, except one
+    that names a background job (:func:`_selectable`).
 
     An entry carrying the marker but failing :func:`_wellformed` is skipped —
     consumers here read its fields by type, and it is never dropped from the
@@ -1037,8 +1043,7 @@ def agent_entries(path: str) -> "list[dict] | None":
     """
     try:
         _, doc = _read_doc(path)
-        return [e for e in doc["triggers"]
-                if _agent_owned(e) and _wellformed(e)]
+        return [e for e in doc["triggers"] if _selectable(e)]
     except (OSError, ValueError):
         logger.warning("reminders: cannot read %s; skipping reconciliation",
                        path, exc_info=True)
@@ -1063,7 +1068,7 @@ def past_due(path: str, now: datetime) -> list[dict]:
         # Ownership first, and by the field alone. An operator's own dated
         # one-shot is a shape the schema permits, and delivering theirs — or
         # deleting it afterwards — is exactly what inference used to do.
-        if not _agent_owned(entry) or not _wellformed(entry):
+        if not _selectable(entry):
             continue
         # A date trigger is one-shot BY DEFINITION, so membership is decided
         # on the type alone. Requiring the ``one_shot`` flag here as well

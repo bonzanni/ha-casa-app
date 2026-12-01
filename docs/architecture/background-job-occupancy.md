@@ -78,7 +78,6 @@ carries none.
 - `casa/rootfs/opt/casa/background_jobs.py::running_job_for_manifest`
 - `casa/rootfs/opt/casa/background_jobs.py::claim_plugin_job_start`
 - `casa/rootfs/opt/casa/engagement_registry.py::EngagementRegistry.job_occupants`
-- `casa/rootfs/opt/casa/tools.py::_start_job_on_host`
 
 **Tests**
 - `tests/test_specialist_job_host.py`

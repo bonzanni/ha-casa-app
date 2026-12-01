@@ -1,13 +1,12 @@
-"""A job the operator asks for reads like a chat: 👍 on his request when it starts, and one
-answer in reply to that request when it ends.
+"""A job the operator asked for reads like a chat: one answer in reply to his request when
+it ends.
 
 The REAL ``TelegramChannel`` endpoints behind the REAL transport, the REAL
-``EngagementRegistry`` and Casa's start and outcome code; a fake Bot API that records what
+``EngagementRegistry`` and Casa's outcome code; a fake Bot API that records what
 was sent, reacted to and edited. Every assertion counts what each bot did."""
 from __future__ import annotations
 
 import asyncio
-import logging
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -93,58 +92,7 @@ def rig(monkeypatch, tmp_path):
                            transport=manager.get("telegram"), job=job)
 
 
-# -- the start ---------------------------------------------------------------------------
-
-async def test_an_operator_started_job_puts_a_thumbs_up_on_his_request_and_posts_no_line(rig):
-    rec = await rig.job()
-    await tools_mod._acknowledge_job_start(rec.id)
-    assert rig.bot.reactions == [(OPERATOR, REQUEST_MID)] and rig.bot.sent == []
-    assert rig.reg.get(rec.id).dm_posts == [] and rig.reg.get(rec.id).ui_posts == []
-
-
-async def test_a_job_whose_reaction_fails_posts_the_silent_start_line_without_a_keyboard(
-        rig, caplog):
-    rig.bot.refuse_reactions = True
-    rec = await rig.job()
-    with caplog.at_level(logging.WARNING):
-        await tools_mod._acknowledge_job_start(rec.id)
-    assert rig.bot.reactions == []
-    (s,) = rig.bot.sent
-    assert s["text"] == "Finance started «Q3 accounting»." and s["disable_notification"]
-    assert "reply_markup" not in s and s["reply_parameters"].message_id == REQUEST_MID
-    assert s["reply_parameters"].allow_sending_without_reply is True
-    assert rig.reg.get(rec.id).ui_posts == [] and len(rig.reg.get(rec.id).dm_posts) == 1
-    # the line is the job's post: a reply quoting it reaches the job
-    assert rig.reg.job_post_owner(TgAddress(BOT, OPERATOR, 901)) is rec
-    # the failure is logged with its class only
-    assert [r.getMessage() for r in caplog.records
-            if "reaction" in r.getMessage()] == ["reaction failed: _Refused"]
-
-
-async def test_a_job_without_a_stamped_request_posts_the_start_line(rig):
-    rec = await rig.job(request=None)
-    await tools_mod._acknowledge_job_start(rec.id)
-    assert rig.bot.reactions == []
-    (s,) = rig.bot.sent
-    assert s["text"] == "Finance started «Q3 accounting»." and "reply_parameters" not in s
-    assert len(rig.reg.get(rec.id).dm_posts) == 1
-
-
-async def test_a_request_on_a_bot_with_no_endpoint_posts_the_start_line_once(rig):
-    rec = await rig.job(request=[333, OPERATOR, REQUEST_MID])
-    await tools_mod._acknowledge_job_start(rec.id)
-    assert rig.bot.reactions == [] and rig.specialist_bot.reactions == []
-    (s,) = rig.bot.sent
-    assert "reply_parameters" not in s           # not this bot's message: no reply
-
-
-@pytest.mark.parametrize("started_by", ["scheduled", "agent"])
-async def test_a_scheduled_job_gets_neither_reaction_nor_line(rig, started_by):
-    """Nor does one an agent started on its own: neither was asked for in the chat."""
-    rec = await rig.job(started_by=started_by)
-    await tools_mod._acknowledge_job_start(rec.id)
-    assert rig.bot.reactions == [] and rig.bot.sent == []
-    assert rig.specialist_bot.reactions == [] and rig.specialist_bot.sent == []
+# -- the start line ----------------------------------------------------------------------
 
 
 async def test_before_the_bot_has_an_id_no_start_line_is_posted(rig):
@@ -159,9 +107,8 @@ async def test_before_the_bot_has_an_id_no_start_line_is_posted(rig):
 
 @pytest.mark.parametrize("status", ["completed", "cancelled", "error"])
 async def test_a_job_end_posts_no_end_line_and_clears_its_question_buttons(rig, status):
-    rig.bot.refuse_reactions = True
     rec = await rig.job()
-    await tools_mod._acknowledge_job_start(rec.id)          # the fallback start line
+    await rig.transport.post_job_start_line(rec)
     assert rig.reg.record_job_post(rec.id, TgAddress(BOT, OPERATOR, 950),
                                    keyboard=JOB_POST_QUESTION)
     sent_before = len(rig.bot.sent)
@@ -280,23 +227,8 @@ async def test_a_parked_job_replies_to_his_request(rig):
 
 # -- across bots -------------------------------------------------------------------------
 
-async def test_a_job_asked_on_another_bot_reacts_there_and_parks_as_a_new_post(rig):
+async def test_a_job_asked_on_another_bot_parks_as_a_new_post(rig):
     rec = await rig.job(delivery_bot=SPECIALIST_BOT)
-    await tools_mod._acknowledge_job_start(rec.id)
-    assert rig.resident_bot.reactions == [(OPERATOR, REQUEST_MID)]
-    assert rig.specialist_bot.reactions == []
-    assert rig.resident_bot.sent == [] and rig.specialist_bot.sent == []
     await rig.transport.post_job_parked(rec, "«Q3 accounting» stopped without finishing.")
     assert "reply_parameters" not in rig.specialist_bot.sent[0]          # the parked line
     assert rig.resident_bot.sent == []
-
-
-async def test_a_failed_reaction_across_bots_posts_the_line_in_the_delivery_chat_unquoted(rig):
-    rig.resident_bot.refuse_reactions = True
-    rec = await rig.job(delivery_bot=SPECIALIST_BOT)
-    await tools_mod._acknowledge_job_start(rec.id)
-    assert rig.resident_bot.sent == []
-    (s,) = rig.specialist_bot.sent
-    # the specialist's own chat: no label, and no reply to another bot's message
-    assert s["text"] == "Started «Q3 accounting»." and "reply_parameters" not in s
-    assert "reply_markup" not in s

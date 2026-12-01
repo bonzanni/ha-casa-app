@@ -427,7 +427,7 @@ def startable_jobs(caller_role: str, delegate_roles: Iterable[str]) -> list[JobH
 
 
 def own_job_hosts(role: str) -> list[JobHost]:
-    """S7a (INV-BGJOB-008): the jobs a SPECIALIST may start itself — those
+    """S7a: the jobs a SPECIALIST may start itself — those
     declared by the plugins assigned to it and loadable now, i.e. after the
     env withholding every session build applies (the set the job's own
     session loads; ruling O), each hosted by the specialist. Never the
@@ -445,22 +445,6 @@ def own_job_hosts(role: str) -> list[JobHost]:
         logger.warning("Could not list own background jobs for %s", role,
                        exc_info=True)
         return []
-
-
-def offers_start_job(cfg: Any, resolution: Any, *, engagement: bool) -> bool:
-    """S7a §3.1: a specialist's delegated build (a delegation or a pinned
-    stored-call turn; not a job or engagement build — the same condition as
-    S6's inbox grant) is offered
-    ``start_job`` when the plugins it loads declare a job. Visibility only:
-    which job may start is decided at the call (``own_job_hosts``)."""
-    if engagement or getattr(cfg, "kind", "") != "specialist":
-        return False
-    try:
-        return bool(_declared_jobs(getattr(resolution, "plugins", ()) or ()))
-    except Exception:  # noqa: BLE001 — a declaration error offers nothing
-        logger.warning("Could not read job declarations for %s",
-                       getattr(cfg, "role", "?"), exc_info=True)
-        return False
 
 
 def find_job_host(job: str, caller_role: str,

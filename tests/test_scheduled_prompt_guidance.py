@@ -544,7 +544,6 @@ NOT_A_DELIVERY = {
     "tools.py::specialist_set_delegates",
     "tools.py::specialist_uninstall",
     "tools.py::specialist_upgrade",
-    "tools.py::start_job",
     "tools.py::trigger_ack_revoke",
     "tools.py::verify_plugin_secrets",
     "vault_tools.py::vault_drop_off",

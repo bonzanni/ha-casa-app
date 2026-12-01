@@ -566,31 +566,11 @@ class TestAskAndTap:
 
 
 class TestStartLineCancelAndRetirement:
-    async def test_an_operator_started_job_with_no_request_gets_a_silent_start_line(
-            self, tmp_path, monkeypatch):
-        """The rig's job names no request of his to put the 👍 on, so it gets the
-        line: no keyboard of any kind, filed as the job's post."""
-        import tools
-        r = await _rig(tmp_path, monkeypatch)
-        await tools._acknowledge_job_start(r.rec.id)
-        (post,) = r.bot.sent
-        assert post["text"] == "finance started «Process rows»."
-        assert post["markup"] is None and post["reply_to"] is None
-        assert r.rec.ui_posts == []
-        assert r.rec.dm_posts == [A(post["message_id"])]
-        assert r.reg.job_post_owner(A(post["message_id"])) is r.rec
-
-    async def test_a_scheduled_job_gets_none(self, tmp_path, monkeypatch):
-        import tools
-        r = await _rig(tmp_path, monkeypatch, started_by="scheduled")
-        await tools._acknowledge_job_start(r.rec.id)
-        assert r.bot.sent == []
-
     async def test_cancel_ends_the_job_and_every_keyboard_is_retired(
             self, tmp_path, monkeypatch):
         import tools
         r = await _rig(tmp_path, monkeypatch)
-        await tools._acknowledge_job_start(r.rec.id)
+        await tools._transport().post_job_start_line(r.rec)
         start_mid = r.bot.sent[-1]["message_id"]
         q_mid = (await _ask(r))["message_id"]
         cq = _CQ(f"v1|job_cancel|{r.rec.id}", q_mid)

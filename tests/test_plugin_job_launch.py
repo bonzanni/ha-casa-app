@@ -17,7 +17,7 @@ import tools
 from config import CharacterConfig, HooksConfig
 from engagement_registry import EngagementRegistry
 from plugin_fixtures import entry, mk_artifact, mk_registry
-from test_start_job import Client, DECL, call, cli_limit, drain_launch_turns, runtime
+from test_start_job import Client, DECL, cli_limit, drain_launch_turns, launch, runtime
 
 pytestmark = pytest.mark.asyncio
 
@@ -58,10 +58,8 @@ async def worker(runtime, tmp_path, monkeypatch):
 async def test_worker_options_record_and_topic(worker, monkeypatch, limit):
     host = replace(worker.host, decl=replace(DECL))
     monkeypatch.setattr(jobs, 'find_job_host', lambda *args: host)
-    result = await call()
+    result = await launch()
     assert result['status'] == 'pending', result
-    assert (result['agent'], result['job'], result['title']) == ('assistant', DECL.qualified_name, DECL.title)
-    assert result['message'] == "Started Classify entries."
     await drain_launch_turns()
     rec = worker.registry.get(result['engagement_id'])
     opts = Client.instances[0].options
@@ -109,7 +107,7 @@ async def test_worker_options_record_and_topic(worker, monkeypatch, limit):
 
 async def test_env_withheld_before_topic(worker, monkeypatch):
     monkeypatch.delenv('LEDGER_JOB_KEY')
-    result = await call()
+    result = await launch()
     assert result['kind'] == 'plugin_env_unresolved'
     worker.bot.create_forum_topic.assert_not_awaited()
     assert not worker.registry.active_and_idle()
@@ -118,7 +116,7 @@ async def test_env_withheld_before_topic(worker, monkeypatch):
 
 
 async def test_resume_uses_pinned_launch_settings(worker):
-    result = await call()
+    result = await launch()
     await drain_launch_turns()
     loaded = EngagementRegistry(tombstone_path=worker.registry._tombstone_path)
     await loaded.load()
@@ -139,7 +137,7 @@ async def test_resume_uses_pinned_launch_settings(worker):
 
 @pytest.mark.parametrize('lost', ['resolution', 'environment'])
 async def test_resume_refuses_lost_plugin(worker, monkeypatch, lost):
-    result = await call()
+    result = await launch()
     await drain_launch_turns()
     rec = worker.registry.get(result['engagement_id'])
     if lost == 'resolution':
@@ -161,7 +159,7 @@ async def test_resume_refuses_lost_plugin(worker, monkeypatch, lost):
 async def test_options_failure_aborts_and_releases(worker):
     # A file in the workspace's place makes the real options builder fail.
     tools._PLUGIN_JOB_ROOT.write_text('not a directory')
-    result = await call()
+    result = await launch()
     assert result['kind'] == 'options_build_failed'
     assert not worker.registry.active_and_idle()
     assert worker.limiter.in_flight == 0
@@ -185,7 +183,7 @@ async def test_worker_record_carries_the_effective_profile(worker, tmp_path):
                 extra_files={'skills/classify/SKILL.md': 'Classify entries.'})
     plugin_registry.reload_snapshot(registry_path=mk_registry(tmp_path, [e]),
                                     store_root=live_store)
-    result = await call()
+    result = await launch()
     assert result['status'] == 'pending', result
     await drain_launch_turns()
     rec = worker.registry.get(result['engagement_id'])
@@ -223,7 +221,7 @@ async def test_launch_records_the_plan_the_builder_applied_without_rereading(wor
         calls.append(target)
         return real(resolution, target=target)
     monkeypatch.setattr(tools, 'profile_plan', counting)
-    result = await call()
+    result = await launch()
     await drain_launch_turns()
     assert calls == ['resident:assistant'], calls
     rec = worker.registry.get(result['engagement_id'])
@@ -236,7 +234,7 @@ async def test_launch_aborts_when_the_profile_write_fails(worker, monkeypatch):
     from unittest.mock import AsyncMock
     monkeypatch.setattr(worker.registry, 'update_plugin_profiles',
                         AsyncMock(side_effect=OSError(28, 'No space left on device')))
-    result = await call()
+    result = await launch()
     await drain_launch_turns()
     assert (result['status'], result['kind']) == ('error', 'profile_persist_failed'), result
     assert not Client.instances, 'no client may open when the profile write failed'
@@ -254,7 +252,7 @@ async def test_a_job_recorded_before_the_5_5_move_resumes_on_its_successor(
     """#1353: a resident-hosted job records its host's model at launch and its
     resume rebuilds the worker from that record, through the same builder."""
     monkeypatch.setattr(jobs, 'find_job_host', lambda *args: worker.host)
-    result = await call()
+    result = await launch()
     assert result['status'] == 'pending', result
     await drain_launch_turns()
     rec = worker.registry.get(result['engagement_id'])

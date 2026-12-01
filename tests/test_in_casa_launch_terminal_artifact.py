@@ -220,8 +220,8 @@ def _build(tmp_path, monkeypatch, probe, client_cls):
 
 
 async def _launch(launcher, task="Plan Q2"):
-    """One job launch, as ``_start_job_on_host`` hands it to the launch owner,
-    with the engaging resident's origin (``role: assistant``) bound."""
+    """One job launch on the launch owner, with the engaging resident's origin
+    (``role: assistant``) bound."""
     return await launcher(task)
 
 

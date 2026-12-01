@@ -231,8 +231,7 @@ calls `agent.schedule_line` and sends the resident nothing, and in `Agent._proce
 ends a schedule's line that finds no main, as it ends any line of Casa's there, and ends one
 the pool refuses instead of running it on the per-turn path every other refused turn takes:
 that path is never a main and has no helpers. The red case is the `to` branch removed: the
-fire then reaches the resident as a scheduled turn. An entry that names `job` is
-INV-TRIG-022's.
+fire then reaches the resident as a scheduled turn.
 
 What it does not cover: that the notice arrives. It is one attempt, never retried, and with
 no operator configured the line is not written and nobody is told. A turn the person stopped

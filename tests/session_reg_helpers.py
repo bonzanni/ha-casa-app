@@ -54,7 +54,7 @@ def align_prompt_surface(registry, agent, channel: str, scope_id) -> str:
     prompt-surface digest THIS agent renders, and return it.
 
     ``_resume_decision`` retires a session whose stored structural surface
-    (``<delegates>``/``<jobs>``) no longer matches what would be
+    (``<delegates>``) no longer matches what would be
     rendered now, because the CLI pins a session's system prompt at creation and
     a resumed session cannot be corrected in place. An entry that never recorded
     a digest — every entry written before the gate, and every bare

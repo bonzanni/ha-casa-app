@@ -79,9 +79,8 @@ def test_system_prompt_teaches_talking_with_a_specialist(system_md_text):
             and "they carry on by writing to you" in text), (
         "system prompt must say how the person talks with a specialist."
     )
-    assert "engagements supergroup" not in text and "a job lives in this chat" in text, (
-        "system prompt must say a job lives in the direct chat, and name no "
-        "supergroup as its destination."
+    assert "engagements supergroup" not in text, (
+        "system prompt must name no supergroup as a destination."
     )
 
 
@@ -1273,13 +1272,23 @@ RETENTION_PARAGRAPH = " ".join(_RETENTION_SENTENCES)
 # records belong in a narrow table (a wider one scrolls sideways) in place of
 # the three-column rule. The six other carriers byte-identical. No retention
 # claim.
+# CHANGED (background jobs are gone), the three `assistant:*` carriers ONLY.
+# Core's plugin-assignment sentence loses its clause on a delegate's job; the
+# Text projection loses its jobs paragraph, the stop paragraph says "work a
+# specialist carries on by itself, such as browsing" where it said "work that runs by itself, a background job or a specialist's
+# browsing", and the talk-with-a-specialist paragraph loses its first sentence
+# on a job living in this chat; the Voice projection loses its paragraph on no
+# job starting on a call. Measured with `difflib` over base-vs-new compiled
+# text, word by word: one opcode on `assistant:restricted_webhook`, two on
+# `assistant:voice`, five on `assistant:text`, all inside those passages; the
+# six butler and concierge carriers byte-identical. No retention claim.
 _RESIDUAL_DIGESTS = {
     "assistant:restricted_webhook":
-        "f7f8d0dcbbc197ff0349557cbebe0f95e5e360377030dacd09f38cf61ab7e335",
+        "55d7692853d7a1d1e1ebe56fade7356c1a6d8796f02ad91cae358b4d3b14172a",
     "assistant:text":
-        "471787a0e1e3b91e3f105b84bdf40cbf2374e33e07b5e17e1af05f1684c5942b",
+        "6b6a337bfa5231fb6304057b8bd5cc0171fd01c7df13c16edf2b311250e06cdd",
     "assistant:voice":
-        "71805d1c8fd3a8ef47a7de718e60db1123752388d8203a66e358eedac7b007d1",
+        "2018a1810a70b3b140ef3ab17545a59d025fe079f7c5a97d7bdaab7ccf8f1e9d",
     "butler:restricted_webhook":
         "817241ec5da254b2fef07d2d0e6c7db0073bf1965a28be8d9b6818e59bc7f60b",
     "butler:text":
@@ -1594,7 +1603,7 @@ _KERNEL_DROP_OFF_CLAUSE = (
 )
 
 _UNOPENED_TOPIC_DOCTRINE = (
-    "A job lives in this chat: its questions and its result come here. When the person wants to talk with a specialist themselves, or "
+    "When the person wants to talk with a specialist themselves, or "
     "a step needs them to, delegate their words to it in `sync` mode and tell "
     "them its answer in your own words; they carry on by writing to you, and "
     "you delegate their next words the same way."
@@ -2149,14 +2158,9 @@ def test_the_text_doctrine_says_she_can_change_a_specialists_handle():
 
 
 def test_the_doctrine_names_no_stop_key(system_md_text):
-    """No Stop key sits at the keyboard any more: the person stops a job by asking, and
-    the resident calls stop_work. Both the doctrine and the fallback prompt say so."""
+    """No Stop key sits at the keyboard any more. Neither the doctrine nor the
+    fallback prompt names one."""
     from pathlib import Path
     doctrine_text = (Path(__file__).resolve().parent.parent / "casa/rootfs/opt/casa/defaults"
                      / "roles/resident/assistant/doctrine.md").read_text(encoding="utf-8")
     assert "Stop key" not in system_md_text and "Stop key" not in doctrine_text
-    for text, who in ((doctrine_text, "stop it"), (system_md_text, "stops it")):
-        flat = _collapse_ws(text)
-        assert (f"messages, and {who} by asking you: call stop_work. If it is refused, say "
-                "why, naming the running engagement if one is given.") in flat
-        assert "A job lives in this chat: its questions and its result come here." in flat

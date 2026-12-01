@@ -578,76 +578,6 @@ async def test_a_stop_after_a_restart_is_taken_and_told_on_the_bot_that_posted_t
 # -- a route is decided once: birth, rebind, restart --------------------------
 
 
-async def test_a_scheduled_job_born_on_casas_bot_keeps_it_after_its_role_gets_a_bot_and_casa_restarts(
-        tmp_path, monkeypatch):
-    """A scheduled job is launched for finance while finance has no bot of
-    its own: it is born on Casa's bot, 111, and its record keeps that route.
-    Its delivery is decided at the same birth: finance has no chat of its
-    own, so the job posts nothing. Finance is then given bot 222 and Casa
-    restarts: the reloaded job keeps both — its route is still 111, and its
-    question and start line go out through neither bot."""
-    import authz_grants
-    import background_jobs
-    import tools as tools_mod
-
-    saved = (tools_mod._channel_manager, tools_mod._bus,
-             tools_mod._specialist_registry, tools_mod._engagement_registry)
-    try:
-        casa = FakeEndpoint("assistant", bot_id=CASA_BOT, is_casa=True)
-        alone = make_transport(casa, casa_bot_ids=MemoryBotIdStore(CASA_BOT))
-        tools_mod.init_tools(channel_manager=alone, bus=MagicMock(),
-                             specialist_registry=MagicMock(),
-                             mcp_registry=MagicMock())
-        assert alone.get("telegram").route_for("finance") == CASA_BOT
-
-        path = tmp_path / "engagements.json"
-        reg = await _a_registry(path)
-        host = NS(role="finance", kind="specialist",
-                  decl=NS(title="Weekly ledger"))
-        monkeypatch.setattr(background_jobs, "find_job_host", lambda *a: host)
-        monkeypatch.setattr(authz_grants, "_live_operator_identity",
-                            lambda: (OPERATOR, OPERATOR))
-        created: list = []
-
-        async def start_on_host(_host, task, context, origin, **_kw):
-            created.append(await reg.create("specialist", "finance", "in_casa",
-                                            task, {**origin, "job": _a_job_state()},
-                                            **_a_task("finance", origin)))
-            return tools_mod._result({"status": "pending",
-                                      "engagement_id": created[-1].id})
-
-        monkeypatch.setattr(tools_mod, "_start_job_on_host", start_on_host)
-        await tools_mod.start_scheduled_job("finance", NS(
-            name="weekly", type="cron", job="ledger:weekly",
-            task="Check the ledger.", context="", channel="telegram"))
-        (rec,) = created
-        assert rec.origin["_tg_bot"] == CASA_BOT
-        assert rec.delivery is None
-        await _a_flush(reg)
-
-        # finance gets its own bot; Casa restarts
-        casa = FakeEndpoint("assistant", bot_id=CASA_BOT, is_casa=True)
-        finance = FakeEndpoint("finance", bot_id=FINANCE_BOT)
-        manager = make_transport(casa, finance, casa=casa,
-                                 casa_bot_ids=MemoryBotIdStore(CASA_BOT))
-        transport = manager.get("telegram")
-        assert transport.route_for("finance") == FINANCE_BOT
-        again = await _a_registry(path)
-        loaded = again.get(rec.id)
-        assert loaded.origin["_tg_bot"] == CASA_BOT
-        assert loaded.delivery is None
-
-        assert await transport.post_job_question(
-            loaded, "q1", admitted("Split by week?"), ["Yes", "No"],
-            ["Yes", "No"]) is None
-        assert await transport.post_job_start_line(loaded) is None
-        assert calls(casa) == []
-        assert calls(finance) == []
-    finally:
-        (tools_mod._channel_manager, tools_mod._bus,
-         tools_mod._specialist_registry, tools_mod._engagement_registry) = saved
-
-
 # -- the conversation is the agent's, not the bot's ---------------------------
 
 
@@ -1257,8 +1187,7 @@ async def test_a_malformed_route_is_refused_by_every_route_bound_method(method, 
 # turn's route or from the role would post on 222. Each of Casa's consent
 # cards, install, persona and erase questions, the wipe card, the restart
 # card, plugin-health, config-sync and placeholder notices, the limit line,
-# setup dispatch, ``operator_notify`` and the scheduled job's "did not start"
-# line must make Bot API calls on 111 only, in the operator's chat there. The
+# setup dispatch and ``operator_notify`` must make Bot API calls on 111 only, in the operator's chat there. The
 # pre-boot maintenance sender runs before any endpoint exists: it posts with
 # the configured bot token, which is Casa's.
 # ---------------------------------------------------------------------------
@@ -1641,16 +1570,6 @@ async def _c_placeholder_rewrites(h, tmp_path):
     assert cleared == ["/config/triggers.yaml"]
 
 
-async def _c_job_did_not_start(h, tmp_path):
-    import background_jobs
-    import tools as tools_mod
-    h.monkeypatch.setattr(background_jobs, "find_job_host",
-                          lambda job, role, delegates: None)
-    trig = NS(name="month-end", job="close-books", task="", context="",
-                 channel="telegram", type="cron")
-    await tools_mod.start_scheduled_job("finance", trig)
-
-
 _C_SITES = {
     "trigger consent card": _c_trigger_card,
     "event consent card": _c_event_card,
@@ -1669,7 +1588,6 @@ _C_SITES = {
     "setup dispatch turn": _c_setup_dispatch,
     "operator notice": _c_operator_notify,
     "placeholder rewrite notice": _c_placeholder_rewrites,
-    "scheduled job did not start": _c_job_did_not_start,
 }
 
 _C_NO_TURN_ARG = {_c_trigger_card, _c_event_card, _c_callback_card,
@@ -2133,31 +2051,6 @@ async def test_once_casas_bot_connects_its_id_is_stored_for_this_token_and_new_t
 # -- records persisted from a turn born with CASA -----------------------------
 
 
-async def _d_launch_scheduled_job(env, registry) -> str:
-    """A job trigger fires before the bot connects: the job's engagement is
-    created, with the origin the launcher builds, in a real registry."""
-    import background_jobs
-
-    host = NS(role="assistant", kind="specialist",
-              decl=NS(title="Weekly ledger"))
-    env.monkeypatch.setattr(background_jobs, "find_job_host", lambda *a: host)
-    created: list = []
-
-    async def start_on_host(_host, task, context, origin, **_kw):
-        rec = await registry.create(kind="specialist", role_or_type="assistant",
-                                    driver="in_casa", task=task, origin=origin,
-                                    **_a_task("assistant", origin))
-        created.append(rec.id)
-        return tools._result({"status": "pending", "engagement_id": rec.id})
-
-    env.monkeypatch.setattr(tools, "_start_job_on_host", start_on_host)
-    trig = NS(name="weekly", type="cron", job="ledger:weekly",
-              task="Check the ledger.", context="", channel="telegram")
-    await tools.start_scheduled_job("assistant", trig)
-    (eid,) = created
-    return eid
-
-
 async def _d_delegate(env, origin: dict) -> None:
     from job_registry import JobRegistry
     from specialist_registry import DelegationRecord, SpecialistRegistry
@@ -2173,29 +2066,17 @@ async def _d_delegate(env, origin: dict) -> None:
 @pytest.mark.parametrize("case", _D_UNKNOWN_ID)
 async def test_records_persisted_before_casas_bot_has_an_id_deliver_through_it_after_a_restart(
         d_boot, case):
-    """A scheduled job and a delegation born from turns with the route CASA
-    are persisted with it and reloaded through the strict loaders. The
-    delegation's notice, rebuilt by the real boot replay, delivers through
-    Casa's bot once it has connected. The job's posts go to its delivery,
-    decided at its birth: born before Casa's bot had an id, it has none, so
-    its start line posts nothing before the bot connects or after."""
+    """A delegation born from a turn with the route CASA is persisted with it
+    and reloaded through the strict loader. Its notice, rebuilt by the real
+    boot replay, delivers through Casa's bot once it has connected."""
     import casa_core
-    from engagement_registry import EngagementRegistry
     from job_registry import JobRegistry
 
     env = d_boot(case)
-    tombstone = str(env.tmp / "engagements.json")
-    eid = await _d_launch_scheduled_job(
-        env, EngagementRegistry(tombstone_path=tombstone))
     trigger_turn = await _d_born_trigger(env)
     await _d_delegate(env, _d_origin(trigger_turn))
 
-    # The restart: both stores reloaded through their strict loaders.
-    engagements = EngagementRegistry(tombstone_path=tombstone)
-    await engagements.load()
-    rec = engagements.get(eid)
-    assert rec is not None and rec.origin["_tg_bot"] == CASA
-    assert rec.delivery is None
+    # The restart: the store reloaded through its strict loader.
     jobs = JobRegistry(env.tmp / "jobs.json")
     await jobs.load()
     recovered = await jobs.recover_after_restart()
@@ -2214,11 +2095,9 @@ async def test_records_persisted_before_casas_bot_has_an_id_deliver_through_it_a
     assert notice.content.origin["_tg_bot"] == CASA
 
     # Before the bot connects nothing is posted, and nothing raises.
-    assert await env.transport.post_job_start_line(rec) is None
     assert env.sent() == []
 
     await env.connect()
-    assert await env.transport.post_job_start_line(rec) is None
     out = await env.transport.send_response(
         admitted("Finance answered: October cost 412 euros."), notice.context)
     assert out is DeliveryOutcome.DELIVERED

@@ -21,7 +21,6 @@ import itertools
 import json
 import logging
 import types
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -75,7 +74,6 @@ from telegram_channel_double import MemoryBotIdStore
 from test_guest_intake import _guest
 from test_guest_reply import _Bot, shown
 from test_main_session_options import TO_A_COLLEAGUE, _assert_clamped, _reason
-from test_start_job import DECL, drain_launch_turns, runtime  # noqa: F401 — fixture
 from two_endpoints import build_two_endpoints
 
 WAIT = 5.0
@@ -1010,48 +1008,6 @@ async def test_between_turns_a_live_session_holds_a_record_of_casas(home):
     assert holder["cid"] != resting["cid"]          # each turn the SDK starts has its own
     alex.sdk.feed(result(origin=COMPLETION))
     await alex.sdk.read()
-
-
-@pytest.mark.parametrize("turn", ["his", "a line of Casa's"])
-async def test_a_job_started_under_a_mains_record_stores_it(runtime, tmp_path, turn):  # noqa: F811
-    """A background job keeps the record of the turn that started it, as
-    JSON: started from a turn of his and from a turn Casa started, in a
-    session whose ambient correlation id is a holder."""
-    agent = Agent(config=runtime.caller,
-                  session_registry=SessionRegistry(str(tmp_path / "sessions.json")),
-                  mcp_registry=McpServerRegistry(), channel_manager=tools_mod._channel_manager)
-    identity = MainIdentity(
-        role="assistant", role_id="resident:assistant", person=1, chat_id=1, bot_id=111,
-        clearance="private", name="assistant-1",
-        channel_key=build_scoped_session_key("telegram", "assistant", 1))
-    if turn == "his":
-        msg = his("classify the ledger", role="assistant", bot=111)
-        msg.context.update(chat_id="1", user_id=1)
-    else:
-        msg = note_message(identity, "Carry on.")
-    try:
-        record = agent._origin_for(msg, TurnScope.mint(msg, agent.config),
-                                   cid=msg.context["cid"])
-        cid_token = cid_var.set(sdk_client_pool._CidBox())
-        origin_token = agent_mod.origin_var.set(record)
-        try:
-            envelope = await tools_mod.start_job.handler(
-                {"job": DECL.qualified_name, "task": "Classify the ledger", "context": "all"})
-        finally:
-            agent_mod.origin_var.reset(origin_token)
-            cid_var.reset(cid_token)
-        started_job = json.loads(envelope["content"][0]["text"])
-        assert started_job["status"] == "pending", started_job
-        await drain_launch_turns()
-        rec = runtime.registry.get(started_job["engagement_id"])
-        assert rec.origin["cid"] == msg.context["cid"]
-        json.dumps(engagement_registry._persistable_origin(rec.origin))
-        [row] = json.loads(Path(runtime.registry._tombstone_path).read_text(encoding="utf-8"))
-        assert row["origin"]["cid"] == msg.context["cid"]
-        # only a turn of his starts a job as his
-        assert (rec.origin["job"].get("started_by") == "operator") is (turn == "his")
-    finally:
-        await agent.aclose()
 
 
 async def test_a_delegation_report_keeps_its_original_question(home):

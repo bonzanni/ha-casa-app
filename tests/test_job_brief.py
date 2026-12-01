@@ -3,28 +3,24 @@
 It names the job by its engagement id exactly once, right after its first
 line, and carries the launch context byte for byte. The record keeps what the
 brief is rendered from, so a resume that finds the brief never read writes
-the same brief again (``background_jobs.job_brief``). Runs ``start_job`` on the
-real launch, registry, in-casa driver and Telegram channel
-(``test_start_job.runtime``).
+the same brief again (``background_jobs.job_brief``). Runs the real launch,
+registry, in-casa driver and Telegram channel (``test_start_job.runtime``).
 """
 from __future__ import annotations
 
 import dataclasses
-import json
 from types import SimpleNamespace
 
 import pytest
 
-import agent
 import background_jobs as jobs
-import tools
 from engagement_registry import EngagementRegistry
 
 try:
-    from tests.test_start_job import DECL, drain_launch_turns, runtime  # noqa: F401
+    from tests.test_start_job import DECL, drain_launch_turns, launch, runtime  # noqa: F401
     from tests.test_start_job import Client as LaunchClient
 except ImportError:
-    from test_start_job import DECL, drain_launch_turns, runtime  # noqa: F401
+    from test_start_job import DECL, drain_launch_turns, launch, runtime  # noqa: F401
     from test_start_job import Client as LaunchClient
 
 pytestmark = [pytest.mark.unit]   # asyncio_mode = auto (pytest.ini)
@@ -40,15 +36,7 @@ async def _launch(runtime, monkeypatch):
     host = jobs.JobHost('specialist', 'finance', decl, SimpleNamespace(name='ledger'))
     monkeypatch.setattr(jobs, 'find_job_host', lambda name, caller, roles:
                         host if name == decl.qualified_name and 'finance' in roles else None)
-    token = agent.origin_var.set(dict(role='assistant', execution_role='assistant',
-                                      channel='telegram', _tg_bot=111, chat_id='1', cid='test',
-                                      user_text='classify', _operator_turn=True))
-    try:
-        envelope = await tools.start_job.handler(
-            {"job": decl.qualified_name, "task": TASK, "context": CONTEXT})
-    finally:
-        agent.origin_var.reset(token)
-    reply = json.loads(envelope['content'][0]['text'])
+    reply = await launch(task=TASK, context=CONTEXT)
     assert reply['status'] == 'pending', reply
     await drain_launch_turns()
     return runtime.registry.get(reply['engagement_id'])

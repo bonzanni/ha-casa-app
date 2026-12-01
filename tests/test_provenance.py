@@ -43,7 +43,7 @@ def test_reserved_context_keys_are_exactly_the_spec_set():
         "_voice_delivery_offer",
         # Release A: unspoofable server-set webhook-origin markers.
         "_origin_route", "_origin_clearance",
-        # S6 (INV-TRIG-022): a job trigger's fire — never a chat message.
+        # S6: a job trigger's fire — never a chat message.
         "_scheduled_job",
         "_reply_note",
         # the channel's mark that a turn opens an agent's own chat — a caller

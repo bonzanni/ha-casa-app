@@ -1,4 +1,4 @@
-"""Background-job declaration, discovery, and resident prompt coverage."""
+"""Background-job declaration and discovery."""
 from __future__ import annotations
 
 import json
@@ -7,23 +7,16 @@ from pathlib import Path
 import pytest
 
 import plugin_registry
-from agent import _render_jobs_block
-from agent_registry import AgentRegistry
 from background_jobs import find_job_host
-from config import AgentConfig, CharacterConfig, DelegateEntry, MemoryConfig, ToolsConfig
 from plugin_store import StoreError, validate_manifest
 
 try:
     from tests.plugin_fixtures import entry, mk_artifact, mk_registry
-    from tests.role_artifact_stub import STUB_ROLE_ARTIFACT
 except ImportError:
     from plugin_fixtures import entry, mk_artifact, mk_registry
-    from role_artifact_stub import STUB_ROLE_ARTIFACT
 
 
 pytestmark = pytest.mark.unit
-
-_START_JOB = "mcp__casa-framework__start_job"
 
 
 def _job(**overrides):
@@ -82,64 +75,8 @@ def _load_jobs(tmp_path, monkeypatch):
         registry_path=mk_registry(tmp_path, [plugin]), store_root=store)
 
 
-def _cfg(role: str, name: str, *, delegates=(), allowed=()):
-    return AgentConfig(
-        role_artifact=STUB_ROLE_ARTIFACT,
-        role=role,
-        model="claude-sonnet-4-6",
-        system_prompt="You are helpful.",
-        character=CharacterConfig(name=name),
-        tools=ToolsConfig(allowed=list(allowed), permission_mode="acceptEdits"),
-        memory=MemoryConfig(token_budget=0),
-        delegates=list(delegates),
-    )
-
-
-def _agent_registry(assistant):
-    return AgentRegistry.build(
-        residents={"assistant": assistant},
-        specialists={
-            "finance": _cfg("finance", "Alex"),
-            "hidden": _cfg("hidden", "Hannah"),
-        },
-    )
-
-
-def test_delegatable_job_renders_and_non_delegate_job_does_not(tmp_path, monkeypatch):
-    _load_jobs(tmp_path, monkeypatch)
-    assistant = _cfg(
-        "assistant", "Ellen",
-        delegates=[DelegateEntry(agent="finance", purpose="Money.",
-                                 when="Asked about money.")],
-    )
-    block = _render_jobs_block(
-        assistant.role, assistant.delegates, _agent_registry(assistant),
-        allowed_tools=[_START_JOB])
-    assert block == (
-        "<jobs>\n"
-        "- finance:classify — Classify transactions: Classify unreviewed "
-        "transactions in batches (Alex's own job: in text, ask Alex with a sync "
-        "delegation; Alex starts it itself and runs it)\n"
-        "</jobs>"
-    )
-    assert "Hannah" not in block
-
-
 def test_find_job_host_uses_delegate_order(tmp_path, monkeypatch):
     _load_jobs(tmp_path, monkeypatch)
     host = find_job_host("finance:classify", "assistant", ["hidden", "finance"])
     assert host is not None
     assert host.role == "hidden"
-
-
-def test_resident_without_start_job_does_not_get_jobs_block(tmp_path, monkeypatch):
-    _load_jobs(tmp_path, monkeypatch)
-    assistant = _cfg(
-        "assistant", "Ellen",
-        delegates=[DelegateEntry(agent="finance", purpose="Money.",
-                                 when="Asked about money.")],
-        allowed=[],
-    )
-    assert _render_jobs_block(
-        assistant.role, assistant.delegates, _agent_registry(assistant), allowed_tools=[]
-    ) == ""

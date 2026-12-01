@@ -185,7 +185,7 @@ class TestEngagementTurnCid:
         holder["client"] = client
         box = _CidBox()
         box.value = ENGAGING
-        cid_var.set(box)  # the resident read task's binding when start_job runs
+        cid_var.set(box)  # the resident read task's binding when the job launches
         seen = []
         client.scripts = [[text_frame("Start"), observe(driver, rec, seen, "brief"), result()],
                           [observe(driver, rec, seen, "t1"), result()],

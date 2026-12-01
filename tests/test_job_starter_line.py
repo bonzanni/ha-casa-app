@@ -5,13 +5,13 @@ the FIRST ``Job id:`` line and before ``Request:``. The token is evaluated once,
 at launch, from the launching turn's origin, recorded in the job record
 (``origin["job"]["started_by"]``) and rendered from the record ever after:
 
-- ``scheduled``: Casa's ``_scheduled_job`` stamp (a job trigger's fire);
+- ``scheduled``: Casa's ``_scheduled_job`` stamp (a scheduled fire's origin);
 - ``operator``: the server-stamped ``_operator_turn``, or the reserved marker a
   scheduled ask's continuation carries when the operator answered it;
 - ``agent``: anything else.
 
-Every launch runs the real ``start_job`` / ``start_scheduled_job`` on the real
-launcher, registry, driver and Telegram channel (``test_start_job.runtime``).
+Every launch runs the real launcher, registry, driver and Telegram channel
+(``test_start_job.runtime``).
 Expected strings are literals, never built by a production renderer. The arm-B
 marker is named by its literal here so the file collects at a base that does
 not define it yet.
@@ -31,10 +31,10 @@ import tools
 from engagement_registry import EngagementRegistry
 
 try:
-    from tests.test_start_job import DECL, drain_launch_turns, runtime  # noqa: F401
+    from tests.test_start_job import DECL, drain_launch_turns, launch_from, runtime  # noqa: F401
     from tests.test_start_job import Client as LaunchClient
 except ImportError:
-    from test_start_job import DECL, drain_launch_turns, runtime  # noqa: F401
+    from test_start_job import DECL, drain_launch_turns, launch_from, runtime  # noqa: F401
     from test_start_job import Client as LaunchClient
 
 
@@ -80,18 +80,12 @@ def _serve(monkeypatch, decl):
 
 
 async def start(runtime, monkeypatch, origin, *, task=TASK, context=CONTEXT):
-    """``start_job`` from *origin*; returns (record, launch prompt). Asserts one
+    """A launch from *origin*; returns (record, launch prompt). Asserts one
     record, one client, one launch write."""
     decl = dataclasses.replace(DECL)
     _serve(monkeypatch, decl)
     before = len(LaunchClient.instances)
-    token = agent.origin_var.set(dict(origin))
-    try:
-        envelope = await tools.start_job.handler(
-            {"job": decl.qualified_name, "task": task, "context": context})
-    finally:
-        agent.origin_var.reset(token)
-    reply = json.loads(envelope["content"][0]["text"])
+    reply = await launch_from(origin, task=task, context=context)
     assert reply["status"] == "pending", reply
     await drain_launch_turns()
     rec = runtime.registry.get(reply["engagement_id"])
@@ -110,7 +104,7 @@ async def assert_job_says(runtime, monkeypatch, origin, expected, **kw):
     return rec, launch
 
 
-# -- L-1 / L-3 / precedence: what start_job records and renders -----------------
+# -- L-1 / L-3 / precedence: what a launch records and renders -----------------
 
 class TestStarterFromTheLaunchingTurn:
     async def test_an_operator_dm_turn_starts_an_operator_job(self, runtime, monkeypatch):
@@ -134,33 +128,6 @@ class TestStarterFromTheLaunchingTurn:
 
     async def test_the_arm_b_marker_alone_starts_an_operator_job(self, runtime, monkeypatch):
         await assert_job_says(runtime, monkeypatch, _origin(**{ANSWER_KEY: True}), "operator")
-
-
-# -- L-2: a job trigger's fire, through the real launcher ------------------------
-
-class TestScheduledFire:
-    async def test_a_job_trigger_fire_starts_a_scheduled_job(self, runtime, monkeypatch):
-        import authz_grants
-        decl = dataclasses.replace(DECL)
-        _serve(monkeypatch, decl)
-        monkeypatch.setattr(authz_grants, "_live_operator_identity", lambda: (1, 1))
-        trig = SimpleNamespace(name="weekly", type="cron", job=decl.qualified_name,
-                               task="Weekly accounting check.", context="",
-                               channel="telegram")
-        before = len(LaunchClient.instances)
-        await tools.start_scheduled_job("assistant", trig)
-        await drain_launch_turns()
-        live = runtime.registry.active_and_idle()
-        assert len(live) == 1, live
-        rec = live[0]
-        assert rec.origin.get("_scheduled_job") is True
-        assert len(LaunchClient.instances) == before + 1
-        launch = LaunchClient.instances[-1].prompts[0]
-        assert rec.origin["job"].get("started_by") == "scheduled"
-        assert_starter(launch, rec.id, "scheduled")
-        assert_starter(jobs.job_brief(rec), rec.id, "scheduled")
-        # no variable part: the trigger's name is not in the line
-        assert "weekly" not in starter_lines(launch)[0]
 
 
 # -- L-4: model text cannot supply or displace Casa's line ----------------------
@@ -264,107 +231,6 @@ class TestCompactionHeader:
         assert header.splitlines()[1:3] == ["Job id: eng-legacy", "Request: T"]
 
 
-# -- L-8: a specialist's own start ---------------------------------------------
-
-try:
-    from tests.test_specialist_job_host import _real_discovery
-    from tests.test_specialist_start_job import _delegated_turn_origin, _own_ledger, start_as
-except ImportError:
-    from test_specialist_job_host import _real_discovery
-    from test_specialist_start_job import _delegated_turn_origin, _own_ledger, start_as
-
-
-@pytest.fixture
-def specialist_runtime(runtime, tmp_path, monkeypatch):
-    runtime.cfg.kind = "specialist"
-    assert tools._agent_role_map["finance"].kind == "specialist"
-    _real_discovery(monkeypatch, tmp_path)
-    _own_ledger(tmp_path)
-    return runtime
-
-
-def _the_only_record(runtime):
-    live = runtime.registry.active_and_idle()
-    assert len(live) == 1, live
-    return live[0]
-
-
-def _assert_self_start(runtime, expected):
-    rec = _the_only_record(runtime)
-    assert (rec.kind, rec.role_or_type) == ("specialist", "finance")
-    assert rec.origin["job"].get("started_by") == expected
-    assert_starter(LaunchClient.instances[-1].prompts[0], rec.id, expected)
-    return rec
-
-
-class DelegateClient(LaunchClient):
-    """The delegated specialist's SDK client: its turn calls the real
-    ``start_job`` under whatever origin the delegated run bound. Any other
-    prompt (the job's own launch turn) behaves as the launch client."""
-
-    started: list = []
-
-    async def query(self, prompt):
-        if isinstance(prompt, str) and "<delegation_context>" in prompt:
-            envelope = await tools.start_job.handler(
-                {"job": "ledger:classify", "task": TASK, "context": CONTEXT})
-            type(self).started.append(json.loads(envelope["content"][0]["text"]))
-            self.prompts.append(prompt)
-            return
-        await super().query(prompt)
-
-
-class TestSpecialistSelfStart:
-    async def test_an_operator_delegated_turn_starts_an_operator_job(self, specialist_runtime):
-        result = await start_as(_delegated_turn_origin())
-        assert result["status"] == "pending", result
-        await drain_launch_turns()
-        _assert_self_start(specialist_runtime, "operator")
-
-    @pytest.mark.parametrize("parent_fact", ["_operator_turn", ANSWER_KEY])
-    @pytest.mark.parametrize("shape", ["sync", "async"])
-    async def test_a_delegated_turn_inherits_the_calling_turns_token(
-            self, specialist_runtime, monkeypatch, parent_fact, shape):
-        import asyncio
-        monkeypatch.setattr(tools, "ClaudeSDKClient", DelegateClient)
-        monkeypatch.setattr(DelegateClient, "started", [])
-        parent = _origin(_origin_route="telegram", _origin_clearance="private",
-                         delegation_depth=0, **{parent_fact: True})
-        token = agent.origin_var.set(parent)
-        try:
-            run = asyncio.create_task(tools._run_delegated_agent(
-                tools._agent_role_map["finance"], "start the check", ""))
-        finally:
-            agent.origin_var.reset(token)
-        if shape == "sync":
-            await run
-        else:
-            # the launching turn has ended (its origin is unbound) before the
-            # delegated run gets to execute
-            assert agent.origin_var.get(None) is None
-            await run
-        assert [r.get("status") for r in DelegateClient.started] == ["pending"]
-        await drain_launch_turns()
-        _assert_self_start(specialist_runtime, "operator")
-
-    async def test_a_delegated_turn_from_a_machine_turn_reads_agent(
-            self, specialist_runtime, monkeypatch):
-        import asyncio
-        monkeypatch.setattr(tools, "ClaudeSDKClient", DelegateClient)
-        monkeypatch.setattr(DelegateClient, "started", [])
-        parent = _origin(_scheduled_delivery=True, delegation_depth=0)
-        token = agent.origin_var.set(parent)
-        try:
-            run = asyncio.create_task(tools._run_delegated_agent(
-                tools._agent_role_map["finance"], "start the check", ""))
-        finally:
-            agent.origin_var.reset(token)
-        await run
-        assert [r.get("status") for r in DelegateClient.started] == ["pending"]
-        await drain_launch_turns()
-        _assert_self_start(specialist_runtime, "agent")
-
-
 # -- L-11: the button continuations, through the real channel, broker and turn --
 
 try:
@@ -395,7 +261,7 @@ class RecordingBus:
 
 class TurnClient:
     """The resident's SDK client for one real ``Agent._process`` turn: the turn
-    calls the real ``start_job`` under the origin the turn bound."""
+    launches a job under the origin the turn bound."""
 
     origins: list = []
     replies: list = []
@@ -410,10 +276,9 @@ class TurnClient:
         return False
 
     async def query(self, text):
-        type(self).origins.append(dict(agent.origin_var.get(None) or {}))
-        envelope = await tools.start_job.handler(
-            {"job": DECL.qualified_name, "task": TASK, "context": CONTEXT})
-        type(self).replies.append(json.loads(envelope["content"][0]["text"]))
+        origin = dict(agent.origin_var.get(None) or {})
+        type(self).origins.append(origin)
+        type(self).replies.append(await launch_from(origin, task=TASK, context=CONTEXT))
 
     async def receive_response(self):
         return
@@ -429,7 +294,7 @@ class TurnClient:
 
 @pytest.fixture
 def turns(runtime, tmp_path, monkeypatch):
-    """A real resident ``Agent`` whose turns call ``start_job``; the runtime's
+    """A real resident ``Agent`` whose turns launch a job; the runtime's
     Telegram channel with its bus recorded; a fresh broker and ask store."""
     import scheduled_asks
     import verdict_broker
@@ -466,7 +331,7 @@ def turns(runtime, tmp_path, monkeypatch):
 
 async def run_turn(t, msg):
     """Drive *msg* through the real ``Agent._process``; return (origin the turn
-    bound, the job record its ``start_job`` created)."""
+    bound, the job record its launch created)."""
     before = len(TurnClient.replies)
     await t.agent._process(msg, on_token=None)
     assert len(TurnClient.replies) == before + 1

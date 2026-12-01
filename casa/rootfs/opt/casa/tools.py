@@ -1347,7 +1347,7 @@ _MEDIA_SEND_DEBITS_MAX_KEYS: int = 512
 _delegation_quota_key: ContextVar[str] = ContextVar(
     "_delegation_quota_key", default="")
 
-# S7a (INV-BGJOB-008): set ONLY around the one ``_prelaunch`` call of a
+# S7a: set ONLY around the one ``_prelaunch`` call of a
 # specialist's start of its own job (``_launch_interactive_engagement``), so
 # that call skips the two gates a self-start has no use for — the delegation
 # ACL (no other agent is targeted) and the depth cap. Reset before any task is
@@ -2803,10 +2803,6 @@ SPECIALIST_CASA_GRANTS: tuple[str, ...] = (
 # and executors.
 MANDATORY_BRIDGE_CASA_GRANTS: tuple[str, ...] = SPECIALIST_CASA_GRANTS
 
-# S7a: the one grant a specialist's pinned or delegated build may be offered for
-# starting its own plugins' jobs (``background_jobs.offers_start_job``).
-START_JOB_GRANT: str = "mcp__casa-framework__start_job"
-
 
 def _delegated_resolution(cfg):
     """The plugin resolution a delegated session of *cfg* is built from, with
@@ -3122,14 +3118,6 @@ def _build_specialist_options(
     for grant in _inbox_tools:                       # S6 §2.3, the same condition as the path
         if grant not in allowed_tools:
             allowed_tools.append(grant)
-    # S7a §3.1 (INV-BGJOB-008): a specialist's pinned or delegated build that
-    # loads a job-declaring plugin is offered start_job — visibility only;
-    # the handler decides which job at the call. On a tap the S5 pin refuses it.
-    _job_tools = ((START_JOB_GRANT,) if background_jobs.offers_start_job(
-        cfg, resolution, engagement=bool(extra_casa_tools)) else ())
-    for grant in _job_tools:
-        if grant not in allowed_tools:
-            allowed_tools.append(grant)
 
     # S8 plugin access profiles: the plan is read HERE from the live snapshot
     # at construction (a recorded-artifact resume reaches this builder too —
@@ -3161,11 +3149,11 @@ def _build_specialist_options(
 
     if _mcp_registry is not None:
         # S6 (diff round 1, Astra): a casa-framework tool granted in code — the
-        # engagement and job launch grants, the inbox tools, start_job,
+        # engagement and job launch grants, the inbox tools,
         # guest_access, stop_work, a main's send_message — needs the server
         # that exposes it, whatever the config's own server list says
         _server_names = list(cfg.mcp_server_names)
-        if ((extra_casa_tools or _inbox_tools or _job_tools or _code_granted_tools)
+        if ((extra_casa_tools or _inbox_tools or _code_granted_tools)
                 and "casa-framework" not in _server_names):
             _server_names.append("casa-framework")
         mcp_servers = _mcp_registry.resolve(
@@ -6167,8 +6155,7 @@ async def _prelaunch(
         })
 
     # A4 mode gate — BEFORE target resolution. A job's engagement needs a
-    # text channel (a scheduled fire on a voice trigger reaches here; the
-    # start_job tool refuses voice itself). Async is accepted only when ingress
+    # text channel. Async is accepted only when ingress
     # bound a current acknowledged delivery route on the server-owned WS
     # connection; SSE and route-shaped tool/context spoofing fail here before
     # requires/concurrency/progress or any launch side effect.
@@ -7707,153 +7694,14 @@ async def _launch_interactive_engagement(
             spawn_owned.release()
 
 
-async def _start_job_on_host(host: Any, task: str, context: str, origin: dict,
-                             *, self_host: bool = False) -> dict:
-    """S6 §3.3 — the ONE job launcher, from the resolved host onward: the claim
-    (INV-BGJOB-006), the specialist's plugin pin before any await, the one
-    launch owner with ``plugin_host`` only for a resident host, and the claim's
-    release in ``finally``. ``start_job`` calls it after its own refusals; the
-    scheduled fire (``start_scheduled_job``) calls it with a scheduled origin —
-    one place knows how a job is launched, not two edits that must agree."""
-    role, job = host.role, host.decl
-    # A job reports to the operator (its start, parked, question and ended
-    # lines): a surface of its host, so it starts only where that host's own
-    # chat is open — never falling back to the resident's chat.
-    surface = _host_surface_refusal(role)
-    if surface is not None:
-        return _result({"status": "error", "kind": surface.kind,
-                        "message": surface.text})
-    refusal = background_jobs.claim_job_start(host, _engagement_registry)
-    if refusal is not None:
-        return _result(refusal)
-    if host.kind == "specialist":
-        # S1b: pin the SELECTED plugin's registry identity now, before any
-        # await, so the job guard still sees it when the plugin is unassigned
-        # while the launch awaits (the record's artifact rows come from a later
-        # resolution). No `model`: that key is the resident worker's, and the
-        # record stays a specialist engagement (the worker path keys on kind).
-        origin["plugin_job"] = {"plugin": background_jobs.host_plugin_name(host)}
-    try:
-        return await _launch_interactive_engagement(
-            role, task, context, origin,
-            job=job, plugin_host=host if host.kind == "resident" else None,
-            task_birth=_task_birth("", task, role, origin),
-            **({"self_host": True} if self_host else {}))
-    finally:
-        background_jobs.release_job_start(background_jobs.host_plugin_name(host))
-
-
-def _host_surface_refusal(role: str) -> Any:
-    """The capability rule for a job's host *role*: ``None`` when its own
-    chat is open (the resident's always is), else the typed refusal."""
-    import own_voice
-    return own_voice.require_open_chat(role, label=_display_name_for_role(role))
-
-
-async def start_scheduled_job(role: str, trig: Any) -> None:
-    """S6 §3.3 (INV-TRIG-022): a scheduled trigger whose target is a plugin job.
-    No resident turn: the host is resolved now (it may have changed since the
-    entry was written), the operator's identity and clearance are built exactly
-    as the DM ingress builds them for the authenticated operator, the origin
-    carries what the job's delivered slots and the recall gate read, and the
-    ONE launcher starts the job. A fire that cannot start it tells the operator
-    once — the admission decision as a past event at this occurrence — naming
-    the hosting specialist (the resident when there is no host); with
-    no operator to tell, it only logs. Nothing is retried before the next
-    occurrence."""
-    import authz_grants
-    import background_jobs
-    import chat_notes
-    import ingress_identity as ingress_mod
-    import result_broker as rb
-    from log_cid import new_cid
-    from provenance import scheduled_delivery_markers
-    import scheduled_asks
-
-    cfg = _agent_role_map.get(role)
-    delegates = [d.agent for d in (getattr(cfg, "delegates", None) or [])]
-    host = background_jobs.find_job_host(str(trig.job), role, delegates)
-    identity = authz_grants._live_operator_identity()
-    if identity is None:
-        logger.warning("scheduled job %s for %s: no operator to tell; not started", trig.name, role)
-        return
-    chat_id, user_id = identity
-    title = str(getattr(getattr(host, "decl", None), "title", "") or trig.job)
-    label = rb.post_label(host.role if host is not None else role)
-
-    async def tell(reason: str) -> None:
-        line = chat_notes.bounded_line('{label}: "{title}" did not start — ' + reason,
-                                       label=label, fields={"title": title})
-        # Casa's own notice, through Casa's bot; the chat's agent reads the
-        # same line as a note at its next turn in that bot's chat.
-        channel = _casa_endpoint()
-        try:
-            if channel is not None:
-                await channel.deliver_casa_notice(chat_id, line)
-        except Exception as exc:  # noqa: BLE001 — nothing more is attempted
-            logger.warning("scheduled job notice failed: %s", type(exc).__name__)
-        if channel is not None and channel.has_bot_id:
-            chat_notes.record(channel.bot_id, chat_id, line)
-
-    if host is None:
-        await tell("no host was available at this occurrence.")
-        return
-    try:
-        trusted = ingress_mod.ingress_identity(
-            "telegram", sender_id=str(user_id),
-            sender_display_name="operator",
-            sender_is_operator=True)
-        clearance = trusted.server_origin.clearance
-    except Exception:  # noqa: BLE001 — no identity ⇒ the "no operator" refusal (C2)
-        logger.warning("scheduled job %s for %s: operator identity unavailable; not started",
-                       trig.name, role, exc_info=True)
-        return
-    origin = {
-        "role": role, "execution_role": role, "channel": trig.channel,
-        "source": "scheduler", "message_type": "scheduled",
-        "chat_id": chat_id, "user_id": user_id, "user_name": "operator",
-        "cid": new_cid(), "trigger": trig.name,
-        "_origin_route": "telegram", "_origin_clearance": clearance,
-        **scheduled_delivery_markers(
-            trig.channel, scheduled_asks.epoch_for(role, f"{trig.type}-{trig.name}")),
-        "_scheduled_job": True,
-    }
-    # The job has no parent turn: its route is decided here, once, and
-    # persists with its record, so every later post and question of the job
-    # goes through the same bot whatever the role is bound to later.
-    transport = _transport()
-    if transport is not None:
-        origin["_tg_bot"] = transport.route_for(role)
-    result = await _start_job_on_host(host, str(trig.task or title), str(trig.context or ""), origin)
-    try:
-        payload = json.loads(result["content"][0]["text"])
-    except Exception:  # noqa: BLE001 — an unreadable result is a failed launch
-        payload = {"status": "error", "kind": "unknown"}
-    if payload.get("status") == "error":
-        kind = str(payload.get("kind") or "unknown")
-        if kind.startswith("own_chat_"):
-            # the host's own chat is not open: its job posts nowhere, and the
-            # resident's chat is not its place either
-            logger.info("scheduled job %s for %s not started: %s",
-                        trig.name, role, kind)
-            return
-        reason = {
-            "job_busy": "another job of this plugin held the claim at this occurrence.",
-            "busy": "Casa was at its work limit at this occurrence.",
-            "job_not_declared": "no host was available at this occurrence.",
-        }.get(kind, f"({kind}).")
-        await tell(reason)
-
-
 async def tell_schedule_refusal(owner_role: str, line: str) -> None:
     """Try once to tell the operator that a schedule of *owner_role*'s (an
     entry with ``to``) did not run, or did not finish: *line*, as Casa's own
-    notice through Casa's bot, as ``start_scheduled_job`` tells a job that did
-    not start. One attempt, no retry. Only a notice Telegram took is also kept
-    for the agent of *owner_role*'s chat, which reads it as a note at its next
-    turn there that reads the chat's notes (a line asking it to carry on does
-    not); one that was not delivered was not said. With no operator to tell,
-    it only logs."""
+    notice through Casa's bot. One attempt, no retry. Only a notice Telegram
+    took is also kept for the agent of *owner_role*'s chat, which reads it as
+    a note at its next turn there that reads the chat's notes (a line asking
+    it to carry on does not); one that was not delivered was not said. With
+    no operator to tell, it only logs."""
     import authz_grants
     import chat_notes
 
@@ -7889,110 +7737,6 @@ _TASK_FIELD = {"type": "string", "description": (
     "where it is.")}
 _CONTEXT_FIELD = {"type": "string", "description": (
     f"At most {specialist_limits._MAX_CONTEXT_CHARS:,} characters.")}
-
-
-@tool(
-    "start_job",
-    "Start a background job: one listed in <jobs>, or, for a specialist, one its own "
-    "plugins declare. A job <jobs> lists as a delegate's own is started by delegating the "
-    "request to that delegate. It runs as one long session, and the chat's resident is "
-    "notified when it ends.",
-    {"type": "object",
-     "properties": {
-         "job": {"type": "string"},
-         "task": _TASK_FIELD,
-         "context": _CONTEXT_FIELD,
-     },
-     "required": ["job", "task", "context"]},
-)
-async def start_job(args: dict) -> dict:
-    origin = _snapshot_origin()
-    if origin.get("channel") == "voice":
-        return _result({"status": "error", "kind": "job_needs_text_channel"})
-    caller = str(origin.get("execution_role") or origin.get("role", ""))
-    cfg = _agent_role_map.get(caller)
-    # S7a (INV-BGJOB-008): a specialist's own delegated or pinned turn (no
-    # engagement bound) starts only a job its own plugins declare, hosted on
-    # itself; every other caller resolves hosts exactly as before.
-    self_host = (engagement_var.get(None) is None
-                 and getattr(cfg, "kind", "") == "specialist")
-    if self_host:
-        hosts = background_jobs.own_job_hosts(caller)
-        host = next((h for h in hosts
-                     if h.decl.qualified_name == args.get("job", "")), None)
-        # the work's origin: the calling turn's, without the markers that identify
-        # the calling turn (its quota and echo key, its conversation, its
-        # task's delivery: the job is a task of its own, born at its launch)
-        from provenance import TASK_DELIVERY_KEY
-        origin = {k: v for k, v in origin.items()
-                  if k not in ("_delegation_id", "_delegated_session_id",
-                               TASK_DELIVERY_KEY)}
-    else:
-        # A specialist's list names the colleagues it may ask; it never makes
-        # their jobs startable from the specialist.
-        delegates = ([] if getattr(cfg, "kind", "") == "specialist"
-                     else [d.agent for d in (getattr(cfg, "delegates", None) or [])])
-        host = background_jobs.find_job_host(args.get("job", ""), caller, delegates)
-    if host is None:
-        names = [h.decl.qualified_name for h in (
-            hosts if self_host else background_jobs.startable_jobs(caller, delegates))]
-        return _result({
-            "status": "error", "kind": "job_not_declared",
-            "message": "Startable jobs: " + (", ".join(names) or "none"),
-        })
-    role, job = host.role, host.decl
-    result = await _start_job_on_host(host, args.get("task", ""), args.get("context", "") or "", origin,
-                                      **({"self_host": True} if self_host else {}))
-    payload = json.loads(result["content"][0]["text"])
-    if payload.get("status") == "pending":
-        await _acknowledge_job_start(payload.get("engagement_id"))
-    if self_host:
-        # #1229: a specialist relays its own start to the operator; the id is
-        # Casa's, not theirs — every result names the job instead
-        payload.pop("engagement_id", None)
-    if payload.get("kind") == "busy":
-        payload["message"] = "Casa is at its concurrent-work limit. Try again shortly."
-        return _result(payload)
-    if payload.get("status") == "pending":
-        payload.update(
-            job=job.qualified_name, title=job.title, agent=role,
-            message=f"Started {job.title}.")
-        return _result(payload)
-    return _result(payload) if self_host else result
-
-
-_START_LINE_TIMEOUT_S = 10.0
-
-
-async def _acknowledge_job_start(engagement_id: Any) -> None:
-    """The start of a job the operator started — directly or through an agent
-    acting on their message — acknowledged in the chat: 👍 on his request, or,
-    when that cannot be put there, the silent start line. A job the scheduler
-    started gets neither, and nor does one an agent started on its own: neither
-    was asked for in the chat. Each step is bounded; a failure is logged with
-    its class."""
-    rec = (_engagement_registry.get(engagement_id)
-           if _engagement_registry is not None and isinstance(engagement_id, str)
-           else None)
-    if rec is None or (rec.origin.get("job") or {}).get("started_by") != "operator":
-        return
-    channel = _transport()
-    react = getattr(channel, "react_job_request", None)
-    if callable(react):
-        try:
-            if await asyncio.wait_for(react(rec), _START_LINE_TIMEOUT_S):
-                return
-        except Exception as exc:  # noqa: BLE001 — the start line stands in
-            logger.warning("job %s reaction not set: %s", rec.id[:8],
-                           type(exc).__name__)
-    poster = getattr(channel, "post_job_start_line", None)
-    if not callable(poster):
-        return
-    try:
-        await asyncio.wait_for(poster(rec), _START_LINE_TIMEOUT_S)
-    except Exception as exc:  # noqa: BLE001 — a start line is never the job's fault
-        logger.warning("job %s start line not posted: %s", rec.id[:8],
-                       type(exc).__name__)
 
 
 def _delegation_mode_for(cfg: Any, mode: str) -> str:
@@ -8044,8 +7788,7 @@ async def delegate_to_agent(args: dict) -> dict:
     return ``pending`` immediately.
 
     ``mode="interactive"`` is retired and refused (``interactive_retired``)
-    before any gate; a specialist's background job still runs as an
-    engagement, through ``start_job``.
+    before any gate.
     """
     # TOTAL over arbitrary JSON, exactly as the `mode` coercion below is and
     # for the same reason: `args` can carry any type on the paths that don't
@@ -13085,10 +12828,6 @@ _TRIGGER_ENTRY_FIELDS = {
     "prompt_file": {"type": "string"},
     "clearance": {"type": "string",
                   "enum": ["public", "friends", "family"]},
-    # S6: a scheduled entry that starts a plugin job instead of a resident turn
-    "job": {"type": "string"},
-    "task": {"type": "string"},
-    "context": {"type": "string"},
     # A scheduled entry whose request goes into that agent's own chat session
     "to": {"type": "string"},
     "auth": {"type": "object", "properties": {
@@ -13132,11 +12871,7 @@ def _resident_triggers_path(role: str) -> "tuple[str | None, dict | None]":
     "against the triggers schema and leaves every other entry untouched — this "
     "is the ONLY way to write that file; hand-editing it is denied, because a "
     "resident's reminder tools write the same file from another writer and a "
-    "hand edit silently discards whatever landed since you read it. A `job` "
-    "entry (`<plugin manifest name>:<job name>`, no prompt) is checked here: "
-    "the call refuses a job the resident cannot start (`job_not_declared`, "
-    "listing the jobs it can), and its ok result names where each fire starts "
-    "the job (`job_host`). A `to` entry (interval or cron, telegram, with a "
+    "hand edit silently discards whatever landed since you read it. A `to` entry (interval or cron, telegram, with a "
     "prompt) writes each fire's request into that agent's own chat session "
     "instead of a turn of the resident; the call refuses an agent without a "
     "chat (`to_has_no_chat`, listing the ones it can name). Does NOT "
@@ -13156,23 +12891,13 @@ async def config_trigger_upsert(args: dict) -> dict:
     if err is not None:
         return err
 
+    # Judged on the arguments as given: projected onto the entry fields, a
+    # call naming a job with a valid prompt would be written as a prompt entry.
+    if any(k in args for k in ("job", "task", "context")):
+        return _result({"status": "error", "kind": "jobs_are_gone",
+                        "message": ("Background jobs no longer exist. A schedule "
+                                    "for another agent names it with `to`.")})
     entry = {k: args[k] for k in _TRIGGER_ENTRY_FIELDS if k in args}
-    host = None
-    if entry.get("job"):
-        # S6 §3.2: a job entry is judged here, at the write — the launcher's own
-        # text-channel rule, then startability by THIS resident now (the fire
-        # judges it again at every occurrence; registration never does, R1-2)
-        if str(entry.get("channel") or "") != "telegram":
-            return _result({"status": "error", "kind": "job_needs_text_channel",
-                            "message": "A scheduled job runs only on telegram."})
-        import background_jobs
-        cfg = _agent_role_map.get(role)
-        delegates = [d.agent for d in (getattr(cfg, "delegates", None) or [])]
-        host = background_jobs.find_job_host(str(entry["job"]), role, delegates)
-        if host is None:
-            names = [h.decl.qualified_name for h in background_jobs.startable_jobs(role, delegates)]
-            return _result({"status": "error", "kind": "job_not_declared",
-                            "message": "Startable jobs: " + (", ".join(names) or "none")})
     to_name = None
     if "to" in entry:
         # The agent whose chat session gets each fire's request: a role
@@ -13200,37 +12925,21 @@ async def config_trigger_upsert(args: dict) -> dict:
         return _result({"status": "error", "kind": "trigger_write_refused",
                         "message": str(exc)})
     out = {"status": "ok", "outcome": outcome, "role": role, "name": entry["name"]}
-    host_ref = None
-    if host is not None:
-        host_ref = f"{host.kind}:{host.role}"
-        out["job_host"] = host_ref
     out["message"] = _upsert_ok_message(entry["name"], outcome, role,
-                                        job=entry.get("job"), host=host_ref,
                                         to_name=to_name)
     return _result(out)
 
 
 def _upsert_ok_message(name: str, outcome: str, role: str, *,
-                       job: "str | None" = None, host: "str | None" = None,
                        to_name: "str | None" = None) -> str:
-    """The ok message of ``config_trigger_upsert``. #1437: for a job entry it
-    states where the job starts, so the configurator never reports a startable
-    job as one that will not run, nor a plugin grant to the resident as needed.
-    For an entry with ``to`` it names the agent whose chat session each fire
-    writes into (*to_name*)."""
+    """The ok message of ``config_trigger_upsert``. For an entry with ``to``
+    it names the agent whose chat session each fire writes into
+    (*to_name*)."""
     msg = (f"{name} {outcome} in {role}/triggers.yaml — now commit it: "
            "config_git_commit, which reloads the role's triggers")
     if to_name:
         msg += (f". Each fire writes the request into {to_name}'s own chat session. "
                 f"{to_name} posts only when there is something to tell.")
-    if job and host:
-        if host.startswith("specialist:"):
-            where = (f"{host}, one of {role}'s delegates, which holds the plugin; "
-                     f"{role} needs no assignment of that plugin for it")
-        else:
-            where = f"{role} itself, through its own assignment of that plugin"
-        msg += (f". Job {job} is startable now, on {where}. Each fire resolves "
-                f"the host again and starts the job if it still can.")
     return msg
 
 
@@ -20631,7 +20340,6 @@ CASA_TOOLS: tuple = (
     send_media,
     ask_user,
     delegate_to_agent,
-    start_job,
     voice_job_status,
     cancel_voice_job,
     continue_voice_job,

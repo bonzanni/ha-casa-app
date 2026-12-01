@@ -257,7 +257,6 @@ ORIGIN_SITES = {
     ("origin-builders", "tools.py", "_settle_then_announce"): (2, DERIVED, "delegation_envelope"),
     ("origin-builders", "tools.py", "ask_user"): (1, PRE_POST, "test_ask_scopes.py::test_a_pending_question_on_one_bot_does_not_block_the_other"),
     ("origin-builders", "tools.py", "send_engagement_outcome"): (2, DERIVED, "engagement_envelope"),
-    ("origin-builders", "tools.py", "start_scheduled_job"): (3, FRESH, "test_tools_route.py::test_a_scheduled_jobs_route_is_born_at_launch_and_kept"),
     ("origin-builders", "tools.py", "wait_for_delegation_slot"): (1, NOISE, "a concurrency cap's scope label"),
     ("origin-builders", "tools.py", "wipe_memory"): (1, PRE_POST, "test_bot_boundary_invariants.py::test_casas_own_cards_and_notices_post_only_on_casas_bot"),
     ("origin-builders", "tools.py", "_casa_confirm_card"): (1, PRE_POST, "test_contacts_priority_card.py::test_before_casas_bot_has_an_id_no_card_is_registered_or_posted"),
@@ -628,7 +627,7 @@ IDENTITY_SITE_HITS = {
         "_scheduled_operator_target": 1, "_settle_setup_from_delegated_results": 1,
         "_take_complete_erasures": 1, "_tool_set_plugin_env_reference": 1,
         "_tool_verify_plugin_state": 8, "ask_user._finish_factory._finish": 1,
-        "consent_reprompt": 3, "start_scheduled_job.tell": 1, "stop_work": 1,
+        "consent_reprompt": 3, "stop_work": 1,
         "tell_schedule_refusal": 1,
         "wipe_memory._finish_factory._finish": 1,
         "_casa_confirm_card._finish_factory._settle_confirm_card": 2,
@@ -939,7 +938,6 @@ ROUTE_READERS = {
     ("stored_call_settler.py", "handle_tap"): (1, ROUTE, "stamped with the receiving endpoint's bot"),
     ("task_model.py", "<module>"): (1, ROUTE, "a requester's stored route is checked against the route keys"),
     ("task_model.py", "Requester.from_json"): (1, ROUTE, "a requester's stored route is checked against the route keys"),
-    ("tools.py", "start_scheduled_job"): (1, ROUTE, "stamped where a scheduled job is born"),
     ("tools.py", "tell_schedule_refusal"): (1, ROUTE, "resolved for the chat note of a notice Casa's bot delivered: the owning resident's route, the bot its turns drain their notes on"),
     ("tools.py", "_record_reply_to"): (1, ROUTE, "a record's reply target is kept only when it is a message of the bot its narration goes out through"),
     ("trigger_registry.py", "_fresh_route"): (2, ROUTE, "stamped where a trigger turn is born"),
@@ -1037,7 +1035,6 @@ BOT_ID_READS = {
     ("tools.py", "_note_task"): (1, FIELD, "the task's delivery's own bot"),
     ("tools.py", "_post_task_start"): (1, FIELD, "the task's delivery's own bot, the address its answer replies to"),
     ("tools.py", "ask_user"): (1, PRE_POST, "test_tools_route.py::test_a_scheduled_question_before_casas_bot_has_an_id_touches_nothing"),
-    ("tools.py", "start_scheduled_job.tell"): (1, POST_TIME, "the chat note of a notice, only once Casa's bot has an id"),
     ("tools.py", "send_media"): (1, FIELD, "the task's delivery's own bot, stamped as the send's route"),
     ("tools.py", "stop_work"): (2, RESOLUTION, "the endpoint the turn's route resolves to, and the found request's own bot"),
     ("tools.py", "wipe_memory"): (1, FIELD, "Casa's operator address, read before the card"),
@@ -1306,20 +1303,14 @@ def test_every_origin_that_reaches_a_durable_job_record_carries_its_route():
             _source(c.func).endswith("_engagement_registry.create")
             for c in _calls(_functions("tools.py")[key[1].split(".")[-1]], "create"))}
     assert engagement_creates == {("tools.py", "_launch_interactive_engagement")}
-    # the paths to the engagement sink
-    assert _callers("_launch_interactive_engagement") == {("tools.py", "_start_job_on_host")}
-    assert _callers("_start_job_on_host") == {("tools.py", "start_job"),
-                                              ("tools.py", "start_scheduled_job")}
+    # nothing reaches the engagement sink: no tool or trigger starts a job
+    assert _callers("_launch_interactive_engagement") == set()
 
     tools = _functions("tools.py")
-    # a job started by a turn, and a delegation: the turn's own origin, whole
-    for name in ("start_job", "delegate_to_agent"):
-        assert "origin = _snapshot_origin()" in _source(tools[name]), name
+    # a delegation: the turn's own origin, whole
+    assert "origin = _snapshot_origin()" in _source(tools["delegate_to_agent"])
     assert "_launch_note(origin" in _source(tools["delegate_to_agent"])
     assert "origin=_launch_note(origin" in _source(tools["_launch_interactive_engagement"])
-    # a scheduled job, born with no parent: its route is stamped at launch
-    assert "origin['_tg_bot'] = transport.route_for(role)" in _source(
-        tools["start_scheduled_job"])
     # a continuation's delegation: a literal that carries the binding's route
     (record,) = _calls(_functions("plugin_continuations.py")["run_continuation"],
                        "DelegationRecord")
@@ -1433,8 +1424,6 @@ INVARIANTS = {
     "every derivation keeps the route it was built from": [
         _INV + "test_every_derivation_keeps_the_route_it_was_built_from"],
     "a route is decided once, where its turn is born": [
-        _INV + "test_a_scheduled_job_born_on_casas_bot_keeps_it_after_its_role_gets_a_bot_and_"
-               "casa_restarts",
         "test_fresh_routes.py::test_the_route_is_decided_at_birth_not_at_delivery",
         "test_tools_route.py::test_a_turn_born_with_no_parent_delivers_once_on_the_one_bot"],
     "Casa's own cards and notices go through Casa's bot": [

@@ -547,47 +547,6 @@ def _render_delegates_block(delegates, registry, *, live_names=None) -> str:
     return "\n".join(lines)
 
 
-def _render_jobs_block(caller_role, delegates, registry, *, live_names=None,
-                       allowed_tools=None) -> str:
-    """Render the background jobs available to this resident."""
-    if (allowed_tools is not None and
-            "mcp__casa-framework__start_job" not in allowed_tools):
-        return ""
-
-    _known, _display_name = _role_lookups(registry, live_names)
-
-    from background_jobs import own_job_hosts, startable_jobs
-    visible_roles = [delegate.agent for delegate in delegates
-                     if _known(delegate.agent)]
-    jobs = startable_jobs(caller_role, visible_roles)
-    if not jobs:
-        return ""
-    # #1228: a delegate's job is shown as ITS OWN to start only when the
-    # delegate's own start would accept it — the plugins it loads now, after
-    # the env withholding every session build applies (``own_job_hosts``);
-    # one resolution per delegate per render
-    own: dict[str, set[str]] = {}
-    lines = ["<jobs>"]
-    for host in jobs:
-        job = host.decl
-        name = _display_name(host.role)
-        if host.kind == "specialist" and host.role not in own:
-            own[host.role] = {h.decl.qualified_name for h in own_job_hosts(host.role)}
-        if host.kind == "resident":
-            location = f"runs as a plugin job of {name}"
-        elif job.qualified_name in own[host.role]:
-            location = (f"{name}'s own job: in text, ask {name} with a sync "
-                        f"delegation; {name} starts it itself and runs it")
-        else:
-            location = f"runs on {name}"
-        lines.append(
-            f"- {job.qualified_name} — {job.title}: "
-            f"{job.summary or job.title} "
-            f"({location})")
-    lines.append("</jobs>")
-    return "\n".join(lines)
-
-
 @dataclass(frozen=True, slots=True)
 class PromptSurface:
     """The STRUCTURAL part of a system prompt, rendered once per turn (#1029).
@@ -635,7 +594,6 @@ class PromptSurface:
     for every other session, whose digest is then the one computed without
     it."""
     delegates: str
-    jobs: str
     digest: str
     tool_servers: tuple = ()
     reader: str | None = None
@@ -662,18 +620,13 @@ def _render_prompt_surface(caller_role, delegates, registry, *, live_names=None,
     delegates_block = _render_delegates_block(
         shown, registry, live_names=live_names,
     )
-    jobs_block = _render_jobs_block(
-        caller_role, delegates, registry, live_names=live_names,
-        allowed_tools=allowed_tools,
-    )
     main_block = ""
     if main is not None:
         main_block = role_tree.main_prompt(
             main, name or caller_role, role_map,
-            delegates=bool(delegates_block) if holds else None,
-            jobs=bool(jobs_block))
+            delegates=bool(delegates_block) if holds else None)
     tool_servers = tuple(tool_servers)
-    parts = [delegates_block, jobs_block]
+    parts = [delegates_block]
     if tool_servers:
         parts.append("\x1e".join(
             f"{server}={surface}" for server, _config, surface in tool_servers
@@ -686,7 +639,7 @@ def _render_prompt_surface(caller_role, delegates, registry, *, live_names=None,
         "\x1f".join(parts).encode("utf-8")
     ).hexdigest()
     return PromptSurface(
-        delegates=delegates_block, jobs=jobs_block, digest=digest,
+        delegates=delegates_block, digest=digest,
         tool_servers=tool_servers, reader=reader, main=main_block,
     )
 
@@ -4144,8 +4097,6 @@ class Agent:
         )
         if surface.delegates:
             system_parts.append("\n" + surface.delegates)
-        if surface.jobs:
-            system_parts.append("\n" + surface.jobs)
         # A main is told, last, how to work with its helpers and colleagues.
         # Whenever the turn's surface is a main's, also when the per-turn path
         # builds the main's session as no main's: the session is registered
@@ -4789,11 +4740,11 @@ class Agent:
 
         The surface is the specialist's, exactly as its tasks get it: the
         options come from ``tools._build_specialist_options`` (its inbox, its
-        ``start_job``, guest, stop-work and ``send_message`` grants, its
+        guest, stop-work and ``send_message`` grants, its
         plugins under its own profile and protected-call authorization), built from THIS agent's resolved
         plugin snapshot so the binding a verify reads is the one the session
         loads. Nothing of the resident's builder applies: no compiled-bundle
-        projection, no ``<delegates>`` or ``<jobs>`` block, no resident write
+        projection, no ``<delegates>`` block, no resident write
         guards. On top come what a conversation carries and a task does not:
         the memory view this session was given, the channel context, the
         read-evidence hooks, the resume of its session and the tool surfaces

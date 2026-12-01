@@ -15,7 +15,7 @@ import plugin_registry
 import tools
 from engagement_registry import EngagementRegistry
 from test_plugin_job_launch import worker  # noqa: F401 — fixture
-from test_start_job import Client, call, drain_launch_turns, runtime  # noqa: F401 — fixture
+from test_start_job import Client, drain_launch_turns, launch, runtime  # noqa: F401 — fixture
 
 
 def _specialist_cfg(allowed, disallowed):
@@ -41,7 +41,7 @@ def _specialist_options(monkeypatch, allowed, disallowed):
 @pytest.mark.asyncio
 async def test_a_resumed_plugin_job_worker_is_not_offered_bash(worker):
     """The resident-hosted worker rebuilt from its persisted record on resume."""
-    result = await call()
+    result = await launch()
     await drain_launch_turns()
     loaded = EngagementRegistry(tombstone_path=worker.registry._tombstone_path)
     await loaded.load()
@@ -62,11 +62,11 @@ def test_a_specialist_whose_role_does_not_list_bash_is_not_offered_it(monkeypatc
 
 @pytest.mark.asyncio
 async def test_a_specialist_hosted_job_is_not_offered_bash(runtime):
-    """The launch entry point (start_job → specialist host), with a host role
+    """The launch entry point (the launcher, specialist host), with a host role
     that lists neither ``Bash`` allowed nor denied."""
     assert "Bash" not in runtime.cfg.tools.allowed
     assert "Bash" not in runtime.cfg.tools.disallowed
-    result = await call()
+    result = await launch()
     assert result["status"] == "pending", result
     await drain_launch_turns()
     opts = Client.instances[0].options
@@ -75,7 +75,7 @@ async def test_a_specialist_hosted_job_is_not_offered_bash(runtime):
 
 @pytest.mark.asyncio
 async def test_a_resumed_specialist_hosted_job_is_not_offered_bash(runtime):
-    result = await call()
+    result = await launch()
     await drain_launch_turns()
     rec = runtime.registry.get(result["engagement_id"])
     assert rec.kind == "specialist" and rec.plugin_artifacts is not None

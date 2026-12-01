@@ -192,8 +192,6 @@ belong in the launch and resume builders, and every job session goes through
 **Source**
 - `casa/rootfs/opt/casa/background_jobs.py`
 - `casa/rootfs/opt/casa/plugin_store.py::manifest_jobs`
-- `casa/rootfs/opt/casa/agent.py::_render_jobs_block`
-- `casa/rootfs/opt/casa/tools.py::start_job`
 - `casa/rootfs/opt/casa/tools.py::_build_plugin_job_options`
 - `casa/rootfs/opt/casa/tools.py::_launch_interactive_engagement`
 - `casa/rootfs/opt/casa/tools.py::build_engagement_resume_options`

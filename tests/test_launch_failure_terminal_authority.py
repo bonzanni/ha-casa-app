@@ -179,7 +179,7 @@ def _build_job(tmp_path, monkeypatch, effects, *, arm):
     )
 
     async def _launch(args):
-        # as ``_start_job_on_host`` hands a specialist-hosted job over
+        # a specialist-hosted job, its plugin pin stamped on the origin first
         import background_jobs as jobs
         job = jobs.JobDecl("finplan:plan", "finplan", "plan", "finplan:plan",
                            args["task"], None)

@@ -1,4 +1,9 @@
-"""Background-job admission and launch on the real engagement runtime."""
+"""A background job on the real engagement runtime.
+
+No tool or trigger starts a job; a recorded one is still run and resumed by
+the job runtime. These tests launch one through the launcher
+(``tools._launch_interactive_engagement``) and pin what the runtime does with
+it."""
 from __future__ import annotations
 
 import asyncio
@@ -130,14 +135,46 @@ async def runtime(tmp_path, monkeypatch):
     # clears its scheduled handles.
 
 
-async def call(tool=None, *, channel='telegram', chat='1', **args):
+async def call(tool, *, channel='telegram', chat='1', **args):
     token = agent.origin_var.set(dict(role='assistant', execution_role='assistant',
                                     channel=channel, chat_id=chat, cid='test',
                                     user_text='classify', _operator_turn=True,
                                     _tg_bot=BOT))
     try:
-        envelope = await (tool or tools.start_job).handler(
+        envelope = await tool.handler(
             dict(job=DECL.qualified_name, task='Classify the ledger', context='all rows', **args))
+        return json.loads(envelope['content'][0]['text'])
+    finally:
+        agent.origin_var.reset(token)
+
+
+async def launch(*, task='Classify the ledger', context='all rows', caller='assistant',
+                 **origin) -> dict:
+    """Launch DECL's job from the operator's own turn of *caller*: see
+    :func:`launch_from`."""
+    return await launch_from(
+        dict(dict(role=caller, execution_role=caller, channel='telegram', chat_id='1',
+                  cid='test', user_text='classify', _operator_turn=True, _tg_bot=BOT),
+             **origin), task=task, context=context)
+
+
+async def launch_from(origin: dict, *, task='Classify the ledger',
+                      context='all rows') -> dict:
+    """Launch DECL's job on the real launcher from a turn whose origin is
+    *origin*, hosted where the rig's job declaration puts it (a specialist, or
+    the resident's plugin worker). Returns the launcher's payload."""
+    origin = dict(origin)
+    caller = str(origin.get('execution_role') or origin.get('role', ''))
+    cfg = tools._agent_role_map.get(caller)
+    host = jobs.find_job_host(DECL.qualified_name, caller,
+                              [d.agent for d in (getattr(cfg, 'delegates', None) or [])])
+    if host.kind == 'specialist':
+        origin['plugin_job'] = {'plugin': jobs.host_plugin_name(host)}
+    token = agent.origin_var.set(dict(origin))
+    try:
+        envelope = await tools._launch_interactive_engagement(
+            host.role, task, context, origin, job=host.decl,
+            plugin_host=host if host.kind == 'resident' else None)
         return json.loads(envelope['content'][0]['text'])
     finally:
         agent.origin_var.reset(token)
@@ -150,10 +187,8 @@ def cli_limit(options):
 
 
 async def test_launch_limit_prompt_envelope_and_persistence(runtime):
-    result = await call()
+    result = await launch()
     assert result['status'] == 'pending'
-    assert (result['job'], result['title'], result['agent']) == (DECL.qualified_name, DECL.title, 'finance')
-    assert result['message'] == "Started Classify entries."
     await drain_launch_turns()
     client = Client.instances[0]
     assert cli_limit(client.options) == str(jobs.JOB_MAX_TURNS)
@@ -172,64 +207,30 @@ async def test_launch_limit_prompt_envelope_and_persistence(runtime):
     assert jobs.JOB_CASA_GRANTS[0] in client.options.allowed_tools
 
 
-
-@pytest.mark.parametrize('outside', [False, True])
-async def test_undeclared_job_or_host_outside_delegates(runtime, outside):
-    if outside:
-        runtime.caller.delegates = []
-        result = await call()
-    else:
-        token = agent.origin_var.set({'role': 'assistant'})
-        try:
-            result = json.loads((await tools.start_job.handler(
-                {'job': 'missing:job', 'task': 't', 'context': ''}))['content'][0]['text'])
-        finally:
-            agent.origin_var.reset(token)
-    assert result['kind'] == 'job_not_declared'
-    assert ('none' if outside else DECL.qualified_name) in result['message']
-    assert not Client.instances
-
-
-async def test_voice_needs_text_channel(runtime):
-    assert (await call(channel='voice'))['kind'] == 'job_needs_text_channel'
-    assert not runtime.registry.active_and_idle()
-
-
-@pytest.mark.parametrize('second_job', [False, True])
-async def test_second_engagement_from_another_chat_names_open_job(runtime, second_job):
-    first = await call()
+async def test_a_second_engagement_from_another_chat_names_the_open_job(runtime):
+    """Another plugin's job on the same specialist: the per-specialist rule
+    refuses it (one open engagement)."""
+    first = await launch()
     await drain_launch_turns()
-    if second_job:
-        result = await call(chat='2')
-    else:
-        # another plugin's job on the same specialist: past its own plugin's
-        # claim, the per-specialist rule refuses it (one open engagement)
-        other = jobs.JobDecl('budget:review', 'budget', 'review', 'budget:review',
-                             'Review budget', None)
-        origin = dict(role='assistant', execution_role='assistant', channel='telegram',
-                      chat_id='2', cid='test', user_text='review', _operator_turn=True,
-                      plugin_job={'plugin': 'budget'})
-        result = json.loads((await tools._launch_interactive_engagement(
-            'finance', 'Review it', '', origin, job=other))['content'][0]['text'])
+    other = jobs.JobDecl('budget:review', 'budget', 'review', 'budget:review',
+                         'Review budget', None)
+    origin = dict(role='assistant', execution_role='assistant', channel='telegram',
+                  chat_id='2', cid='test', user_text='review', _operator_turn=True,
+                  plugin_job={'plugin': 'budget'})
+    result = json.loads((await tools._launch_interactive_engagement(
+        'finance', 'Review it', '', origin, job=other))['content'][0]['text'])
     assert result['engagement_id'] == first['engagement_id']
     assert 'topic_id' not in result
-    if second_job:
-        assert result['kind'] == 'job_busy'
-        assert result['plugin'] == 'ledger'
-        assert result['message'] == (
-            f"ledger already has a running job: {DECL.title}. Wait for it to "
-            "finish, or cancel it by asking me.")
-    else:
-        assert result['kind'] == 'engagement_busy'
-        assert result['agent'] == 'finance'
-        assert DECL.title in result['message'] and 'Alex' in result['message']
-        assert result['message'].endswith("Wait for it to finish, or cancel it by asking me.")
-        assert 'topic' not in result['message']
+    assert result['kind'] == 'engagement_busy'
+    assert result['agent'] == 'finance'
+    assert DECL.title in result['message'] and 'Alex' in result['message']
+    assert result['message'].endswith("Wait for it to finish, or cancel it by asking me.")
+    assert 'topic' not in result['message']
     assert runtime.bot.create_forum_topic.await_count == 0
 
 
 async def test_sync_delegation_while_job_open(runtime):
-    first = await call()
+    first = await launch()
     await drain_launch_turns()
     result = await call(tools.delegate_to_agent, agent='finance', mode='sync')
     assert result['status'] == 'ok', result
@@ -240,7 +241,7 @@ async def test_sync_delegation_while_job_open(runtime):
 
 
 async def test_resume_keeps_limit_and_job_grant(runtime):
-    result = await call()
+    result = await launch()
     await drain_launch_turns()
     rec = runtime.registry.get(result['engagement_id'])
     opts = tools.build_engagement_resume_options(rec, 'resumed-session')
@@ -249,50 +250,21 @@ async def test_resume_keeps_limit_and_job_grant(runtime):
     assert jobs.JOB_CASA_GRANTS[0] in opts.allowed_tools
 
 
-
-async def test_host_resolution_preserves_execution_callers_delegate_order(runtime, monkeypatch):
-    from config import DelegateEntry
-    runtime.caller.delegates = [DelegateEntry(agent=r, purpose='p', when='w')
-                                for r in ['second', 'finance', 'first']]
-    seen = []
-    def find(name, caller, roles):
-        seen.append((name, caller, list(roles)))
-        return None
-    monkeypatch.setattr(jobs, 'find_job_host', find)
-    token = agent.origin_var.set({'role': 'finance', 'execution_role': 'assistant'})
-    try:
-        await tools.start_job.handler({'job': 'unknown', 'task': 't', 'context': ''})
-    finally:
-        agent.origin_var.reset(token)
-    assert seen == [('unknown', 'assistant', ['second', 'finance', 'first'])]
-
-
-async def test_start_job_is_registered_and_granted_only_to_assistant():
+async def test_no_role_is_granted_start_job_and_no_tool_starts_a_job():
     import yaml
     defaults = Path(__file__).parents[1] / 'casa/rootfs/opt/casa/defaults'
-    grant = 'mcp__casa-framework__start_job'
     for role in ['assistant', 'butler', 'concierge']:
         for name in [f'roles/resident/{role}/role.yaml', f'agents/{role}/runtime.yaml']:
             cfg = yaml.safe_load((defaults / name).read_text())
-            allowed = cfg['tools']['allowed']
-            assert (grant in allowed) == (role == 'assistant')
-            assert ('start_job' in {t.name for t in tools.select_casa_tools(frozenset(allowed))}) == (role == 'assistant')
+            assert 'mcp__casa-framework__start_job' not in cfg['tools']['allowed']
+    assert 'start_job' not in {t.name for t in tools.CASA_TOOLS}
 
 
-async def test_a_job_starts_acts_and_is_busy_refused(runtime):
-    """The job starts, a protected call made inside it binds to the operator,
-    and a second start of the same plugin's job is refused with the
-    Cancel-button text — no topic anywhere."""
+async def test_a_job_acts_with_the_operators_identity_and_no_topic(runtime):
+    """The job runs, and a protected call made inside it binds to the
+    operator — no topic anywhere."""
     from authz_grants import GrantIdentity, resolve_grant_identity
-    token = agent.origin_var.set(dict(role='assistant', execution_role='assistant',
-                                      channel='telegram', chat_id='1', user_id='7',
-                                      cid='test', user_text='classify',
-                                      _operator_turn=True, _tg_bot=BOT))
-    try:
-        first = json.loads((await tools.start_job.handler(dict(
-            job=DECL.qualified_name, task='Classify the ledger', context='')))['content'][0]['text'])
-    finally:
-        agent.origin_var.reset(token)
+    first = await launch(user_id='7')
     assert first['status'] == 'pending', first
     await drain_launch_turns()
     rec = runtime.registry.get(first['engagement_id'])
@@ -311,9 +283,4 @@ async def test_a_job_starts_acts_and_is_busy_refused(runtime):
     assert identity == GrantIdentity(operator_id=7, bot_id=BOT, chat_id=1,
                                     enforcement_role='finance', artifact_id='',
                                     engagement_id=rec.id, target_role='finance')
-
-    again = await call()
-    assert again['kind'] == 'job_busy'
-    assert again['message'].endswith(
-        "Wait for it to finish, or cancel it by asking me.")
     assert runtime.bot.create_forum_topic.await_count == 0

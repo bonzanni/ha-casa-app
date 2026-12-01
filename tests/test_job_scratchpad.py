@@ -20,7 +20,6 @@ import pytest
 from sent_prompt import sent_prompt
 from claude_agent_sdk import ClaudeAgentOptions
 
-import agent
 import background_jobs as jobs
 import casa_core
 import job_inbox
@@ -34,7 +33,7 @@ from test_job_dm_attention import _CQ, _drain, _rig
 from test_plugin_job_launch import worker  # noqa: F401 — fixture
 from test_scratchpad import _call, _rpc
 from test_scratchpad_route import _open, _post
-from test_start_job import DECL, Client, drain_launch_turns, runtime  # noqa: F401 — fixture
+from test_start_job import DECL, Client, drain_launch_turns, launch, runtime  # noqa: F401 — fixture
 
 WORDS = "do the March rows first"
 
@@ -64,17 +63,8 @@ def _restart(monkeypatch) -> scratchpad.PadStore:
 
 
 async def _start(**origin) -> dict:
-    """``start_job`` from the operator's own message, with his words on the turn."""
-    token = agent.origin_var.set(dict(
-        role="assistant", execution_role="assistant", channel="telegram", _tg_bot=111,
-        chat_id="1", cid="test", user_text="classify", _operator_turn=True, _operator_words=WORDS,
-        **origin))
-    try:
-        envelope = await tools.start_job.handler(
-            dict(job=DECL.qualified_name, task="Classify the ledger", context="all rows"))
-        return json.loads(envelope["content"][0]["text"])
-    finally:
-        agent.origin_var.reset(token)
+    """A launch from the operator's own message, with his words on the turn."""
+    return await launch(_operator_words=WORDS, **origin)
 
 
 BRIEF = ["## brief", "Task:", "Classify the ledger", "Context: all rows",

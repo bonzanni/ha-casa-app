@@ -99,8 +99,6 @@ turns along one task, a job's end goes straight to the requester.
 
 ## Contracts & invariants
 
-**INV-BGJOB-008**: A specialist's `start_job` starts only a job declared by a plugin assigned to that specialist and loadable when it is called, hosted by that specialist; it is offered only to a delegated turn whose session loads a job-declaring plugin (a tap's pin refuses it, a job or engagement session never holds it), and the job launches with the calling turn's origin — its clearance, chat and resident — at depth 1, under every launch gate a resident's start of that job applies except the delegation ACL and the depth cap.
-
 The two exceptions travel to the one prelaunch call through a context variable set and reset
 around that call only, so nothing the launch later spawns inherits them.
 Because the job keeps the calling turn's origin, its starter line
@@ -120,8 +118,6 @@ admitted, the environment filter aside ([`plugin-runtime.md`](plugin-runtime.md)
 INV-PLUG-008) — in both cases exactly as a resident's start of the same job does
 ([`background-job-occupancy.md`](background-job-occupancy.md), INV-BGJOB-006). A tap never starts a job
 ([`stored-call-buttons.md`](stored-call-buttons.md)).
-
-**INV-BGJOB-009**: The resident's `<jobs>` listing marks a job as a delegate's own, to be started through a sync text delegation to that delegate, only when that delegate's own `start_job` would accept it at render time; the assistant's served text projection tells it to delegate such a job and that a delegation runs it, and its voice projection that no job starts on a call; it keeps `start_job` for every job it lists; and a specialist's own start returns no engagement id, while the resident's results still carry it.
 
 The listing and the call share one resolution, `own_job_hosts`. One withholding is measured
 at render time and another at the call, so a secret wired or lost between them changes what
@@ -166,14 +162,9 @@ job, and `job_not_declared` lists the startable ones.
 
 **Source**
 - `casa/rootfs/opt/casa/background_jobs.py::own_job_hosts`
-- `casa/rootfs/opt/casa/background_jobs.py::offers_start_job`
-- `casa/rootfs/opt/casa/tools.py::start_job`
-- `casa/rootfs/opt/casa/agent.py::_render_jobs_block`
 - `casa/rootfs/opt/casa/job_owner_turn.py`
 
 **Tests**
-- `tests/test_specialist_start_job.py`
-- `tests/test_delegate_owned_jobs.py`
 - `tests/test_job_owner_turn.py`
 
 **Related**

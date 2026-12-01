@@ -196,7 +196,6 @@ funnel (`tools._finalize_engagement`).
 
 **Source**
 - `casa/rootfs/opt/casa/tools.py::ask_operator`
-- `casa/rootfs/opt/casa/tools.py::_acknowledge_job_start`
 - `casa/rootfs/opt/casa/channels/telegram_transport.py::TelegramTransport.react_job_request`
 - `casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel.deliver_operator_reply`
 - `casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel._route_task_reply`

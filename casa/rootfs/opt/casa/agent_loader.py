@@ -201,10 +201,38 @@ def _without_inert_webhook_prose(data: Any, source: str) -> Any:
     return cleaned
 
 
+def _without_job_triggers(data: Any) -> Any:
+    """*data* without the trigger entries that carry ``job``, as a copy;
+    *data* itself when there are none.
+
+    Background jobs no longer exist, and the schema no longer has ``job``,
+    ``task`` or ``context``. An entry written before that still carries them;
+    it is skipped rather than refused, because refusing it would be
+    boot-fatal and would let ``config_sync``'s salvage drop the entry. Only
+    the resident loader builds from the result, and it names each skipped
+    entry (:func:`job_triggers`)."""
+    if not job_triggers(data):
+        return data
+    return {**data, "triggers": [t for t in data["triggers"] if not _names_a_job(t)]}
+
+
+def _names_a_job(entry: object) -> bool:
+    return isinstance(entry, dict) and "job" in entry
+
+
+def job_triggers(data: Any) -> list[dict]:
+    """The trigger entries of *data* that carry ``job``."""
+    triggers = data.get("triggers") if isinstance(data, dict) else None
+    return [t for t in (triggers if isinstance(triggers, list) else [])
+            if _names_a_job(t)]
+
+
 def validate_persisted(
     data: dict[str, Any], schema_name: str, source: str, *, version: str = "v1",
-) -> None:
-    """:func:`_validate` for a document being READ from disk.
+) -> dict[str, Any]:
+    """:func:`_validate` for a document being READ from disk. Returns the
+    document it validated: for triggers, a copy without the entries that
+    carry ``job`` (:func:`_without_job_triggers`); otherwise *data*.
 
     The one seam every reader of a TRIGGER document uses — the resident loader,
     the pre-commit gate's agents walk, and both `config_sync` validators — so
@@ -219,9 +247,14 @@ def validate_persisted(
     schema. Tolerance is a property of reading what is already on disk, never
     of judging what is about to be written — unify the two and the refusal
     this exists to enable stops happening at all.
+
+    Only the resident loader builds from the returned document; the others
+    use the call for validation only and never write the return back.
     """
-    _validate(_without_inert_webhook_prose(data, source) if schema_name == "triggers"
-              else data, schema_name, source, version=version)
+    if schema_name == "triggers":
+        data = _without_job_triggers(_without_inert_webhook_prose(data, source))
+    _validate(data, schema_name, source, version=version)
+    return data
 
 
 # --- Pre-commit schema gate (E-G v0.31.0) ----------------------------------
@@ -970,7 +1003,6 @@ def _build_triggers(
     for t in (data.get("triggers") or []):
         trig_name = t.get("name", "?")
         if t.get("type") in ("interval", "cron", "date"):
-            # S6: a job entry carries no prompt; _resolve_prose yields "" for it
             prompt_text = _resolve_prose(
                 t, field="prompt", agent_dir=agent_dir,
                 source_label=f"triggers.yaml::{trig_name}",
@@ -1282,8 +1314,14 @@ def load_agent_from_dir(
     trig_path = os.path.join(agent_dir, "triggers.yaml")
     if os.path.exists(trig_path):
         trig_data = _read_yaml(trig_path)
-        validate_persisted(trig_data, "triggers", trig_path)   # #608
-        cfg.triggers = _build_triggers(trig_data, agent_dir=agent_dir)
+        validated = validate_persisted(trig_data, "triggers", trig_path)   # #608
+        for entry in job_triggers(trig_data):
+            logger.warning(
+                "%s: trigger %r names a background job, and background jobs no "
+                "longer exist; it is skipped. Ask the configurator to replace it "
+                "with a schedule for the agent that does the work.",
+                trig_path, entry.get("name", "?"))
+        cfg.triggers = _build_triggers(validated, agent_dir=agent_dir)
 
     # hooks.yaml — optional.
     hooks_path = os.path.join(agent_dir, "hooks.yaml")

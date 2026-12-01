@@ -133,20 +133,13 @@ something then, call send_message with it and do not write it out again. If ther
 they need to know, do not call it."""
 
 #: The last of a main's rules, for an agent that holds ``delegate_to_agent``,
-#: by whether a ``<delegates>`` list and a ``<jobs>`` list stand above the rules.
+#: by whether a ``<delegates>`` list stands above the rules.
 DELEGATE_RULE = {
-    (True, False): ("- Use delegate_to_agent only for a role in the <delegates> list above, "
-                    "or when an instruction from Casa in this turn names it. A colleague in "
-                    "the list below is asked by message."),
-    (False, False): ("- Use delegate_to_agent only when an instruction from Casa in this turn "
-                     "names it. A colleague in the list below is asked by message."),
-    (True, True): ("- Use delegate_to_agent only for a role in the <delegates> list above, "
-                   "for a job the <jobs> list tells you to ask for that way, or when an "
-                   "instruction from Casa in this turn names it. A colleague in the list "
-                   "below is asked by message."),
-    (False, True): ("- Use delegate_to_agent only for a job the <jobs> list above tells you "
-                    "to ask for that way, or when an instruction from Casa in this turn names "
-                    "it. A colleague in the list below is asked by message."),
+    True: ("- Use delegate_to_agent only for a role in the <delegates> list above, "
+           "or when an instruction from Casa in this turn names it. A colleague in "
+           "the list below is asked by message."),
+    False: ("- Use delegate_to_agent only when an instruction from Casa in this turn "
+            "names it. A colleague in the list below is asked by message."),
 }
 
 #: What a main's helper is told, after the role's own prompt: ``{name}`` is the
@@ -284,16 +277,15 @@ def colleagues_block(identity: MainIdentity,
 
 def main_prompt(identity: MainIdentity, name: str,
                 role_map: "Mapping[str, AgentConfig]", *,
-                delegates: bool | None, jobs: bool = False) -> str:
+                delegates: bool | None) -> str:
     """What *identity*'s main is told after its own prompt: :data:`MAIN_RULES`
     for the agent named *name*, then its :func:`colleagues_block`. *delegates*
     says whether a ``<delegates>`` list stands above the rules, ``None`` for
     an agent that does not hold ``delegate_to_agent``: only one that holds it
-    is told when to use it (:data:`DELEGATE_RULE`), in the form for whether a
-    ``<jobs>`` list stands above the rules too (*jobs*)."""
+    is told when to use it (:data:`DELEGATE_RULE`)."""
     rules = MAIN_RULES.format(name=name, role=identity.role)
     if delegates is not None:
-        rules = f"{rules}\n{DELEGATE_RULE[delegates, jobs]}"
+        rules = f"{rules}\n{DELEGATE_RULE[delegates]}"
     block = colleagues_block(identity, role_map)
     return f"{rules}\n\n{block}" if block else rules
 

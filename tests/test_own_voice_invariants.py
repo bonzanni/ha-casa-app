@@ -829,18 +829,6 @@ async def test_a_turn_running_another_agent_in_ellens_chat_never_posts_there(wor
         assert resolve_grant_identity("finance", ARTIFACT)[0].delivery == ALEX_CHAT
 
 
-async def test_a_job_of_an_agent_without_an_open_chat_is_refused_before_it_starts(world):
-    import background_jobs as jobs
-    decl = jobs.JobDecl("web:fetch", "web", "fetch", "web:fetch", "Fetch a page", None)
-    host = jobs.JobHost("specialist", "browser", decl, SimpleNamespace(name="web"))
-    res = json.loads((await tools._start_job_on_host(
-        host, "fetch", "", _ellen_turn()))["content"][0]["text"])
-    assert res["status"] == "error" and res["kind"] == "own_chat_missing"
-    assert "Fido" in res["message"]
-    assert world.registry.active_and_idle() == []
-    assert _ellen_texts(world) == [] and world.alex.recorder.sends() == []
-
-
 # ---------------------------------------------------------------------------
 # Ellen's chat is unchanged for everything that is hers
 # ---------------------------------------------------------------------------
@@ -1138,13 +1126,7 @@ async def jobs_rt(world, monkeypatch):
     monkeypatch.setattr("drivers.in_casa_driver.ClaudeSDKClient", JobClient)
     monkeypatch.setattr(JobClient, "instances", [])
     decl = jobs.JobDecl(JOB, "ledger", "classify", JOB, "Classify entries", None)
-    host = jobs.JobHost("specialist", "finance", decl, SimpleNamespace(name="ledger"))
-    monkeypatch.setattr(jobs, "find_job_host",
-                        lambda name, caller, roles: host if name == JOB else None)
-    monkeypatch.setattr(jobs, "startable_jobs", lambda caller, roles: [host])
-    monkeypatch.setattr(jobs, "own_job_hosts",
-                        lambda role: [host] if role == "finance" else [])
-    yield SimpleNamespace(driver=driver, client=JobClient, drain=drain_launch_turns)
+    yield SimpleNamespace(driver=driver, client=JobClient, drain=drain_launch_turns, decl=decl)
     await drain_launch_turns()
     await tools.drain_launch_death_reports()
     for rec in world.registry.active_and_idle():
@@ -1153,10 +1135,12 @@ async def jobs_rt(world, monkeypatch):
 
 
 async def _start_job(origin: dict, rt) -> "object":
+    """Finance's ledger job launched on the real launcher from *origin*."""
+    origin = {**origin, "plugin_job": {"plugin": "ledger"}}
     token = agent_mod.origin_var.set(dict(origin))
     try:
-        reply = json.loads((await tools.start_job.handler(
-            {"job": JOB, "task": "Classify the ledger", "context": ""}))["content"][0]["text"])
+        reply = json.loads((await tools._launch_interactive_engagement(
+            "finance", "Classify the ledger", "", origin, job=rt.decl))["content"][0]["text"])
     finally:
         agent_mod.origin_var.reset(token)
     assert reply["status"] == "pending", reply
@@ -1164,60 +1148,6 @@ async def _start_job(origin: dict, rt) -> "object":
     [rec] = [r for r in tools._engagement_registry.active_and_idle()
              if r.id == reply.get("engagement_id", r.id)][-1:]
     return rec
-
-
-async def _finish_job(world, rec, rt, text="12 rows classified.") -> None:
-    await tools._finalize_engagement(rec, outcome="completed", text=text, next_steps=[],
-                                     driver=rt.driver)
-    for _ in range(20):
-        await asyncio.sleep(0)
-
-
-@pytest.mark.parametrize("starter", ["ellen", "alex"])
-async def test_a_jobs_posts_are_in_alexs_chat_its_result_to_who_started_it_the_note_iff_ellen(
-        world, jobs_rt, starter):
-    origin = _ellen_turn() if starter == "ellen" else _alex_turn()
-    rec = await _start_job(origin, jobs_rt)
-    assert rec.delivery == ALEX_CHAT
-    assert rec.requester.role == ("assistant" if starter == "ellen" else "finance")
-    start_line = world.alex.recorder.sends()[0]
-    assert start_line[1]["chat_id"] == OPERATOR
-    await _finish_job(world, rec, jobs_rt)
-    told = {role: _queued(world.bus, role) for role in ("assistant", "finance")}
-    requester = "assistant" if starter == "ellen" else "finance"
-    [done] = told[requester]
-    assert "12 rows classified." in done.content.text
-    assert told["finance" if starter == "ellen" else "assistant"] == []
-    notes = chat_notes.drain(ALEX_BOT, OPERATOR)
-    assert len(notes) == (1 if starter == "ellen" else 0)
-    assert all(n.startswith("Ellen started your job: ") and n.endswith(" — it finished")
-               for n in notes)
-    assert _ellen_texts(world) == []
-
-
-async def test_a_reply_and_a_file_to_a_live_jobs_post_reach_the_job_and_after_its_end_alex(
-        world, jobs_rt, downloads):
-    rec = await _start_job(_ellen_turn(), jobs_rt)
-    client = jobs_rt.client.instances[-1]
-    start_line = 500
-    assert task_posts.owner(TgAddress(ALEX_BOT, OPERATOR, start_line)).task_id == rec.id
-    await _handle(world.alex, _text("skip the rent rows", reply_to=start_line,
-                                    quoted_text="Classify entries"))
-    await jobs_rt.drain()
-    assert any("skip the rent rows" in p for p in client.prompts[1:]), client.prompts
-    await _handle(world.alex, _file("rows.pdf", reply_to=start_line))
-    await jobs_rt.drain()
-    [line] = [p for p in client.prompts if "[casa file] rows.pdf at " in p]
-    path = line.split(" at ", 1)[1].split(" — ", 1)[0]
-    assert agent_inbox.task_file_granted(rec.id, path)
-    assert await _reads(client.options, path)
-    assert _queued(world.bus, "finance") == []
-    await _finish_job(world, rec, jobs_rt)
-    _queued(world.bus, "assistant")
-    await _handle(world.alex, _text("did it finish?", reply_to=start_line))
-    [turn] = _queued(world.bus, "finance")
-    assert turn.content == "did it finish?" and "ended" in turn.context["_reply_note"]
-    assert _ellen_texts(world) == []
 
 
 # ---------------------------------------------------------------------------
@@ -1343,20 +1273,6 @@ async def test_a_task_born_before_alexs_chat_opened_posts_nothing_even_once_it_i
     assert chat_notes.drain(ALEX_BOT, OPERATOR) == []
 
 
-async def test_a_scheduled_job_of_an_agent_without_an_open_chat_posts_nothing(
-        world, jobs_rt, monkeypatch):
-    import background_jobs as jobs
-    decl = jobs.JobDecl("web:fetch", "web", "fetch", "web:fetch", "Fetch a page", None)
-    host = jobs.JobHost("specialist", "browser", decl, SimpleNamespace(name="web"))
-    monkeypatch.setattr(jobs, "find_job_host", lambda name, caller, roles: host)
-    trig = SimpleNamespace(job="web:fetch", name="nightly", channel="telegram", type="cron",
-                           task="fetch", context="")
-    await tools.start_scheduled_job("assistant", trig)
-    await jobs_rt.drain()
-    assert world.registry.active_and_idle() == []
-    assert world.alex.recorder.sends() == [] and _ellen_texts(world) == []
-
-
 # ---------------------------------------------------------------------------
 # Structural pins: the closed lists of every agent-surface post and of every
 # post record a send files
@@ -1375,7 +1291,7 @@ _SURFACE_CALL = re.compile(r"^(send_media|send_reply_line)$")
 # Admission sites: A — the plugin admission hook (result_broker), whose
 # capability rule admits a call that posts only at its call's delivery;
 # B — send_media, at the task's delivery; C — a job's launch on its host
-# (tools._start_job_on_host), whose record keeps the job's delivery.
+# (tools._launch_interactive_engagement), whose record keeps the job's delivery.
 A, B, C = "A", "B", "C"
 CASA = "casa"     # Casa's own card, on Casa's endpoint: no agent's surface
 
@@ -1396,7 +1312,6 @@ SURFACE_POSTS = {
     ("channels/telegram_transport.py", "TelegramTransport.post_job_parked",
      "post_job_parked"): C,
     ("tools.py", "ask_operator", "post_job_question"): C,
-    ("tools.py", "_acknowledge_job_start", "post_job_start_line"): C,
     ("background_jobs.py", "JobRunner._post_parked", "post_job_parked"): C,
     # a file the agent sends, at the task's delivery
     ("tools.py", "_classify_send", "send_media"): B,
@@ -1724,7 +1639,8 @@ async def _job_surfaces(world, rt, outbox) -> tuple:
     and a file, each landing in Alex's chat. Returns the job and what landed."""
     from output_boundary_testing import admitted
     landed: dict = {}
-    rec = await _landed(world, landed, "job start line", _start_job(_ellen_turn(), rt))
+    rec = await _start_job(_ellen_turn(), rt)
+    await _landed(world, landed, "job start line", world.transport.post_job_start_line(rec))
     await _landed(world, landed, "job question", world.transport.post_job_question(
         rec, "q1", admitted("Which account?"), ["A", "B"], ["A", "B"]))
     await _landed(world, landed, "job parked line", world.transport.post_job_parked(

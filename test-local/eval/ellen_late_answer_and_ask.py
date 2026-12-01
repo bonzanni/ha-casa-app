@@ -92,12 +92,7 @@ SURFACE = (
     "  Delegate when: user asks to control or check the state of anything in the house\n"
     "- finance (Alex) — household financial records — bank transactions, balances, categorization\n"
     "  Delegate when: user asks about spending, balances, transactions, or budgeting\n"
-    "</delegates>\n"
-    "\n<jobs>\n"
-    "- quarterly-accounting:work — Accounting check: Checks the bank and Gmail, "
-    "matches invoices, keeps the bank ledger's notes current (Alex's own job: in "
-    "text, ask Alex with a sync delegation; Alex starts it itself and runs it)\n"
-    "</jobs>"
+    "</delegates>"
 )
 
 Q1 = ("Q1 2026 isn't in the books yet: they start 1 Apr 2026. Ask me to do Q1 and "

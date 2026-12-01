@@ -874,7 +874,7 @@ async def test_a_helper_may_read_memory(tool):
 
 @pytest.mark.parametrize("tool", [
     "mcp__casa-framework__correct_memory", "mcp__casa-framework__ask_user",
-    "mcp__casa-framework__start_job", "mcp__casa-framework__set_reminder",
+    "mcp__casa-framework__stop_work", "mcp__casa-framework__set_reminder",
 ])
 async def test_a_helper_may_call_nothing_else_of_casas(tool):
     hook = _tree_hook(_Wake())

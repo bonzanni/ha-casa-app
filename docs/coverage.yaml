@@ -479,8 +479,6 @@
   doc: architecture/voice-delivery.md
 - item: tool:offer_own_chat
   doc: architecture/own-voice.md
-- item: tool:start_job
-  doc: architecture/background-jobs.md
 - item: tool:report_job_progress
   doc: architecture/background-jobs.md
 - item: tool:ask_operator

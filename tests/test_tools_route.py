@@ -171,62 +171,6 @@ class _JobRegistry:
         return True
 
 
-async def test_a_scheduled_jobs_route_is_born_at_launch_and_kept(monkeypatch):
-    import authz_grants
-    import background_jobs
-
-    # "butler" has no bot of its own: its job is born on Casa's.
-    env = build_two_endpoints()
-    _init(env.manager)
-    host = SimpleNamespace(role="butler", kind="specialist",
-                           decl=SimpleNamespace(title="Weekly ledger"))
-    monkeypatch.setattr(background_jobs, "find_job_host", lambda *a: host)
-    monkeypatch.setattr(authz_grants, "_live_operator_identity",
-                        lambda: (OPERATOR, OPERATOR))
-    persisted: list[dict] = []
-
-    async def start_on_host(_host, task, context, origin, **_kw):
-        persisted.append(json.loads(json.dumps(origin)))   # as stored
-        return tools._result({"status": "pending", "engagement_id": "e1"})
-
-    monkeypatch.setattr(tools, "_start_job_on_host", start_on_host)
-    trig = SimpleNamespace(name="weekly", type="cron", job="ledger:weekly",
-                           task="Check the ledger.", context="",
-                           channel="telegram")
-
-    await tools.start_scheduled_job("butler", trig)
-
-    assert len(persisted) == 1
-    assert persisted[0]["_tg_bot"] == CASA_BOT
-
-    # Restart with "butler" now bound to bot 222: the job keeps 111.
-    casa = FakeEndpoint("assistant", bot_id=CASA_BOT, is_casa=True)
-    butler = FakeEndpoint("butler", bot_id=FINANCE_BOT)
-    manager = make_transport(casa, butler, casa=casa,
-                             casa_bot_ids=MemoryBotIdStore(CASA_BOT))
-    _init(manager)
-    after = SimpleNamespace(ep={CASA_BOT: casa, FINANCE_BOT: butler})
-    origin = {**persisted[0], "job": {"started_by": "scheduled"}}
-    from channels.tg_address import TgAddress
-    rec = SimpleNamespace(id="e1", kind="specialist", role_or_type="butler",
-                          origin=origin, executor="butler",
-                          delivery=TgAddress(CASA_BOT, OPERATOR))
-    monkeypatch.setattr(tools, "_engagement_registry", _JobRegistry(rec))
-
-    token = tools.engagement_var.set(rec)
-    try:
-        res = await _call(tools.ask_operator, with_scope(dict(origin)),
-                          {"question": "Split the October total by week?",
-                           "options": ["Yes", "No"]})
-    finally:
-        tools.engagement_var.reset(token)
-    await manager.get("telegram").post_job_parked(rec, "Waiting for you.")
-
-    assert _payload(res)["status"] == "asked", _payload(res)
-    assert _sent(after, "post_job_question") == {CASA_BOT: 1, FINANCE_BOT: 0}
-    assert _sent(after, "post_job_parked") == {CASA_BOT: 1, FINANCE_BOT: 0}
-
-
 async def test_a_question_with_no_bot_for_its_route_is_not_asked(monkeypatch):
     """A job whose delivery names a bot Casa no longer runs: the question is
     reported not posted, as when a post fails, and nothing raises."""
