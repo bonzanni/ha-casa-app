@@ -24,6 +24,10 @@ Triggers are per-agent scheduled or webhook-driven events. Residents only (speci
 
 ## Every scheduled prompt says how the turn ends
 
+This section is about an ordinary scheduled turn of the resident, whose final
+text Casa delivers. A prompt for another agent (`to`) takes neither ending
+below: see "A schedule for another agent" further down.
+
 A scheduled turn delivers TWICE when its prompt tells the agent to send a
 message and says nothing about the closing text: the send goes out at once, and
 the turn's own final text is then delivered to the same chat as a second
@@ -203,9 +207,15 @@ and it takes no `job`, `task`, `context` or `clearance`:
 - **The agent's chat with the operator has to be open.** The upsert refuses an
   agent that has no chat of its own (`to_has_no_chat`, listing the ones it can
   name). A fire that finds the chat not open, or the agent not reachable, does
-  not run, and the operator is told once.
+  not run, and Casa makes one attempt to tell the operator.
 - **interval and cron only.** A dated one-shot for another agent is not
   available.
+- **The prompt asks the agent to SEND what the operator should receive.**
+  The agent's final answer is not posted. The operator gets what the agent
+  sends with `send_message`, and what a tool of its work delivers by itself (a
+  plugin's own message). Write "…and send the operator anything new, unless a
+  tool has already delivered it", never "output … as the final message text" —
+  that final text reaches nobody — and add no `<silent/>` clause.
 
 ## Commit — MANDATORY before your answer
 

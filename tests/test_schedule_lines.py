@@ -4,8 +4,9 @@ The entry lives in a resident's trigger file. Each fire writes one line of
 Casa's into the named agent's own chat session, its main, instead of starting
 a scheduled turn or a job: the agent does the work there, with its helpers,
 and posts only when there is something to tell. When the line cannot be
-written, or its turn does not run to its end, the person is told once,
-through Casa's bot; nothing is retried.
+written, or its turn does not run to its end, Casa makes one attempt to tell
+the person, through Casa's bot. The scheduler does not dispatch the request
+again, and Casa does not retry the notice.
 
 The household is the one ``test_main_turns`` drives: Ellen (``assistant``) is
 the resident on Casa's bot, Alex (``finance``) a specialist with a chat and a
@@ -15,7 +16,9 @@ each session's stream fed by hand.
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
+import os
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -25,6 +28,7 @@ from claude_agent_sdk import ProcessError
 import agent as agent_mod
 import chat_notes
 import operator_calls
+import plugin_erasure
 import result_broker as rb
 import role_tree
 import sdk_client_pool
@@ -133,6 +137,9 @@ async def test_the_line_runs_as_a_turn_of_the_main_with_its_helper_definition(ho
 
     assert notes_of(alex) == [LINE]
     assert alex.sdk.prompt().endswith(LINE)
+    # the request and the schedule's name reach the session, whatever the line's wording
+    assert "Run the daily bank sync." in alex.sdk.prompt()
+    assert "bank-sync" in alex.sdk.prompt()
     [client] = alex.sdk.clients
     assert "finance-worker" in (client.options.agents or {})
     assert alex.entry().is_main
@@ -159,7 +166,14 @@ async def test_the_reply_to_a_schedule_line_is_not_posted_and_a_post_on_purpose_
     assert everything(home.ellen.bot) == ([], [], [], [], [])
 
 
-async def test_a_fire_for_a_chat_that_is_not_open_tells_him_once_and_starts_nothing(household):
+def assert_nothing_ran(home, one_shots) -> None:
+    """No message went over the bus and neither agent ran a turn."""
+    assert list(home.bus._log) == []
+    assert home.alex.turns == [] and home.ellen.turns == [] and one_shots == []
+
+
+async def test_a_fire_for_a_chat_that_is_not_open_tells_him_once_and_starts_nothing(
+        household, one_shots):
     home = await household(chat="not_open")
     before = everything(home.alex.bot)
     await _fire(home)
@@ -167,34 +181,44 @@ async def test_a_fire_for_a_chat_that_is_not_open_tells_him_once_and_starts_noth
 
     assert notices(home) == ['Schedule "bank-sync" did not run: Alex\'s chat is not open yet.']
     assert everything(home.alex.bot) == before
-    assert lines_for(home) == [] and home.alex.turns == []
+    assert_nothing_ran(home, one_shots)
 
 
-async def test_a_bot_that_is_down_is_not_reported_as_a_chat_never_opened(home):
+async def test_a_bot_that_is_down_is_not_reported_as_a_chat_never_opened(home, one_shots):
     home.alex.ep._app = None                        # its bot is not running
     await _fire(home)
     await settle()
 
     assert notices(home) == [NOT_REACHED]
-    assert lines_for(home) == [] and home.alex.turns == []
+    assert_nothing_ran(home, one_shots)
 
 
-async def test_a_fire_with_no_operator_tells_nobody_and_starts_nothing(home, monkeypatch):
+async def test_a_line_the_bus_does_not_take_is_told_once(home, one_shots):
+    home.bus.unregister("finance")                  # Alex's queue is gone from the bus
+    await _fire(home)
+    await settle()
+
+    assert notices(home) == [NOT_REACHED]
+    assert_nothing_ran(home, one_shots)
+
+
+async def test_a_fire_with_no_operator_tells_nobody_and_starts_nothing(
+        home, monkeypatch, one_shots):
     monkeypatch.setattr(home.alex.ep, "chat_id", "")
     monkeypatch.setattr(home.ellen.ep, "chat_id", "")
     await _fire(home)
     await settle()
 
     assert notices(home) == [] and everything(home.alex.bot) == ([], [], [], [], [])
-    assert lines_for(home) == [] and home.alex.turns == []
+    assert_nothing_ran(home, one_shots)
 
 
-async def test_a_fire_for_a_role_that_is_gone(home):
+async def test_a_fire_for_a_role_that_is_gone(home, one_shots):
     await _fire(home, _bank_sync(to="tax"))
     await settle()
 
     assert notices(home) == ['Schedule "bank-sync" did not run: that agent is not installed.']
-    assert list(home.bus._log) == []
+    assert_nothing_ran(home, one_shots)
 
 
 async def test_a_job_entry_still_starts_its_job(fire_env, tmp_path):  # noqa: F811
@@ -267,14 +291,15 @@ async def test_a_delivered_notice_is_noted_once(home):
 async def test_a_notice_that_is_not_delivered_is_tried_once_and_not_noted(home, monkeypatch):
     tried = []
 
-    async def refused(chat_id, line):
-        tried.append((chat_id, line))
-        return False
-    monkeypatch.setattr(home.ellen.ep, "deliver_casa_notice", refused)
+    async def timed_out(**kw):                      # the Bot API send under Casa's own endpoint
+        tried.append((kw["chat_id"], kw["text"]))
+        raise TimeoutError("Timed out")
+    monkeypatch.setattr(home.ellen.bot, "send_message", timed_out)
 
     await tools_mod.tell_schedule_refusal("assistant", NOT_REACHED)
 
     assert tried == [(OPERATOR, NOT_REACHED)]
+    assert notices(home) == []
     assert chat_notes.drain(CASA_BOT, OPERATOR) == []
 
 
@@ -310,6 +335,20 @@ async def test_a_line_whose_main_is_gone_when_it_is_processed_is_told_once(
 
     assert pooled_turns(home.alex) == 0 and one_shots == []
     assert home.ellen.bot.sent == [{"chat_id": SOMEONE_ELSE, "text": NOT_REACHED}]
+
+
+async def test_a_failed_line_after_a_successful_one_on_the_same_session_is_told(
+        home, one_shots):
+    alex = home.alex
+    await _fire(home)
+    await _runs(home, result())
+    await _fire(home)                               # the next day, on the same warm client
+    await _runs(home, text("Two of three accounts are"),
+                result(is_error=True, subtype="error_during_execution", words="boom"))
+
+    assert len(alex.sdk.clients) == 1 and one_shots == []
+    assert pooled_turns(alex) == 2 and len(lines_for(home)) == 2
+    assert notices(home) == [NOT_FINISHED]
 
 
 async def test_a_line_whose_turn_returns_an_error_is_told_once(home, one_shots):
@@ -379,6 +418,51 @@ async def test_a_line_whose_result_was_seen_tells_nothing_when_publishing_its_se
     await _runs(home, tool_use(), tool_result(), result())
 
     assert pooled_turns(home.alex) == 1 and one_shots == []
+    assert notices(home) == []
+
+
+async def test_a_line_that_ran_is_not_run_again_when_publishing_its_session_fails_retryably(
+        home, monkeypatch, one_shots):
+    alex = home.alex
+    real, writes = home.registry._write, []
+
+    def timed_out(data):                            # the first save of sessions.json times out
+        writes.append(data)
+        if len(writes) == 1:
+            raise OSError(errno.ETIMEDOUT, os.strerror(errno.ETIMEDOUT))
+        return real(data)
+    monkeypatch.setattr(home.registry, "_write", timed_out)
+
+    with patch_retry_sleep():
+        await _fire(home)
+        await _runs(home, result())                 # no tool call, a successful result
+
+    assert len(writes) == 1
+    assert len(list(home.bus._log)) == 1
+    assert pooled_turns(alex) == 1 and one_shots == []
+    assert notices(home) == []
+
+
+async def test_an_ordinary_message_keeps_its_second_attempt_after_the_same_failure(
+        home, monkeypatch, one_shots):
+    alex = home.alex
+    real, writes = home.registry._write, []
+
+    def timed_out(data):                            # the first save of sessions.json times out
+        writes.append(data)
+        if len(writes) == 1:
+            raise OSError(errno.ETIMEDOUT, os.strerror(errno.ETIMEDOUT))
+        return real(data)
+    monkeypatch.setattr(home.registry, "_write", timed_out)
+
+    with patch_retry_sleep():
+        await home.bus.send(his("anything new on the accounts?", alex))
+        u = await alex.sdk.wrote()
+        alex.sdk.feed(init(), echo(u), result())    # no tool call, a successful result
+        await _runs(home, text("Nothing new."), result())    # the turn's own second attempt
+
+    assert len(list(home.bus._log)) == 1
+    assert pooled_turns(alex) == 2 and one_shots == []
     assert notices(home) == []
 
 
@@ -488,9 +572,10 @@ SUMMARY = "Three new payments, token SUMMARY-7e2a."
 async def reporting(home, monkeypatch):
     """The household, both agents loading a plugin whose ``report`` tool
     delivers an operator message, with fresh stores of Casa's records of
-    plugin calls."""
+    plugin calls and of the plugins whose data is being erased."""
     monkeypatch.setattr(rb, "STORE", rb.ReferenceStore(now=_Clock()))
     monkeypatch.setattr(operator_calls, "CALLS", operator_calls.OperatorCalls(now=_Clock()))
+    monkeypatch.setattr(plugin_erasure, "FENCE", plugin_erasure.EraseFence())
     store = home.tmp_path / "store"
     plugin = entry("probe", ["specialist:finance", "resident:assistant"])
     mk_artifact(store, "probe", plugin["artifact_id"], mcp_servers={"api": {}},

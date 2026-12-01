@@ -3106,7 +3106,12 @@ class Agent:
                 # again. A rerun starts from the prompt, on a session whose
                 # transcript does not show that the tool ran (or, resuming,
                 # into a half-finished turn), and the model runs it twice.
-                return not _failed_attempt().get("tool_names_by_id")
+                # A schedule's line whose result the pool took as a success
+                # has run, whatever failed after it: it is not run again.
+                failed = _failed_attempt()
+                if schedule and failed.get("ran"):
+                    return False
+                return not failed.get("tool_names_by_id")
 
             # Retry transient faults (spec 5.2 §3). The pooled path may raise
             # PoolUnavailable (pool closing / entry unstable) — fall to the

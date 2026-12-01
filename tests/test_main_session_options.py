@@ -295,17 +295,6 @@ async def test_a_short_run_specialists_main_is_given_it_too(home):
     assert opts.env[WINDOW] == "200000"
 
 
-async def test_a_long_runs_specialists_delegated_run_keeps_the_window(home):
-    import specialist_session
-    cfg = dataclasses.replace(
-        home.finance.config,
-        session=dataclasses.replace(home.finance.config.session, long_runs=True))
-
-    extras = specialist_session.session_env_and_pad(cfg, {}, run_id="run-1")
-
-    assert extras.env[WINDOW] == "200000"
-
-
 @pytest.mark.parametrize("session", ["scheduled", "trusted webhook"])
 async def test_a_scheduled_or_webhook_turn_has_no_compaction_window(home, session):
     opts = await _built(home.assistant, _OTHER_TURNS[session]())

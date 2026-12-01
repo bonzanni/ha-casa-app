@@ -629,6 +629,7 @@ IDENTITY_SITE_HITS = {
         "_take_complete_erasures": 1, "_tool_set_plugin_env_reference": 1,
         "_tool_verify_plugin_state": 8, "ask_user._finish_factory._finish": 1,
         "consent_reprompt": 3, "start_scheduled_job.tell": 1, "stop_work": 1,
+        "tell_schedule_refusal": 1,
         "wipe_memory._finish_factory._finish": 1,
         "_casa_confirm_card._finish_factory._settle_confirm_card": 2,
     },
@@ -939,6 +940,7 @@ ROUTE_READERS = {
     ("task_model.py", "<module>"): (1, ROUTE, "a requester's stored route is checked against the route keys"),
     ("task_model.py", "Requester.from_json"): (1, ROUTE, "a requester's stored route is checked against the route keys"),
     ("tools.py", "start_scheduled_job"): (1, ROUTE, "stamped where a scheduled job is born"),
+    ("tools.py", "tell_schedule_refusal"): (1, ROUTE, "resolved for the chat note of a notice Casa's bot delivered: the owning resident's route, the bot its turns drain their notes on"),
     ("tools.py", "_record_reply_to"): (1, ROUTE, "a record's reply target is kept only when it is a message of the bot its narration goes out through"),
     ("trigger_registry.py", "_fresh_route"): (2, ROUTE, "stamped where a trigger turn is born"),
 }

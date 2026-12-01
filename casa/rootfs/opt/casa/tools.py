@@ -7846,13 +7846,14 @@ async def start_scheduled_job(role: str, trig: Any) -> None:
 
 
 async def tell_schedule_refusal(owner_role: str, line: str) -> None:
-    """Tell the operator, once, that a schedule of *owner_role*'s (an entry
-    with ``to``) did not run, or did not finish: *line*, as Casa's own notice
-    through Casa's bot, as ``start_scheduled_job`` tells a job that did not
-    start. One attempt, no retry. Only a notice Telegram took is also kept
-    for the agent of *owner_role*'s chat, which reads it as a note at its
-    next turn there; one that was not delivered was not said. With no
-    operator to tell, it only logs."""
+    """Try once to tell the operator that a schedule of *owner_role*'s (an
+    entry with ``to``) did not run, or did not finish: *line*, as Casa's own
+    notice through Casa's bot, as ``start_scheduled_job`` tells a job that did
+    not start. One attempt, no retry. Only a notice Telegram took is also kept
+    for the agent of *owner_role*'s chat, which reads it as a note at its next
+    turn there that reads the chat's notes (a line asking it to carry on does
+    not); one that was not delivered was not said. With no operator to tell,
+    it only logs."""
     import authz_grants
     import chat_notes
 
