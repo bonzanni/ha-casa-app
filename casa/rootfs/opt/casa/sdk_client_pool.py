@@ -208,6 +208,11 @@ class ManagedSdkClient:
         # a stop is too late, and the result means what it says. Cleared when
         # the next turn starts.
         self.result_received = False
+        # True once the turn in flight has ended with a result this client
+        # took as a success (``_end_turn``: no API fault on any frame of its
+        # main loop or in the result, no error result). Cleared when the next
+        # turn starts.
+        self.result_ok = False
         # The CLI's running ``total_cost_usd`` at this client's last result:
         # a turn's own cost is the difference from it (#1655).
         self.cost_total: float | None = None
@@ -438,6 +443,7 @@ class ManagedSdkClient:
         self.state = "in_turn"
         self.stopped = False
         self.result_received = False
+        self.result_ok = False
         self.origin_holder.clear()
         self.origin_holder.update(origin)
         self.cid_box.value = cid or "-"
@@ -532,6 +538,7 @@ class ManagedSdkClient:
                 raise SdkTurnError(text)
             self.state = "invalid"  # non-retryable: surfaced text, dead entry
             return self.sid
+        self.result_ok = result_msg is not None
         self.state = "warm"
         return self.sid
 
@@ -1093,6 +1100,7 @@ class ManagedSdkClient:
         self.state = "in_turn"
         self.stopped = False
         self.result_received = False
+        self.result_ok = False
         self.turn_private = False
         self._alive_at_stop = {}
         self.stop_ended = ()
@@ -1381,6 +1389,7 @@ class SdkClientPool:
     async def turn(self, *, channel_key: str, channel: str, prompt: str,
                    origin: dict, cid: str, build_options,
                    on_message,
+                   on_ran: Callable[[], None] | None = None,
                    on_success: Callable[[str], Awaitable[None]] | None = None,
                    on_decision: Callable[[str | None, bool, int | None], None] | None = None,
                    binding_digest: str = "",
@@ -1397,6 +1406,11 @@ class SdkClientPool:
         ``between_turns``, ``on_fact``, ``on_lost``, ``on_closed``); it is
         called when a client is built, after its options. A warm client
         built the other way is not reused.
+
+        When provided, ``on_ran`` is called once, before ``on_success``,
+        when the turn ended with a result the client took as a success
+        (``ManagedSdkClient.result_ok``): the verdict on the turn itself, which
+        nothing after it (publishing the session, bookkeeping) changes.
 
         When provided, ``on_success`` is awaited exactly once when the SDK
         turn returns a non-None session id. It runs while the
@@ -1560,6 +1574,8 @@ class SdkClientPool:
                         prompt, origin=origin, cid=cid, on_message=on_message,
                         compact=compact, stop_key=stop_key,
                     )
+                    if entry.result_ok and on_ran is not None:
+                        on_ran()
                     if sid is not None and on_success is not None:
                         # Publish the result before the entry lock can hand off
                         # to another turn or an invalidation generation.

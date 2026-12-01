@@ -21,7 +21,8 @@ mains of other roles. This module holds what only Casa can know about that:
   worker's call under the worker's own record (:func:`as_caller`,
   :func:`wrap_hooks`);
 - the line Casa itself writes into a main (:func:`note_message`), among them
-  the one that asks it to carry on after a start (:data:`CARRY_ON_LINE`), and
+  the one that asks it to carry on after a start (:data:`CARRY_ON_LINE`) and
+  the one a schedule for it writes when it fires (:data:`SCHEDULE_LINE`), and
   the line it keeps for the agent about what a worker showed the person
   (:func:`record_shown`);
 - the day's count of messages between mains, in the log
@@ -93,6 +94,16 @@ CARRY_ON_LINE = ("This conversation was interrupted and has been resumed. If you
                  "with what is still wanted. Do not repeat a request you made with "
                  "delegate_to_agent: Casa reports those itself. If there is nothing, do "
                  "nothing and say nothing.")
+
+#: The line Casa writes into a main when a schedule the person set up for it
+#: fires (a trigger entry with ``to``): ``{name}`` is the trigger's name,
+#: ``{prompt}`` its request. Sent marked with the schedule and the resident
+#: whose entry it is.
+SCHEDULE_LINE = (
+    "A schedule the person set up fired just now ({name}). It asks: {prompt}\n"
+    "Nobody is waiting for an answer, and the person does not see what you write here. "
+    "If they need to know something, call send_message with it; if not, say nothing."
+)
 
 #: How long a sender waits for a main that had to be woken, in seconds.
 WAKE_WAIT_S = 60.0

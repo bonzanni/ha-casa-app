@@ -127,7 +127,7 @@ Code is the source of truth; these files are a map.
 - [tools-interface.md](architecture/tools-interface.md): The mutation interface — the one tool registry, in-tool role checks, the configurator's persona, vault and reload tools, and what config_git_commit reloads.
 - [trigger-file-writers.md](architecture/trigger-file-writers.md): Who may write a resident's triggers.yaml — the write guard, its shell backstop, the lock every writer shares.
 - [trigger-secrets.md](architecture/trigger-secrets.md): The secrets that authenticate webhook triggers — who mints one and when, the mint receipt and provenance, the per-slot reload report, and what is not retired.
-- [triggers.md](architecture/triggers.md): What makes an agent act without a person speaking — a resident's scheduled and webhook triggers.
+- [triggers.md](architecture/triggers.md): What makes an agent act without a person speaking — a resident's scheduled and webhook triggers, and a schedule addressed to another agent's chat.
 - [turn-faults.md](architecture/turn-faults.md): How a turn's model call is retried and how its faults are classified — cancellation, an API fault the CLI reports as an assistant message, a fault after a tool call, and a silent turn that ends as a classified error.
 - [turn-limits.md](architecture/turn-limits.md): What bounds a resident turn — the stop at its turn limit, the one line Casa adds about it and where that line goes, and the limits the residents run with.
 - [turn-loop.md](architecture/turn-loop.md): How one inbound message becomes one agent turn — what it assembles before its model call, its token stream and resume, and what the CLI is handed.

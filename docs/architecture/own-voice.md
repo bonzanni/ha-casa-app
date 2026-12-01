@@ -185,13 +185,15 @@ the scoped session key of its own chat, the pool, the resume decision, the sweep
 the serial gate — with the specialist's surface: its options come from
 `tools._build_specialist_options` (its inbox, its own `start_job` grant, its
 plugins under its profile), plus the session's extras every specialist session gets
-(`specialist_session.session_env_and_pad`: the long-run compaction window and its pad). What it writes is captured with speaker kind `specialist`. Its
+(`specialist_session.session_env_and_pad`: its pad, and a `long_runs` role's extras); its main's
+compaction window is set by `Agent._as_main`, as every role's main's is. What it writes is captured with speaker kind `specialist`. Its
 turns come from the operator's direct messages in its chat, from his summons of its bot in a
 chat it is not a member of — a turn of this same conversation whose answer is shown there,
 or sent to his own chat when it took in a colleague's message or a helper's result
 ([`guest-summons.md`](guest-summons.md)); a friend's summons in a group he allowed
-is not one of them but a guest run of its own, with none of this conversation's memory — and
-from results of work it started; work the resident started reaches it only as a `(Casa) ` note line, under one
+is not one of them but a guest run of its own, with none of this conversation's memory — from
+a schedule addressed to it, whose request Casa writes in as one line (INV-TRIG-023 in
+[`triggers.md`](triggers.md)), and from results of work it started; work the resident started reaches it only as a `(Casa) ` note line, under one
 frame line that hands those notes to it as its own memory (`agent.CHAT_NOTES_FRAME`). In the
 operator's chat this conversation is the role's main, with helpers and colleagues
 ([`role-trees.md`](role-trees.md)).

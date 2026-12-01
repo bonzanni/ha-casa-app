@@ -57,6 +57,7 @@ GROUP = -1001234567890
 RELAXED = {"SendMessage", "Agent", "Task"}
 STILL_DENIED = {"ListAgents", "PushNotification", "ScheduleWakeup", "CronCreate"}
 MAIN_TOOLS = ["Agent", "SendMessage", "TaskStop"]
+WINDOW = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
 
 
 # --- the household ---------------------------------------------------------------------------
@@ -257,7 +258,7 @@ async def test_a_main_may_send_and_start_helpers(home):
     assert opts.tools == [*other.tools, *MAIN_TOOLS]
     assert opts.allowed_tools == other.allowed_tools
     assert {k: v for k, v in opts.env.items()
-            if k not in ("CASA_SESSION_KIND", "CASA_BROKER_CLIENT")} == {
+            if k not in ("CASA_SESSION_KIND", "CASA_BROKER_CLIENT", WINDOW)} == {
                 k: v for k, v in other.env.items() if k != "CASA_BROKER_CLIENT"}
     # One hook more on calls about to be made, one after a compaction, and
     # no other.
@@ -278,6 +279,27 @@ async def test_a_specialists_main_too(home):
     assert set(task.disallowed_tools) - set(opts.disallowed_tools) == RELAXED
     assert opts.tools == [*task.tools, *MAIN_TOOLS]
     assert opts.allowed_tools == [*task.allowed_tools, "mcp__casa-framework__send_message"]
+
+
+async def test_a_residents_main_is_given_the_long_session_compaction_window(home):
+    opts = await _built(home.assistant, _typed())
+
+    assert opts.env[WINDOW] == "200000"
+
+
+async def test_a_short_run_specialists_main_is_given_it_too(home):
+    assert home.finance.config.session.long_runs is False
+
+    opts = await _built(home.finance, _typed("finance", bot=FINANCE_BOT))
+
+    assert opts.env[WINDOW] == "200000"
+
+
+@pytest.mark.parametrize("session", ["scheduled", "trusted webhook"])
+async def test_a_scheduled_or_webhook_turn_has_no_compaction_window(home, session):
+    opts = await _built(home.assistant, _OTHER_TURNS[session]())
+
+    assert WINDOW not in opts.env
 
 
 # --- every other session ---------------------------------------------------------------------
@@ -645,11 +667,13 @@ _MAIN_ONLY_CALLS = {
     "_as_main": {("agent.py", "Agent._build_options"),
                  ("agent.py", "Agent._build_specialist_session_options")},
     # Who a turn's main is: decided once per turn, where the turn is run; the
-    # agent's own main, also for waking it and for asking it to carry on. A
+    # agent's own main, also for waking it, for asking it to carry on and for
+    # writing a schedule's line into it. A
     # main's client is built only by the pooled attempt of that turn.
     "_main_identity": {("agent.py", "Agent._process")},
     "_own_main": {("agent.py", "Agent._main_identity"), ("agent.py", "Agent.wake_main"),
-                  ("agent.py", "Agent.ask_to_carry_on"), ("agent.py", "Agent.close_main")},
+                  ("agent.py", "Agent.ask_to_carry_on"), ("agent.py", "Agent.close_main"),
+                  ("agent.py", "schedule_line")},
     "_main_client": {("agent.py", "Agent._process")},
     # What a main and its helper are told: a main's surface, and its helper's
     # definition, and nowhere else.

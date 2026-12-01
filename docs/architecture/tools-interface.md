@@ -128,8 +128,9 @@ how a refusal becomes opt-out by typo.
 as an empty result, and refuse a request they cannot read before reading anything; they
 are described in [`memory-tools.md`](memory-tools.md) (INV-MEM-010, INV-MEM-019).
 
-`get_schedule` lists the calling role's own triggers and reminders, not the operator's
-calendar.
+`get_schedule` lists the calling role's own triggers and reminders, and every resident's
+scheduled entry addressed to that role (`to`; [`triggers.md`](triggers.md)), not the
+operator's calendar.
 
 `find_contact`, `refresh_contacts` and `set_contact_marks` — the assistant's reads and
 marks over the operator's synced address book, refused below private clearance, with a

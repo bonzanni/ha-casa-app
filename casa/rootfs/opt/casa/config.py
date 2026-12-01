@@ -575,6 +575,10 @@ class TriggerSpec:
     job: str = ""
     task: str = ""
     context: str = ""
+    # A scheduled entry whose request goes into another agent's own chat
+    # session (its main): the role named here. The fire writes one line of
+    # Casa's there instead of a scheduled turn; empty for every other trigger.
+    to: str = ""
 
 
 @dataclass

@@ -47,6 +47,8 @@
           "auth":        {"$ref": "#/$defs/auth"},
           "job":         {"type": "string", "pattern": "^[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+$",
                           "$comment": "S6: a scheduled entry whose target is a plugin job (<manifest name>:<job name>) — the fire starts the job directly through the one launcher, with no resident turn (INV-TRIG-022). Exclusive with prompt/prompt_file; task/context require it; forbids clearance; channel must be telegram."},
+          "to":          {"type": "string", "minLength": 1,
+                          "$comment": "A scheduled entry whose request goes into another agent's own chat session: each fire writes one line of Casa's into that agent's main (the role named here), instead of a scheduled turn of the resident that owns the entry. interval and cron only; exactly one of prompt | prompt_file; forbids job, task, context, clearance and managed_by; channel must be telegram."},
           "task":        {"type": "string", "maxLength": 4000},
           "context":     {"type": "string", "maxLength": 8000},
           "managed_by":  {
@@ -121,6 +123,23 @@
             "$comment": "S6: a job entry forbids clearance (a webhook-only read-clearance; C5/R2-1) and runs only on telegram (C6).",
             "if": {"required": ["job"]},
             "then": {"not": {"required": ["clearance"]}, "properties": {"channel": {"const": "telegram"}}}
+          },
+          {
+            "$comment": "A `to` entry: interval or cron only (a dated entry has a second dispatch path, the overdue sweep, which sends a scheduled turn to the owning resident), on telegram, and none of the job's fields nor clearance or managed_by. With job forbidden, the interval/cron clauses above leave exactly one of prompt | prompt_file.",
+            "if": {"required": ["to"]},
+            "then": {
+              "properties": {
+                "type": {"enum": ["interval", "cron"]},
+                "channel": {"const": "telegram"}
+              },
+              "not": {"anyOf": [
+                {"required": ["job"]},
+                {"required": ["task"]},
+                {"required": ["context"]},
+                {"required": ["clearance"]},
+                {"required": ["managed_by"]}
+              ]}
+            }
           }
         ]
       }

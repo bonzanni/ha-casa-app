@@ -181,6 +181,7 @@ def flow(monkeypatch, tmp_path):
     monkeypatch.setattr(pec, "CHOICES", pec.ChoiceGrants())
     monkeypatch.setattr(pe, "RECORDS", pe.ErasureRecords())
     monkeypatch.setattr(pe, "QUESTIONS", pe.QuestionIds())
+    monkeypatch.setattr(pe, "FENCE", pe.EraseFence())
 
     class _Ch:
         chat_id = "42"

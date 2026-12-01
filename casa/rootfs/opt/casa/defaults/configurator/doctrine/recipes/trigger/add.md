@@ -24,6 +24,10 @@ Triggers are per-agent scheduled or webhook-driven events. Residents only (speci
 
 ## Every scheduled prompt says how the turn ends
 
+This section is about an ordinary scheduled turn of the resident, whose final
+text Casa delivers. A prompt for another agent (`to`) takes neither ending
+below: see "A schedule for another agent" further down.
+
 A scheduled turn delivers TWICE when its prompt tells the agent to send a
 message and says nothing about the closing text: the send goes out at once, and
 the turn's own final text is then delivered to the same chat as a second
@@ -186,6 +190,32 @@ running a resident turn. It carries `job` and no prompt, its channel is
   list. If the plugin belongs to a specialist that is not one of the resident's
   delegates, the way is wiring that delegate (`recipes/delegate/wire.md`): say
   so and let the operator decide.
+
+## A schedule for another agent (`to`)
+
+An interval or cron trigger can hand its request to another agent instead of
+running a turn of the resident. The entry still lives in the resident's file;
+`to` names the agent whose own chat session gets the request at each fire, and
+that agent does the work there and posts only when there is news for the
+operator. It carries a `prompt` (or `prompt_file`), its channel is `telegram`,
+and it takes no `job`, `task`, `context` or `clearance`:
+
+    config_trigger_upsert(role="assistant", name="bank-sync", type="cron",
+                          schedule="0 7 * * *", channel="telegram",
+                          to="finance", prompt="Run the daily bank sync.")
+
+- **The agent's chat with the operator has to be open.** The upsert refuses an
+  agent that has no chat of its own (`to_has_no_chat`, listing the ones it can
+  name). A fire that finds the chat not open, or the agent not reachable, does
+  not run, and Casa makes one attempt to tell the operator.
+- **interval and cron only.** A dated one-shot for another agent is not
+  available.
+- **The prompt asks the agent to SEND what the operator should receive.**
+  The agent's final answer is not posted. The operator gets what the agent
+  sends with `send_message`, and what a tool of its work delivers by itself (a
+  plugin's own message). Write "…and send the operator anything new, unless a
+  tool has already delivered it", never "output … as the final message text" —
+  that final text reaches nobody — and add no `<silent/>` clause.
 
 ## Commit — MANDATORY before your answer
 

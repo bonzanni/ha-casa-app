@@ -4,7 +4,7 @@
 
 - doc: architecture/role-trees.md
   summary: A role's main session (an agent's Telegram chat with the configured operator), its helpers and its colleagues — who may write to whom, a helper's call rule, the reader of a main's stream, Casa's own lines, a main's lifetime and the carry-on.
-  when_changing: which sessions are a role's main or what their options carry, who may write to whom, the tree hook or a helper's call rule, the record a helper's call runs under, what a main or a helper is told, the reader of a main's stream or a turn Casa starts there, Casa's lines into a main, waking a colleague, the pool's exemption or compaction for a main with work in flight, Stop or /new in a main, or asking a main to carry on
+  when_changing: which sessions are a role's main or what their options carry, who may write to whom, the tree hook or a helper's call rule, the record a helper's call runs under, what a main or a helper is told, the reader of a main's stream or a turn Casa starts there, Casa's lines into a main, waking a colleague, the pool's exemption or compaction for a main with work in flight, a main's compaction window or the line added after a compaction, Stop or /new in a main, or asking a main to carry on
   covers:
     - casa/rootfs/opt/casa/role_tree.py
     - casa/rootfs/opt/casa/hooks.py::tree_matcher
@@ -45,7 +45,7 @@
     - tests/test_main_carry_on.py
     - tests/test_main_prompt.py
     - tests/test_telegram_new_reset.py
-  related: [architecture/sdk-client-pool.md, architecture/delegation.md, architecture/own-voice.md, architecture/mcp-and-tools.md, architecture/turn-loop.md, architecture/telegram-reply-drafts.md, architecture/guest-summons.md]
+  related: [architecture/sdk-client-pool.md, architecture/delegation.md, architecture/own-voice.md, architecture/mcp-and-tools.md, architecture/turn-loop.md, architecture/telegram-reply-drafts.md, architecture/guest-summons.md, architecture/triggers.md]
   defines_invariants: [INV-TREE-001, INV-TREE-002, INV-TREE-003, INV-TREE-004, INV-TREE-005, INV-TREE-006, INV-TREE-007, INV-TREE-008]
   invariant_tests:
     INV-TREE-001: [tests/test_role_tree.py::test_recipient_refusal, tests/test_main_session_options.py::test_the_tree_hook_refuses_and_allows]

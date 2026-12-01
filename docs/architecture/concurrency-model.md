@@ -209,8 +209,9 @@ itself: not that it finishes, not that its answer is delivered, and not that its
 completes before the process exits.
 
 **The pool cannot serve.** The turn raises pool-unavailable and the agent falls back to a
-one-shot client (the turn loop's contract); a failure mid-publication drops that pool
-generation rather than leaving it warm.
+one-shot client (the turn loop's contract), except for a schedule's line into a role's main,
+which is not run at all (INV-TRIG-023 in [`triggers.md`](triggers.md)); a failure
+mid-publication drops that pool generation rather than leaving it warm.
 
 **A reload handler fails.** The dispatch returns an error envelope; the scope and RW locks
 release normally.

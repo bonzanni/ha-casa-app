@@ -629,7 +629,9 @@ async def test_after_a_compaction_the_main_is_told_its_live_workers():
     assert out == {"hookSpecificOutput": {
         "hookEventName": "SessionStart",
         "additionalContext": (
-            f"Still running for you: {W1}: Check the bank statements, started {at}\n"
+            "Your context was just summarised. If you are a helper doing one task, "
+            "carry on with that task from where you were. Helpers running in this "
+            f"conversation: {W1}: Check the bank statements, started {at}\n"
             f"{W2}: Find last year's invoice, started {at}")}}
 
 
@@ -642,7 +644,10 @@ async def test_a_helpers_description_is_one_bounded_line_in_the_compaction_conte
 
     at = time.strftime("%H:%M", time.localtime(STARTED_AT))
     first, second = context.split("\n")
-    assert first == f"Still running for you: {W1}: Check the bank statements, started {at}"
+    assert first == (
+        "Your context was just summarised. If you are a helper doing one task, "
+        "carry on with that task from where you were. Helpers running in this "
+        f"conversation: {W1}: Check the bank statements, started {at}")
     label = second.removeprefix(f"{W2}: ").removesuffix(f", started {at}")
     assert len(label) == role_tree.HELPER_LABEL_MAX and label.endswith("[…]")
 

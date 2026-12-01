@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-24
+last_reviewed: 2026-12-01
 ---
 
 # Triggers and scheduling
@@ -21,7 +21,9 @@ registration, firing and one-shot cleanup described here — not the webhook, ov
 consent machinery. Who may write one, how a due one is delivered, and what happens to one
 whose moment passed while Casa was down are their own subject:
 [`architecture/reminders.md`](reminders.md). A scheduled entry whose target is a plugin job
-instead of a prompt is [`job-triggers.md`](job-triggers.md)'s.
+instead of a prompt is [`job-triggers.md`](job-triggers.md)'s. A scheduled entry addressed
+to another agent's chat session (`to`) is described here; the session its line is written
+into is [`role-trees.md`](role-trees.md)'s.
 Who may write a resident's trigger file, and the lock its writers share, is
 [`trigger-file-writers.md`](trigger-file-writers.md).
 
@@ -67,6 +69,26 @@ only a regular file directly in that role's `prompts/` once symlinks resolve, no
 `system.md`, and named by nothing boot still reads (another trigger, or the character's
 prompt or card file, after `${VAR}` substitution). Otherwise it is kept and the result says
 why: the configurator cannot delete a file itself.
+
+**A scheduled entry can hand its request to another agent (`to`).** An `interval` or `cron`
+entry in a resident's file may carry `to: <role>`, the role of an agent that has a chat. Its
+fire runs no scheduled turn of the resident and starts no job: `agent.schedule_line` writes
+one line of Casa's own (`role_tree.SCHEDULE_LINE`, carrying the entry's name and its prompt)
+into that role's main session ([`role-trees.md`](role-trees.md)), marked `schedule` (the
+entry's name) and `schedule_owner` (the resident whose file holds it). The agent works on it
+as in any turn of its main, with its helpers; nothing it answers to the line is posted
+(INV-TREE-007), and the line tells it to call `send_message` when the person needs to know
+something and to say nothing otherwise. The fire does not wait for that turn. The entry is
+checked where it is written: the schema admits `to` on `interval` and `cron` only (a dated
+entry has a second dispatch path, the overdue sweep, which sends a scheduled turn to the
+owning resident), on `telegram`, with exactly one of `prompt` and `prompt_file`, and with
+none of `job`, `task`, `context`, `clearance` or `managed_by`; the typed upsert also refuses
+a role that is not loaded or has no chat (`to_has_no_chat`, listing the roles that have one),
+and its `ok` names the agent. The only check registration adds for `to` is the Telegram
+channel; it does not look up the role, so an agent removed later cannot stop Casa from
+booting; the fire tells instead.
+`get_schedule` lists such an entry for the resident that owns it and for the role it is
+addressed to (`TriggerRegistry.list_jobs_for`).
 
 This is a bound on agents, not on writers: the operator edits their own file freely. The
 config reconciler rewrites it from a worker thread too, and once did so without coordination;
@@ -202,7 +224,44 @@ built by one constructor, `reminders.spec_from_entry`, on every route — boot, 
 registration, reconciliation — so a field the entry carries reaches the spec everywhere or
 nowhere; a webhook spec is the loader's own.
 
+**INV-TRIG-023**: A scheduled entry that names `to` fires as one line Casa writes into that role's main session and as nothing else: no scheduled turn of the resident that owns the entry, no job, and no turn outside that main; where the line does not run to its end there, nothing runs in its place and Casa makes one attempt to tell the configured operator.
+
+Enforced in the scheduled fire (`TriggerRegistry._register_scheduled`), whose `to` branch
+calls `agent.schedule_line` and sends the resident nothing, and in `Agent._process`, which
+ends a schedule's line that finds no main, as it ends any line of Casa's there, and ends one
+the pool refuses instead of running it on the per-turn path every other refused turn takes:
+that path is never a main and has no helpers. The red case is the `to` branch removed: the
+fire then reaches the resident as a scheduled turn. An entry that names `job` is
+INV-TRIG-022's.
+
+What it does not cover: that the notice arrives. It is one attempt, never retried, and with
+no operator configured the line is not written and nobody is told. A turn the person stopped
+and a turn cut by Casa stopping are told to nobody either. It does not cover what the agent
+does with the request, nor an occurrence of an addressed entry missed while Casa was down:
+it is not caught up.
+
 ## Failure behavior
+
+**A schedule's line is not handed over, or does not run to its end.** Casa makes one attempt
+per fire to tell the operator, by `tools.tell_schedule_refusal`. The scheduler does not
+dispatch the request again, and Casa does not retry the notice; the next occurrence fires as
+usual. The fire tells when the line could not be handed over: Casa runs no agent for
+the role (`Schedule "<name>" did not run: that agent is not installed.`), the person has
+never opened its chat (`… did not run: <Name>'s chat is not open yet.`), or its chat cannot
+be posted to now, the role has no main, or the bus did not take the line (`… did not run:
+<Name> could not be reached.`). The agent that processes the line tells when the turn did
+not run to its end in the main (`Agent._tell_schedule_outcome`, by what `_process` reports
+for the line): its main is gone by then, or the pool refused the turn (`… could not be
+reached.`); or the turn ended in any way but a result the pool took as a success — an error
+result, a stop at the step limit, a refusal, an API fault on a frame of the turn's main loop
+(a helper's frame does not count), an exception (`… did not finish: <Name> hit an error.`).
+A turn the pool took as a success tells nothing, whatever fails after its result
+(`SdkClientPool.turn`'s `on_ran`, called before the session is published), and the verdict
+is the winning attempt's, so a turn that succeeds on its own retry tells nothing. The
+notice is Casa's own, through Casa's bot, to the operator as configured at that moment; only
+a notice Telegram took is also kept as a note for the agent of the owning resident's chat
+(`chat_notes`), read at its next turn there that reads the chat's notes (a carry-on line does
+not), so the resident is never told of a notice the person did not get.
 
 Reminder-specific failures — an unparseable role file during a sweep, a delivered reminder
 whose entry cannot be removed — are in [`architecture/reminders.md`](reminders.md).
@@ -247,7 +306,8 @@ registration, receipted, reported per slot — is
 **A resident trigger file has its own schema rails**: v2 forbids a webhook `path` (the
 wildcard route provides it), while legacy v1 required one, and a scheduled trigger takes
 exactly one of an inline prompt, a prompt file or a plugin job (`job`; see
-[`job-triggers.md`](job-triggers.md)).
+[`job-triggers.md`](job-triggers.md)). `to` rides only on an `interval` or `cron` entry that
+carries a prompt.
 
 **A new plugin trigger** is not this document's. What such a trigger must declare, the
 rails on that declaration, how its secret is backed, the operator approval that gates it
@@ -267,9 +327,13 @@ there is none today.
 - `casa/rootfs/opt/casa/casa_core.py::_make_webhook_handler`
 - `casa/rootfs/opt/casa/tools.py::config_trigger_upsert`
 - `casa/rootfs/opt/casa/tools.py::config_trigger_delete`
+- `casa/rootfs/opt/casa/tools.py::tell_schedule_refusal`
+- `casa/rootfs/opt/casa/agent.py::schedule_line`
+- `casa/rootfs/opt/casa/agent.py::Agent._tell_schedule_outcome`
 - `casa/rootfs/opt/casa/agent_loader.py::validate_persisted`
 
 **Tests**
+- `tests/test_schedule_lines.py`
 - `tests/test_webhook_trigger_prompt_refused.py`
 - `tests/test_config_triggers_schema.py`
 - `tests/test_agent_loader_trigger_auth.py`
@@ -286,4 +350,5 @@ there is none today.
 - [`architecture/trigger-secrets.md`](../architecture/trigger-secrets.md)
 - [`architecture/scheduled-prompt-endings.md`](../architecture/scheduled-prompt-endings.md)
 - [`architecture/trigger-file-writers.md`](../architecture/trigger-file-writers.md)
+- [`architecture/role-trees.md`](../architecture/role-trees.md)
 <!-- END SOURCEMAP -->
