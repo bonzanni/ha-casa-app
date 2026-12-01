@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-30
+last_reviewed: 2026-12-01
 ---
 
 # A role's main session, its helpers and its colleagues
@@ -43,7 +43,10 @@ messages from other sessions accepted (`main_session_settings`); the session's n
 echo of what Casa writes (`main_extra_args`: `--name`, `--replay-user-messages`); one helper
 definition, `<role>-worker`, a background sub-agent with the session's own tools, model and
 skills; the tree hook and the compaction hook (`hooks.tree_matcher`,
-`hooks.main_compaction_matcher`); and, for its plugins, `CASA_SESSION_KIND=main`
+`hooks.main_compaction_matcher`); the long-session compaction window
+(`claude_runtime.long_session_env`, the one a job's session runs with, so the CLI compacts a
+long conversation well before its model's whole window), whatever the role's
+`session.long_runs`; and, for its plugins, `CASA_SESSION_KIND=main`
 (`result_broker.broker_env`). A specialist's main is also granted `send_message` in code
 (`tools._send_message_grants`), so it can post in its chat whatever turn is running. Every
 other session keeps the clamps, and is offered `TaskStop` or `Agent` only where its role's
@@ -121,9 +124,13 @@ with Casa's notes: `Your helper showed him a link: “…”.` (`role_tree.recor
 **Casa writes into a main with lines of its own.** `role_tree.note_message` is a turn in the
 main's own conversation, on its bot and at its clearance, marked `synthetic: "tree_note"` and
 carrying none of the marks of a message a person wrote. Nothing the agent answers to it is
-drafted, posted or captured. The lines are: the wake line, the Stop note, and the line asking
-it to carry on (`role_tree.CARRY_ON_LINE`). A line for an agent that has no main now is
-dropped before the chat's notes are read.
+drafted, posted or captured. The lines are: the wake line, the Stop note, the line asking
+it to carry on (`role_tree.CARRY_ON_LINE`), and the line a schedule addressed to the role
+writes at each fire (`role_tree.SCHEDULE_LINE` with the entry's name and prompt, marked
+`schedule` and `schedule_owner`; `agent.schedule_line`). A line for an agent that has no main
+now is dropped before the chat's notes are read. A schedule's line is the one line whose
+turn is accounted for: where it does not run to its end in the main, Casa makes one attempt
+to tell the operator (INV-TRIG-023 in [`triggers.md`](triggers.md)).
 
 **A colleague is woken before it is written to.** Before a message to another main is let
 through, the tree hook awaits `Agent.wake_main` on the agent Casa runs for that role now: a
@@ -148,8 +155,12 @@ conversation is quiet past its window while work is in flight keeps it: the pool
 `/compact` right before his message, which the CLI runs as a turn of its own
 (`SdkClientPool._compacts`). Casa relies on the pinned CLI ending every compaction that ran
 with a status frame reporting success before that turn's result, and on a helper alive
-surviving it; after a compaction the main is told which helpers are still running
-(`hooks.main_compaction_matcher`: `Still running for you: ` and one line per helper).
+surviving it. After a compaction, while helpers of the main are alive, the compaction hook
+adds `hooks.COMPACTED_NOTE` and one line per helper: that the context was just summarised,
+that a helper doing one task carries on with it from where it was, and which helpers are
+running in the conversation. The hook fires for a helper's own compaction too, with nothing
+that identifies the helper, and what it returns is read by that helper, so the note is worded
+to be right for a main and for a helper alike.
 
 **Stop, `/new` and a change of wiring end work, and say what they ended.** Stop on a reply
 stops only the turn Casa is running in the main: unwritten, it is withdrawn; written but not
@@ -254,8 +265,10 @@ logged, the session and its helpers go on, and his message is answered on the co
 it is. **A turn the SDK started ends in an error result.** The client stays as it is.
 **The pool cannot take a main's turn.** The turn runs on the per-turn path, which is never a
 main: its options keep the clamps, and its prompt is the main's surface its record describes.
+A schedule's line is the exception: it is not run there or anywhere.
 **A line of Casa's cannot be dispatched, or its turn fails.** It is logged; the person is told
-nothing, and a carry-on line not taken leaves the main free to be asked again.
+nothing, and a carry-on line not taken leaves the main free to be asked again. For a
+schedule's line Casa makes one attempt to tell the person ([`triggers.md`](triggers.md)).
 
 ## Extension points
 
@@ -323,4 +336,5 @@ it a note.
 - [`architecture/turn-loop.md`](../architecture/turn-loop.md)
 - [`architecture/telegram-reply-drafts.md`](../architecture/telegram-reply-drafts.md)
 - [`architecture/guest-summons.md`](../architecture/guest-summons.md)
+- [`architecture/triggers.md`](../architecture/triggers.md)
 <!-- END SOURCEMAP -->

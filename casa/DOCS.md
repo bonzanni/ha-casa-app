@@ -163,7 +163,7 @@ just its name inside `/data/memory/exports/`.
 2. **Message flow**: Incoming messages (Telegram, webhook, voice) are routed through an async message bus to the appropriate agent based on the originating channel.
 3. **Agent processing**: Each agent builds a system prompt (personality + memory context), queries the Claude Agent SDK, stores the conversation in memory, and sends the response back through the originating channel. In a private Telegram chat you watch the reply to a message you send being written, word by word, with Telegram's **Stop** button under it; the finished reply then arrives as an ordinary message. The bubble and its Stop are there from the moment the agent starts working, empty until the first word, so you can stop a turn before it has written anything; nothing then arrives. Stop ends the reply and keeps what was already written, and the agent remembers it. It stops only the reply: an approval card, a background job or a browsing request the agent had already started keeps running; to stop a job or a browsing request, ask the agent. The agent's own helpers are the exception (see *Agents asking each other*): stopping a reply the agent is writing also ends every helper it has running, and the agent is told which ones, so it can start again what is still wanted. A reply in a group arrives whole, and so do scheduled messages, reminders and an agent's greeting. When an agent answers out of order, or answers one part of a longer message, it can send its answer as a reply to your message, quoting the part it answers. Dates and times an agent writes in its chat messages are tappable; the words stay the agent's own.
 4. **Home Assistant integration**: Agents interact with HA via the official HA MCP server, allowing them to control devices, read states, and create automations.
-5. **Per-agent triggers**: Each agent declares scheduled triggers (cron, interval or a one-off date) in its own `agents/<role>/triggers.yaml`. The TriggerRegistry registers them at boot, and fires them via the agent's normal turn loop.
+5. **Per-agent triggers**: Each agent declares scheduled triggers (cron, interval or a one-off date) in its own `agents/<role>/triggers.yaml`. The TriggerRegistry registers them at boot, and fires them via the agent's normal turn loop. A schedule can also be addressed to another agent (see *A schedule for another agent*, below).
 6. **Reminders**: Ellen can set her own reminders, which are ordinary triggers written to her `triggers.yaml` — so they survive restarts and updates. One-off reminders remove themselves after firing, and any reminder whose time fell while Casa was down is delivered on the next sweep rather than lost.
 7. **Weekday morning briefing**: Ellen's 08:00 weekday briefing is meant to be silent on most days. It sends a message only for something you must act on today and have not already been told, checked against a live source that morning or marked as unverified. Memory and Casa's own schedule are not treated as confirmation of today's state, and an empty or failed check is not a reason to message you. These are instructions to the model, so an occasional stray line is still possible.
 8. **Dated, marked memories**: When Ellen searches or browses memory, each saved message comes with the day, weekday and time it was said, who said it, and whether one of Casa's scheduled tasks (a trigger or a reminder) started that turn. Memory is still history, not confirmation of how things are now: Ellen is told to check changeable state live, or say it is unchecked, before stating it as current.
@@ -240,6 +240,46 @@ prompt: >-
 ```
 
 Webhook triggers have no prompt at all, so none of this applies to them.
+
+### A schedule for another agent (v0.390.0)
+
+A schedule can be addressed to another agent. In the assistant's
+`triggers.yaml`, a `cron` or `interval` entry carries `to: <role>` beside its
+prompt:
+
+```yaml
+- name: bank-sync
+  type: cron
+  schedule: "0 7 * * *"
+  channel: telegram
+  to: finance
+  prompt: Run the daily bank sync.
+```
+
+When it fires, no turn of the assistant runs. The agent you named gets the
+request in its own chat session with you, the conversation you talk to in its
+chat, and does the work there. It posts in its chat only when there is
+something to tell you, so on a day with no news you see nothing. What the
+agent writes in answer to the request is never posted, only what it decides
+to send you, so the closing clause described above is not needed in such a
+prompt.
+
+The agent's chat with you has to be open. If the request cannot run when its
+time comes (the agent is not installed, you have not opened its chat yet, or
+it cannot be reached), or it does not finish because the agent hit an error,
+Casa tries once to tell you, in one line:
+`Schedule "bank-sync" did not run: Alex's chat is not open yet.` The
+scheduler does not dispatch the request again, and Casa does not retry the notice;
+the schedule fires again at its next time. With no
+`telegram_chat_id` set the request does not run and nobody is told.
+
+An entry with `to` must use `channel: telegram`, carries a `prompt` or a
+`prompt_file`, and may not carry `job`, `task`, `context` or `clearance`. A
+one-off `date` entry cannot be addressed to another agent. The Configurator
+refuses an agent that has no chat with you and lists the ones a schedule can
+be addressed to; to set one up, ask the assistant ("have Alex run the bank
+sync every morning at 7"). The entry shows in the schedule of the agent it is
+addressed to as well as in the assistant's.
 
 ## API endpoints
 
@@ -602,7 +642,9 @@ configured operator (`telegram_chat_id`): its private chat, and your own
 questions to it in another chat (see *Guests*, below). For a guest, in a group
 the agent is a member of, on voice, in scheduled tasks and for webhooks an
 agent has neither helpers nor colleagues, and with no `telegram_chat_id` set
-no chat has them. Casa counts the messages agents
+no chat has them. A schedule addressed to an agent (see *A schedule for
+another agent*) is not such a scheduled task: its request arrives in the
+agent's own conversation with you. Casa counts the messages agents
 send each other in its log, per day
 (`peer_messages day=… total=… from=… to=…`), and does not limit them.
 

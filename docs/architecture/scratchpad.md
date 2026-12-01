@@ -55,7 +55,9 @@ get their extras from one function: the long-run compaction window for a `long_r
 pad keyed by the session (none for a stored call), applied by
 `SessionExtras.apply`. A delegated run's pad is its run's session; a conversation's is its
 session key, kept while that session lives and released when the session ends — `/new`, or a
-fresh session — unless a binding still holds it (`release_pad`).
+fresh session — unless a binding still holds it (`release_pad`). The window of every role's
+main session, whatever `long_runs` says, is set apart from this, by `Agent._as_main`
+([`role-trees.md`](role-trees.md)).
 
 **A plugin's code can fill the pad with no model in between.** Page text or a downloaded list
 can be long, and a model that relays it retypes it. During a `callsCasa` call

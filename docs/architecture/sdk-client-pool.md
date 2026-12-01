@@ -30,7 +30,9 @@ be drained before its client can be handed to anyone else, and an error result m
 invalidate the entry rather than leave it warm.
 
 When the pool cannot serve a turn it raises, and the turn creates a client for itself
-instead, using it for that turn only. Both paths exist and both are exercised.
+instead, using it for that turn only. Both paths exist and both are exercised. A schedule's
+line into a role's main is the exception: it is not run at all (INV-TRIG-023 in
+[`triggers.md`](triggers.md)).
 
 The turn's output scope rides that reuse. `_process` hands the pool the origin snapshot with
 the scope on it as `turn_scope`, and the managed client rewrites its origin holder in place
@@ -207,9 +209,10 @@ and a turn nobody meant to drop. It is keyed on the stop, so every configuration
 reload keeps serving. It is keyed on the closing refusal specifically, so the
 transient *entry unstable after retry* refusal — an eviction race with nothing
 to do with teardown — keeps serving. And it lives where the pooled path's
-refusal is handled, which scheduled work and webhook one-shots never reach:
-those take the bypass because of what they are, so no heartbeat, reminder or
-trigger can be silenced by it. A turn already admitted when the stop is declared
+refusal is handled, which ordinary scheduled turns and webhook one-shots never
+reach: those take the bypass because of what they are, so no heartbeat, reminder
+or ordinary scheduled trigger can be silenced by it. A schedule's line is a turn
+of the role's main, and does reach it. A turn already admitted when the stop is declared
 is outside this: it runs to its end as before, neither awaited nor cancelled —
 what the stop does with it is count it and say so
 ([`concurrency-model.md`](concurrency-model.md), INV-CONC-006).

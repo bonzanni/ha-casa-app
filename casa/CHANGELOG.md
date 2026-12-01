@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.390.0] - 2026-12-01
+
+### Added
+
+- A schedule can now be addressed to another agent. An `interval` or `cron` entry in the assistant's `triggers.yaml` can carry `to: <role>`: when it fires, that agent gets the request in its own chat session with you and does the work there, and no turn of the assistant runs. The agent posts in its chat only when there is something to tell you. Its chat with you has to be open. If the request cannot run, or does not finish, Casa tries once to tell you, in one line. The Configurator sets such a schedule up when you ask and refuses an agent that has no chat with you. See "A schedule for another agent" in the documentation.
+
+### Changed
+
+- A long conversation in any agent's chat with you is now summarised at the threshold that background jobs and long-running specialists already used. Before, only those were.
+- When an agent looks up its schedule, it now also sees the schedules addressed to it.
+
 ## [0.389.0] - 2026-11-30
 
 ### Added
