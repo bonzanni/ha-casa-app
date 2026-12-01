@@ -35,7 +35,7 @@ events, and the record says which one it was.
 
 The two refused cases are the two ways the ledger's best-effort mark used to mislead an arm.
 A LOST race means another writer already committed a terminal, and that writer owns every
-terminal side effect (INV-ENG-001). A ROLLED-BACK persist means the record is still live and
+terminal side effect. A ROLLED-BACK persist means the record is still live and
 disk agrees, so there is no ended job to settle. Every named arm routes through one owner that
 asks the transition exactly one question and lets its three outcomes decide; that owner is
 anchored and shielded, so a cancellation arriving after the durable commit cannot leave a
@@ -137,7 +137,7 @@ silently; the second belongs on the launch-death path, whose owner tells the eng
 **A new terminal writer** decides whether it is the one telling the engager. If it announces
 the outcome, it arms the durable obligation in the same transition that commits the terminal
 — the finalization funnel does (except for the completed end of a quiet scheduled run nobody
-interacted with, which is told to no one, INV-BGJOB-015), and so do the cancellation owner's death report and the
+interacted with, which is told to no one), and so do the cancellation owner's death report and the
 inline named-fault abort, the latter acknowledged by its launcher's own return when it won, and handed to the abort's own completion when the launcher was cancelled first; if it does not
 — a bare mark — it leaves the default and owes nothing; a reporter that asks to arm but loses its
 transition writes nothing, and so arms nothing. The

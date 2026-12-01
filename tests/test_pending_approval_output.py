@@ -66,8 +66,7 @@ def _key(args=None) -> GrantKey:
     return GrantKey(operator_id=OPERATOR, bot_id=CASA_BOT, chat_id=OPERATOR,
                     enforcement_role=ROLE, artifact_id=ARTIFACT,
                     tool_name=TOOL,
-                    args_hash=canonical_args_hash(ARGS if args is None else args),
-                    engagement_id="")
+                    args_hash=canonical_args_hash(ARGS if args is None else args))
 
 
 class _Channel:

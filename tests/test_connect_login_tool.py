@@ -62,12 +62,11 @@ def channel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Channel:
 
 
 @contextmanager
-def _turn(clearance: str = "private", *, engagement=None,
+def _turn(clearance: str = "private", *,
           drop: tuple[str, ...] = (), **overrides):
     """A turn in the operator's direct Telegram chat, stamped *clearance*;
     *drop* removes keys from that origin."""
     import agent as agent_mod
-    import tools as tools_mod
     origin = {
         "role": "assistant", "execution_role": "assistant",
         "channel": "telegram", "source": "telegram",
@@ -79,11 +78,9 @@ def _turn(clearance: str = "private", *, engagement=None,
     for key in drop:
         del origin[key]
     tok = agent_mod.origin_var.set(origin)
-    eng_tok = tools_mod.engagement_var.set(engagement)
     try:
         yield
     finally:
-        tools_mod.engagement_var.reset(eng_tok)
         agent_mod.origin_var.reset(tok)
 
 
@@ -604,15 +601,10 @@ async def test_refused_below_private_clearance(
 async def test_refused_outside_the_operators_direct_chat(
         channel: Channel, monkeypatch: pytest.MonkeyPatch) -> None:
     op = install(monkeypatch, _apple())
-    engagement = MagicMock()
-    engagement.context_rebuild_pending = False
-    engagement.kind = "executor"
-    engagement.origin = None
     turns = [
         {"execution_role": "butler"},          # a delegated run
         {"synthetic": "scheduled"},            # not the operator's words
         {"message_type": "scheduled"},
-        {"engagement": engagement},
     ]
     for overrides in turns:
         with _turn(**overrides):

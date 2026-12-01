@@ -1,4 +1,4 @@
-"""Run confirmation (INV-MEM-031, INV-ENG-027; §14 test 7).
+"""Run confirmation (INV-MEM-031; §14 test 7).
 
 Casa's live capture is the only source of memory. Every run that can capture
 registers a ``transcript_runs`` row before its first capture, names its
@@ -18,7 +18,6 @@ import ast
 import asyncio
 import json
 import os
-import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -126,10 +125,8 @@ def _kill_resident(home, point: str, sid: str, reply: str) -> None:
 
 
 async def _every_pass(home, sid: str, *, stale_days: float) -> None:
-    """The sweeper over a pointer to *sid* *stale_days* old, the engagement
-    reaper and the delegated retention pass, all after retention."""
-    from engagement_registry import EngagementRegistry
-    from engagement_transcript_reaper import reap_engagement_transcripts
+    """The sweeper over a pointer to *sid* *stale_days* old and the delegated
+    retention pass, both after retention."""
     reg = SessionRegistry(str(home.tmp / "sweep-sessions.json"))
     now = datetime.now(timezone.utc)
     async with reg._lock:
@@ -139,9 +136,6 @@ async def _every_pass(home, sid: str, *, stale_days: float) -> None:
         await reg._save_locked()
     await SessionSweeper(registry=reg, now=lambda: now,
                          directory_for=lambda role: AGENT_HOME)._sweep_once()
-    await reap_engagement_transcripts(
-        EngagementRegistry(tombstone_path=str(home.tmp / "none.json")),
-        now=time.time() + 400 * 86400)
     await asyncio.to_thread(transcript_runs.retention_pass, home.store,
                             now=after_retention())
 
@@ -227,10 +221,10 @@ async def test_an_unconfirmed_run_holds_its_directory(home):
         assert transcript_runs.blocks_deletion(s, directory="/d/one", session_id=sid)
     assert not transcript_runs.blocks_deletion(s, directory="/d/two", session_id=b)
     assert not transcript_runs.blocks_deletion(s, directory="/d/two")
-    transcript_runs.register(s, kind="engagement", role="r", directory="/d/two")
+    transcript_runs.register(s, kind="delegation", role="r", directory="/d/two")
     assert transcript_runs.blocks_deletion(s, directory="/d/two", session_id=b)
     assert transcript_runs.blocks_deletion(s, directory="/d/two")
-    transcript_runs.register(s, kind="engagement", role="r", directory=None,
+    transcript_runs.register(s, kind="delegation", role="r", directory=None,
                              session_id=b)
     assert transcript_runs.blocks_deletion(s, directory="/d/three", session_id=b)
     assert not transcript_runs.blocks_deletion(s, directory="/d/three",
@@ -511,12 +505,11 @@ async def _with_origin_task(coro):
 
 
 async def test_a_capture_in_flight_at_close_confirms_the_run_when_kept(home):
-    """A job's operator message is captured after it is written, so a short
-    turn can close its run while that capture is still in flight. The run is
+    """A run can close while a capture of its is still in flight. The run is
     confirmed when the capture is kept, not left unconfirmed. Red case: the
     close that found a capture open left the row unconfirmed for good."""
     run = await transcript_runs.Run.start(
-        transcript_runs.ENGAGEMENT, role="finance", directory=str(home.tmp),
+        transcript_runs.DELEGATION, role="finance", directory=str(home.tmp),
         session_id=str(uuid.uuid4()))
     release = asyncio.Event()
 
@@ -542,7 +535,7 @@ async def test_a_capture_cancelled_after_close_leaves_the_run_unconfirmed(
     never have been stored, so the row stays unconfirmed and the transcript
     is kept, with one warning."""
     run = await transcript_runs.Run.start(
-        transcript_runs.ENGAGEMENT, role="finance", directory=str(home.tmp),
+        transcript_runs.DELEGATION, role="finance", directory=str(home.tmp),
         session_id=str(uuid.uuid4()))
 
     async def capture_item():

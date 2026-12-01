@@ -117,7 +117,7 @@ def _run_card(bot: int, cid: str = "c-1", *, card: bool = True,
               status: str = "admitted") -> str:
     """A browsing request asked on *bot*, admitted, with its Stop card there."""
     ident = GrantIdentity(operator_id=OPERATOR, chat_id=OPERATOR, enforcement_role="browser",
-                          artifact_id="1" * 64, engagement_id="", bot_id=bot)
+                          artifact_id="1" * 64, bot_id=bot)
     binding = plugin_bindings.BINDINGS.for_turn(
         plugin="browser", turn_key=f"turn-{cid}", identity=ident,
         chain=(ROLE, "browser"),

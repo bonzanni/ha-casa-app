@@ -13,7 +13,6 @@ is ``finance``; both serve operator 100).
 from __future__ import annotations
 
 import asyncio
-import types
 
 import pytest
 
@@ -331,19 +330,6 @@ async def test_a_turn_on_222_is_approved_on_222(monkeypatch):
     assert entry.key.bot_id == FINANCE_BOT
     assert entry.scope == scope("authz", FINANCE_BOT, OPERATOR)
     assert entry.req.meta["bot_id"] == FINANCE_BOT
-
-
-async def test_an_engagement_is_approved_on_its_origins_bot(monkeypatch):
-    te = _two()
-    monkeypatch.setattr(tools_mod, "_channel_manager", te.manager, raising=False)
-    rec = types.SimpleNamespace(
-        id="eng-1", kind="specialist", status="active", role_or_type="finance",
-        origin={"user_id": OPERATOR, "chat_id": str(OPERATOR),
-                "_tg_bot": CASA_BOT})
-    with _Origin(_dm(FINANCE_BOT), engagement=rec):
-        identity, why = resolve_grant_identity("finance")
-    assert why is None and identity.bot_id == CASA_BOT
-    assert identity.engagement_id == "eng-1"
 
 
 async def test_a_route_with_no_endpoint_yields_no_identity(monkeypatch):

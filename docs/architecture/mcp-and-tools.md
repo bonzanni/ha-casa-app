@@ -63,7 +63,7 @@ The server is built per session from the grants that session resolves; a session
 grants name the whole server (`mcp__casa-framework`) is given the whole table.
 
 What it does not cover: being offered is not being permitted to do everything — tool-local
-gates and the specialist ceiling (INV-MCP-009) still apply on top.
+gates and the specialist ceiling still apply on top.
 
 **INV-MCP-015**: A specialist session build that grants a casa-framework tool in code — an engagement's or a job's launch grants, the inbox tools, `start_job`, `guest_access`, `stop_work`, a main's `send_message` — also mounts the casa-framework server, whatever server list the role declares.
 
@@ -85,8 +85,6 @@ it posts in its own chat whatever turn is running.
 What it does not cover: a casa-framework tool the role's own configuration lists while
 declaring no casa-framework server. That pairing is the role's configuration to keep
 consistent; the build adds the server only for what it grants itself.
-
-**INV-MCP-009**: A specialist engagement's casa-tool dispatch is bounded by the consumer-safe ceiling, whatever its record grants.
 
 Enforced in the one wrapper every casa tool passes through at registry definition — the
 same choke point as the context-rebuild fence — so it covers every casa tool by

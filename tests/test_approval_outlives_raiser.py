@@ -1,16 +1,13 @@
-"""#1049: an approved protected call was lost when the engagement or delegation
-that raised it ended before the tap.
+"""#1049: an approved protected call was lost when the delegation that raised it
+ended before the tap.
 
-Shape 1 — an interactive engagement completed with its own approval keyboard
-still unanswered; the keyboard lived on, and a tap minted a grant bound to an
-engagement nothing could resume. Shape 2 — a sync delegation from the DM
-degraded to `pending`; the approval continuation re-delegated while the
-specialist still held its slot (`busy`), and the delegation's completion turn
-retried the call at an origin no grant can serve, then told the operator to
-send it "fresh" while the approval was still live.
+A sync delegation from the DM degraded to `pending`; the approval continuation
+re-delegated while the specialist still held its slot (`busy`), and the
+delegation's completion turn retried the call at an origin no grant can serve,
+then told the operator to send it "fresh" while the approval was still live.
 
-Real broker, coordinator, EngagementRegistry and SpecialistLimiter throughout;
-only the Telegram channel is a recording fake.
+Real broker, coordinator and SpecialistLimiter throughout; only the Telegram
+channel is a recording fake.
 """
 from __future__ import annotations
 
@@ -26,7 +23,6 @@ from authz_grants import (
     canonical_args_hash, make_resident_authz_hook,
     _DENY_DELIVERY_FAILED, _DENY_INACTIVE, _DENY_POSTED,
 )
-from engagement_registry import EngagementRegistry
 from specialist_limits import SpecialistLimiter
 from _fixture_a import as_endpoint, install_casa_bot, install_transport, transport_for
 
@@ -86,18 +82,16 @@ async def _settle(n: int = 8):
         await asyncio.sleep(0)
 
 
-def _challenge(coord, channel, *, engagement_id="", chat_id=100,
+def _challenge(coord, channel, *, chat_id=100,
                enforcement_role="finance", target_role="assistant",
                tool_name="purge"):
     key = GrantKey(operator_id=7, bot_id=111, chat_id=chat_id,
                    enforcement_role=enforcement_role, artifact_id=ARTIFACT,
-                   tool_name=tool_name, args_hash=canonical_args_hash({"x": 1}),
-                   engagement_id=engagement_id)
+                   tool_name=tool_name, args_hash=canonical_args_hash({"x": 1}))
     handle = coord.get_or_create(
         key, chat_id=chat_id, operator_id=7, target_role=target_role,
         tool_name=tool_name, canonical_json='{"x":1}',
-        enforcement_role=enforcement_role, channel=channel, grants=GrantStore(),
-        engagement_id=engagement_id)
+        enforcement_role=enforcement_role, channel=channel, grants=GrantStore())
     return key, handle
 
 
@@ -108,82 +102,6 @@ def _approve(broker, coord, key):
     assert not isinstance(claim, str), claim
     assert broker.commit(claim) is True
     ch.req.meta["on_commit_sync"](0)
-
-
-# ---------------------------------------------------------------------------
-# Shape 1 — an ended engagement retires its own unanswered challenges
-# ---------------------------------------------------------------------------
-
-WITHDRAWN = ("🚫 Withdrawn — this request was withdrawn when the engagement "
-             "that asked for it ended.")
-
-
-class TestEngagementEndRetiresItsChallenges:
-    async def test_cancel_matching_by_engagement_touches_only_that_one(self, env):
-        broker, coord, channel = env
-        k1, h1 = _challenge(coord, channel, engagement_id="E1", tool_name="purge")
-        k2, h2 = _challenge(coord, channel, engagement_id="E2", tool_name="restore")
-        k3, h3 = _challenge(coord, channel, engagement_id="", tool_name="wipe")
-        for h in (h1, h2, h3):
-            assert await h.settled_post() == "posted"
-        assert coord.cancel_matching(
-            engagement="E1", reason="engagement_ended") == 1
-        # The DM path's "" is never an engagement filter.
-        assert coord.cancel_matching(engagement="") == 0
-        await _settle()
-        assert channel.edits == [WITHDRAWN]
-        assert k1 not in coord._entries
-        assert k2 in coord._entries and k3 in coord._entries
-
-    @pytest.mark.parametrize("end", ["completed", "cancelled", "error"])
-    async def test_terminal_transition_withdraws_the_keyboard(
-            self, env, tmp_path, monkeypatch, end):
-        broker, coord, channel = env
-        monkeypatch.setattr(tools_mod, "CHALLENGES", coord)
-        reg = EngagementRegistry(tombstone_path=str(tmp_path / "e.json"))
-        reg.set_terminal_observer(tools_mod._on_engagement_terminal)
-        rec = await reg.create(kind="specialist", role_or_type="finance",
-                               driver="in_casa", task="purge", origin={})
-        other = await reg.create(kind="specialist", role_or_type="finance",
-                                 driver="in_casa", task="other", origin={})
-        key, handle = _challenge(coord, channel, engagement_id=rec.id,
-                                 target_role="finance")
-        okey, ohandle = _challenge(coord, channel, engagement_id=other.id,
-                                   target_role="finance", tool_name="restore")
-        assert await handle.settled_post() == "posted"
-        assert await ohandle.settled_post() == "posted"
-
-        if end == "completed":
-            await reg.mark_completed(rec.id, 1.0)
-        elif end == "cancelled":
-            await reg.mark_cancelled(rec.id)
-        else:
-            await reg.mark_error(rec.id, kind="x", message="boom")
-        await _settle()
-
-        assert channel.edits == [WITHDRAWN]
-        assert key not in coord._entries
-        assert okey in coord._entries          # the live engagement keeps its own
-        assert channel.dispatches == []         # nothing was ever continued
-
-    async def test_a_tap_right_after_the_transition_is_refused(
-            self, env, tmp_path, monkeypatch):
-        """The retirement runs in the terminal step itself, so no tap can
-        commit between the transition returning and the keyboard retiring."""
-        broker, coord, channel = env
-        monkeypatch.setattr(tools_mod, "CHALLENGES", coord)
-        reg = EngagementRegistry(tombstone_path=str(tmp_path / "e.json"))
-        reg.set_terminal_observer(tools_mod._on_engagement_terminal)
-        rec = await reg.create(kind="specialist", role_or_type="finance",
-                               driver="in_casa", task="purge", origin={})
-        key, handle = _challenge(coord, channel, engagement_id=rec.id,
-                                 target_role="finance")
-        assert await handle.settled_post() == "posted"
-        ch = coord._entries[key]
-        await reg.mark_cancelled(rec.id)
-        claim = broker.claim(namespace="resident_ask", scope=ch.scope,
-                             request_id=ch.rid, option_index=0, actor_id=7)
-        assert isinstance(claim, str), claim     # refused: nothing live
 
 
 # ---------------------------------------------------------------------------
@@ -237,7 +155,7 @@ class TestApprovalWaitsForTheSlot:
         # The degraded sync delegation still running: the exact scope the
         # continuation's re-delegation will ask for.
         permit = limiter.try_acquire(
-            tools_mod._delegation_scope({"chat_id": 100}, "finance", "sync"))
+            tools_mod._delegation_scope({"chat_id": 100}, "finance"))
         key, handle = _challenge(coord, channel)
         assert await handle.settled_post() == "posted"
         _approve(broker, coord, key)
@@ -340,13 +258,11 @@ async def _hook_call(deps, origin, args=None):
         "finance", {TOOL: {"artifact_id": ARTIFACT, "summary": None}},
         lambda: deps)
     otok = agent_mod.origin_var.set(origin)
-    etok = tools_mod.engagement_var.set(None)
     try:
         out = await hook({"tool_name": TOOL, "tool_input": args or {"x": 1}},
                          None, {})
     finally:
         agent_mod.origin_var.reset(otok)
-        tools_mod.engagement_var.reset(etok)
     return out["hookSpecificOutput"]["permissionDecisionReason"]
 
 

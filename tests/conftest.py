@@ -683,14 +683,9 @@ def _agent_tools_init_globals_restored():
     on the ``tools`` module.
 
     Many tests call ``init_tools`` directly and restore nothing, so the
-    ``_engagement_registry``, ``_channel_manager`` and the rest they bound
-    stayed on the worker for whichever file ``--dist loadfile`` scheduled next.
-    Measured: a specialist engagement left in ``_engagement_registry`` turns
-    ``test_1146_kept_upgrade_controls.py``'s upgrade into
-    ``open_conversations_unconfirmed`` (QA on v0.344.27's merge), and a leaked
-    ``_channel_manager`` whose operator is not the test's makes
-    ``test_plugin_open_conversations.py``'s rows say "started by someone else".
-    Both files are green alone and in the reverse order.
+    ``_channel_manager`` and the rest they bound stayed on the worker for
+    whichever file ``--dist loadfile`` scheduled next, and a file green alone
+    failed behind another.
 
     Restore-to-snapshot, never force-``None``, for the reason the ``agent``
     fixture gives: a module-scoped baseline bound before this function-scoped

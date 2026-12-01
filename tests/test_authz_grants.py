@@ -727,11 +727,6 @@ class TestChallengeRetiredText:
 
     def test_other_reasons_keep_their_label_and_clause(self):
         assert _challenge_retired_text(
-            "", "cancelled", "engagement_ended") == (
-            "🚫 Withdrawn — this request was withdrawn when the engagement "
-            "that asked for it ended."
-        )
-        assert _challenge_retired_text(
             self._ACTION, "cancelled", "new_session") == (
             "🚫 Cancelled — the request to send an email to anna@example.com "
             "was cancelled by /new."
@@ -855,17 +850,15 @@ def _create(coord, channel, key=None, *, chat_id=100, operator_id=7,
             target_role="finance-full", tool_name="invoice_reset",
             canonical_json='{"amount":10,"id":"INV-1"}',
             enforcement_role="finance", summary=None, display_name=None,
-            engagement_id="", grants=None, plugin=""):
+            grants=None, plugin=""):
     if key is None:
         key = _key(chat_id=chat_id, enforcement_role=enforcement_role,
-                   tool_name=tool_name, args_hash=canonical_args_hash({"x": 1}),
-                   engagement_id=engagement_id)
+                   tool_name=tool_name, args_hash=canonical_args_hash({"x": 1}))
     handle = coord.get_or_create(
         key, chat_id=chat_id, operator_id=operator_id, target_role=target_role,
         tool_name=tool_name, canonical_json=canonical_json,
         enforcement_role=enforcement_role, channel=channel,
         summary=summary, display_name=display_name,
-        engagement_id=engagement_id,
         grants=GrantStore() if grants is None else grants,
         plugin=plugin,
     )
@@ -1603,7 +1596,7 @@ class TestAuthzFinishHook:
 
     _EMAIL_TOOL = "mcp__plugin_lantern-mail_mail__send_email"
 
-    async def _model_card_challenge(self, monkeypatch, *, engagement_id=""):
+    async def _model_card_challenge(self, monkeypatch):
         import approval_card
 
         async def _ask(system, user):
@@ -1617,12 +1610,11 @@ class TestAuthzFinishHook:
         broker, coord, channel = _fresh_env(monkeypatch)
         key = _key(chat_id=100, enforcement_role="assistant",
                    tool_name=self._EMAIL_TOOL,
-                   args_hash=canonical_args_hash({"x": 1}),
-                   engagement_id=engagement_id)
+                   args_hash=canonical_args_hash({"x": 1}))
         key, handle = _create(
             coord, channel, key, tool_name=self._EMAIL_TOOL,
             enforcement_role="assistant", target_role="assistant",
-            display_name="Ellen", engagement_id=engagement_id,
+            display_name="Ellen",
             canonical_json='{"to":"anna@example.com"}',
         )
         assert await handle.settled_post() == "posted"

@@ -43,7 +43,6 @@ from sdk_stream import (
 
 test_origin: ContextVar = ContextVar("test_origin", default=None)
 test_cid: ContextVar = ContextVar("test_cid", default="-")
-test_engagement: ContextVar = ContextVar("test_engagement", default=None)
 
 WAIT = 5.0
 HOUR = 3600.0
@@ -128,7 +127,7 @@ class Rig:
         self.state = TreeState(clock=lambda: STARTED_AT)
         self.pool = SdkClientPool(
             self, decide=self._decide, origin_ctxvar=test_origin, cid_ctxvar=test_cid,
-            engagement_ctxvar=test_engagement, make_client=self._make,
+            make_client=self._make,
             monotonic=lambda: self.now, wall_now=lambda: self.wall)
 
     # the registry, as the pool reads it

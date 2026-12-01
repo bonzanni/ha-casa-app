@@ -96,10 +96,9 @@ freshness window plus the retention have passed, so a session is never removed w
 resume, and keeps the pointer of a transcript the gate holds so a later sweep deletes it; it
 checks, evicts and deletes each entry under that session's write gate, the one its turns
 hold, so no run of the session starts in between; a pointer whose activity time is unusable is kept when it names a transcript. A
-blocked transcript is kept when its pointer goes. The engagement transcripts are
-INV-ENG-027's, in
-[`architecture/engagement-transcript-reaping.md`](engagement-transcript-reaping.md); the
-delegated sessions are INV-ENG-028's, in the same document.
+blocked transcript is kept when its pointer goes. The
+delegated sessions are INV-ENG-028's, in
+[`architecture/engagement-transcript-reaping.md`](engagement-transcript-reaping.md).
 Rows a deleter never reaches (a resident session a later one replaced) are dropped by the
 delegated retention pass once confirmed for the retention: a confirmed row blocks nothing.
 

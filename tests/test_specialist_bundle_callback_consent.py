@@ -188,8 +188,6 @@ def _world(monkeypatch, tmp_path, *, owned=("auth",), acked=("auth",)):
     monkeypatch.setattr(tools_mod, "_own_chat_hook", nothing)
     monkeypatch.setattr(tools_mod, "_own_chat_disclosure", lambda role: None)
     monkeypatch.setattr(tools_mod, "_bound_persona", lambda slug: None)
-    monkeypatch.setattr(tools_mod, "_open_specialist_engagements",
-                        lambda slug: [])
     monkeypatch.setattr(tools_mod, "_prune_bundle_receipt", lambda rid: None)
     monkeypatch.setattr(specialist_install, "reclaim_staging_tree",
                         lambda p: None)

@@ -149,65 +149,6 @@ def test_a_tool_outside_the_ceiling_is_still_refused(tmp_path: Path, grant: str)
     assert specialist_casa_tool_violations(["Read", RETIRED, grant]) == [grant]
 
 
-class TestDispatchCeiling:
-    """#541 layer 3 — the central-wrapper ceiling revokes forbidden grants
-    for ALREADY-LIVE specialist records (both transports), including records
-    pinned before the install/load ceilings existed."""
-
-    def _bound(self, kind):
-        import tools as tools_mod
-        eng = __import__("unittest.mock", fromlist=["MagicMock"]).MagicMock()
-        eng.kind = kind
-        eng.context_rebuild_pending = False
-        return tools_mod, eng
-
-    @pytest.mark.asyncio
-    async def test_specialist_record_cannot_reach_forbidden_casa_tool(self):
-        import json
-        tools_mod, eng = self._bound("specialist")
-        tok = tools_mod.engagement_var.set(eng)
-        try:
-            r = await tools_mod.plugin_list.handler({})
-        finally:
-            tools_mod.engagement_var.reset(tok)
-        payload = json.loads(r["content"][0]["text"])
-        assert payload["kind"] == "specialist_tool_ceiling"
-        assert r.get("is_error") is True
-
-    @pytest.mark.asyncio
-    async def test_specialist_record_keeps_allowlisted_tool(self):
-        tools_mod, eng = self._bound("specialist")
-        tok = tools_mod.engagement_var.set(eng)
-        try:
-            # get_schedule proceeds past the ceiling into its own handler
-            # (which then answers on the unwired registry — anything but the
-            # ceiling refusal proves the gate let it through).
-            r = await tools_mod.get_schedule.handler({})
-        finally:
-            tools_mod.engagement_var.reset(tok)
-        assert "specialist_tool_ceiling" not in r["content"][0]["text"]
-
-    @pytest.mark.asyncio
-    async def test_executor_record_is_not_ceilinged(self):
-        import json
-        tools_mod, eng = self._bound("executor")
-        tok = tools_mod.engagement_var.set(eng)
-        try:
-            r = await tools_mod.plugin_list.handler({})
-        finally:
-            tools_mod.engagement_var.reset(tok)
-        payload = json.loads(r["content"][0]["text"])
-        assert payload.get("kind") != "specialist_tool_ceiling"
-
-    @pytest.mark.asyncio
-    async def test_unbound_caller_is_not_ceilinged(self):
-        import json
-        import tools as tools_mod
-        r = await tools_mod.plugin_list.handler({})
-        payload = json.loads(r["content"][0]["text"])
-        assert payload.get("kind") != "specialist_tool_ceiling"
-
-
 def test_violations_helper_names_every_offender():
     offenders = specialist_casa_tool_violations([
         "Read",

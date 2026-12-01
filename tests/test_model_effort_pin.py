@@ -143,16 +143,3 @@ def test_residents_resolve_their_default_option(resident, option, expected):
         options=_ha_model_options({}))
     assert role.resolved_model.option == option
     assert role.resolved_model.sdk_model == expected
-
-
-@pytest.mark.parametrize("recorded,expected", [
-    ("claude-opus-5", "claude-opus-5-5"),
-    ("claude-sonnet-5", "claude-sonnet-5-5"),
-    ("claude-haiku-4-5", "claude-haiku-5-5"),
-    ("claude-opus-5-5", "claude-opus-5-5"),
-])
-def test_resident_hosted_job_recorded_before_the_move_resumes_on_the_successor(
-        recorded, expected):
-    from config import current_resident_model
-
-    assert current_resident_model(recorded) == expected

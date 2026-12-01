@@ -63,7 +63,6 @@ from sdk_stream import (
 
 test_origin: ContextVar = ContextVar("test_origin", default=None)
 test_cid: ContextVar = ContextVar("test_cid", default="-")
-test_engagement: ContextVar = ContextVar("test_engagement", default=None)
 
 WAIT = 5.0
 KEY = "telegram-v2-00000000000000000000000a"
@@ -128,7 +127,7 @@ class Rig:
     async def open(self) -> "Rig":
         self.client = ManagedSdkClient(
             object(), origin_ctxvar=test_origin, cid_ctxvar=test_cid,
-            engagement_ctxvar=test_engagement, make_client=self.make_sdk,
+            make_client=self.make_sdk,
             **self.factory())
         await asyncio.wait_for(self.client.open(), WAIT)
         return self
@@ -844,7 +843,7 @@ def _pool(rig: Rig, **registry) -> tuple[SdkClientPool, "_Registry"]:
     reg = _Registry(registry)
     pool = SdkClientPool(
         reg, decide=_decide, origin_ctxvar=test_origin, cid_ctxvar=test_cid,
-        engagement_ctxvar=test_engagement, make_client=rig.make_sdk)
+        make_client=rig.make_sdk)
     return pool, reg
 
 
@@ -1177,7 +1176,6 @@ async def test_a_client_that_is_not_a_main_has_no_reader():
     sdk: list[StreamClient] = []
     client = ManagedSdkClient(
         object(), origin_ctxvar=test_origin, cid_ctxvar=test_cid,
-        engagement_ctxvar=test_engagement,
         make_client=lambda options: sdk.append(StreamClient(options)) or sdk[-1])
     await client.open()
     await settle()
@@ -1745,7 +1743,6 @@ def _over_the_wire(wire: _Wire, **tree) -> ManagedSdkClient:
         hooks={"PreToolUse": [hooks.tree_matcher(lambda: {}, wake)]})
     return ManagedSdkClient(
         options, origin_ctxvar=test_origin, cid_ctxvar=test_cid,
-        engagement_ctxvar=test_engagement,
         make_client=lambda opts: ClaudeSDKClient(opts, transport=wire), **tree)
 
 

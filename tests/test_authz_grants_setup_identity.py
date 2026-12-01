@@ -4,7 +4,7 @@
 An origin carrying Casa's ``plugin_setup`` marker yields a grant identity only
 when it is Telegram-shaped, addressed to the operator as configured NOW, read
 on a direct or delegated turn, and its Casa-stamped ``plugin_setup_target``
-equals the executing role; read from an engagement record it yields none;
+equals the executing role;
 every other synthetic marker yields none; the marker and the target cannot be
 supplied from outside Casa.
 
@@ -17,7 +17,6 @@ origin fixture passes on a tree that never copies the stamp; this does not.
 """
 from __future__ import annotations
 
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -131,7 +130,7 @@ async def test_the_dispatched_setup_turn_carries_the_stamp_and_has_an_identity(
     assert why is None
     assert identity == GrantIdentity(operator_id=OP, bot_id=CASA_BOT, chat_id=OP,
                                      enforcement_role="assistant",
-                                     artifact_id="", engagement_id="")
+                                     artifact_id="")
     assert identity.target_role == "assistant"
 
 
@@ -221,32 +220,3 @@ def test_a_non_telegram_shaped_setup_origin_is_unsupported(live_operator):
         assert resolve_grant_identity("assistant") == (None, "unsupported_origin")
     with _Origin(_setup_origin(chat_id=-100123)):
         assert resolve_grant_identity("assistant") == (None, "unsupported_origin")
-
-
-def _engagement(origin, **over):
-    base = dict(id="eng-9", kind="specialist", status="active",
-                role_or_type="finance", origin=origin)
-    base.update(over)
-    return SimpleNamespace(**base)
-
-
-def test_an_engagement_whose_stored_origin_carries_the_marker_yields_nothing(live_operator):
-    """At launch and on resume, with an empty ambient origin and with an
-    unrelated one, whatever the stamp says."""
-    stored = _setup_origin(target="finance")
-    for ambient in (None, {},
-                    {"role": "finance", "execution_role": "finance",
-                     "channel": "telegram", "chat_id": -100123, "user_id": OP,
-                     "message_type": "channel_in", "source": "telegram"}):
-        with _Origin(ambient, engagement=_engagement(stored)):
-            assert resolve_grant_identity("finance") == (None, "setup_engagement")
-        with _Origin(ambient, engagement=_engagement(stored, id="resumed-1")):
-            assert resolve_grant_identity("finance") == (None, "setup_engagement")
-    # an engagement under a setup-marked AMBIENT origin is refused too
-    plain = dict(_setup_origin()); plain.pop("synthetic"); plain.pop("plugin_setup_target")
-    with _Origin(_setup_origin(target="finance"), engagement=_engagement(plain)):
-        assert resolve_grant_identity("finance") == (None, "setup_engagement")
-    # and an ordinary engagement's identity is unchanged: the origin chat
-    with _Origin(None, engagement=_engagement(plain)):
-        identity, why = resolve_grant_identity("finance")
-        assert why is None and (identity.chat_id, identity.engagement_id) == (OP, "eng-9")

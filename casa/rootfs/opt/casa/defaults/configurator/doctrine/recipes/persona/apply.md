@@ -4,14 +4,6 @@
    `specialist:<slug>` for an INSTALLED specialist — hand-authored specialists have no binding to
    apply to) and the persona id/version (must already be installed — see `recipes/persona/install.md`).
 2. `persona_apply(target_role_id=..., persona_id=..., persona_version=...)`.
-   If `ok: false, kind: "open_conversations_unconfirmed"`: NOTHING changed — the specialist has
-   open conversations. Relay the result's `warning` to the operator VERBATIM (it lists each
-   conversation and says what happens to it) and ask whether to go ahead. Only on a yes, repeat
-   the same call with `acknowledged_conversations` set to the ids the result lists; on a no, stop
-   and tell the operator nothing changed — a declined warning voids those ids, so never re-pass
-   them without asking again. If a later result carries `opened_after_confirmation` (or
-   `opened_while_this_change_ran`), tell the operator about those conversations too, with the
-   result's `open_conversation_notice` verbatim.
 3. If `ok: false, kind: "incompatible"`: the persona failed the role's compatibility check or its
    compile admission ceiling — report the detail verbatim, do not retry with a different persona
    without asking. **Nothing was written**: the binding is unchanged and no restart is pending, so
@@ -45,8 +37,8 @@
 6. `config_git_commit`, then your answer (see `completion.md`). For a specialist
    (`restart_required: false`) `persona_apply` has already reloaded it — the override lives where
    no commit can see it — and its reply carries that `reload`: from then on every NEW conversation
-   with the specialist uses the persona (a conversation already open keeps its personality, as
-   the step-2 warning said). A `warning` beside the reload means it is not live yet: say so, and
+   with the specialist uses the persona (a conversation already open keeps its personality).
+   A `warning` beside the reload means it is not live yet: say so, and
    retry with `casa_reload(scope="agent", role="<slug>")`. For a resident the commit records the
    staged binding and reloads nothing: only the restart activates it, when the operator taps
    Restart now.

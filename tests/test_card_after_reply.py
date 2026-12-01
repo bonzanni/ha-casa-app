@@ -10,7 +10,7 @@ authorization hook answers at once instead of waiting for the post. A card
 that then cannot be shown is told to the operator in one line.
 
 Nothing else moves: a card raised where the turn's reply does not go to the
-card's chat (another chat, a hand-off's child run, a job) and every other
+card's chat (another chat, a hand-off's child run) and every other
 keyboard the coordinator posts (install, persona, trigger, callback, event and
 erase consents) are posted as before.
 
@@ -42,7 +42,7 @@ from channels import DeliveryOutcome
 import test_authz_hook as hook_h
 import test_consent_cards as consent_h
 import test_pending_approval_output as turn_h
-from test_authz_hook import _OriginCtx, _deny_reason, _engagement, _expected_key
+from test_authz_hook import _OriginCtx, _deny_reason, _expected_key
 from test_chosen_silence_announcements import (
     ROLE, _Factory, _Hook, _make_agent, _patch_retry_sleep,
 )
@@ -431,7 +431,7 @@ async def test_a_repeat_of_a_dead_request_notes_nothing_pending(hooked, written)
 
 
 @pytest.mark.parametrize("case", [
-    "another chat", "another bot", "a child run", "a job", "reply already out",
+    "another chat", "another bot", "a child run", "reply already out",
     "no turn",
 ])
 @pytest.mark.parametrize("post", ["lands", "fails"])
@@ -440,7 +440,7 @@ async def test_elsewhere_the_card_is_posted_at_the_call_as_before(
     channel, coord, hook, _broker = hooked
     channel.post_result = 55 if post == "lands" else None
     scope = _armed_scope()
-    origin, engagement = _turn_origin(scope), None
+    origin = _turn_origin(scope)
     if case == "another chat":
         scope.reply_chat = (BOT, CHAT + 1)
     elif case == "another bot":
@@ -449,14 +449,12 @@ async def test_elsewhere_the_card_is_posted_at_the_call_as_before(
         child = ob.TurnScope.for_child(scope, "")
         assert child.reply_out is None and child.reply_chat is None
         origin = _turn_origin(child)
-    elif case == "a job":
-        engagement = _engagement()
     elif case == "reply already out":
         scope.reply_out.set()
     elif case == "no turn":
         origin = hook_h._origin()
 
-    with _OriginCtx(origin, engagement=engagement):
+    with _OriginCtx(origin):
         out = await asyncio.wait_for(_ask(hook, "c1"), 2)
 
     # the hook waited for the post and answers by its outcome

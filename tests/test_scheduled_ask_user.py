@@ -77,7 +77,6 @@ class _FakeChannel:
         self.posts: list[tuple] = []
         self.edits: list[tuple] = []
         self.scheduled_dispatches: list[dict] = []
-        self.answered_by_operator: list[bool] = []   # #1277, one per dispatch
         self.button_dispatches: list[dict] = []
         self.calls: list[str] = []
         self._post_result = post_result
@@ -105,12 +104,11 @@ class _FakeChannel:
 
     async def _dispatch_scheduled_continuation(self, *, session_scope,
                                                target_role, request_id, text,
-                                               epoch=None, answered_by_operator=False):
+                                               epoch=None):
         self.scheduled_dispatches.append({
             "session_scope": session_scope, "target_role": target_role,
             "request_id": request_id, "text": text, "epoch": epoch,
         })
-        self.answered_by_operator.append(answered_by_operator)
         self.calls.append("dispatch")
         return self.dispatch_result
 
@@ -220,20 +218,6 @@ class TestAdmission:
             monkeypatch, channel=_FakeChannel(operator=0))
         assert payload["status"] == "error"
         assert payload["kind"] == "unsupported_origin"
-        assert channel.posts == []
-
-    async def test_engagement_bound_turn_is_refused(self, monkeypatch):
-        import tools as tools_mod
-
-        tok = tools_mod.engagement_var.set(MagicMock(status="active"))
-        try:
-            payload, channel = await _ask(monkeypatch)
-        finally:
-            tools_mod.engagement_var.reset(tok)
-        # Refused — an engagement-bound turn never reaches the scheduled arm
-        # (`_scheduled_operator_target` fails closed on a bound engagement, and
-        # the engagement guards ahead of it refuse it earlier still).
-        assert payload["status"] == "error"
         assert channel.posts == []
 
     async def test_ordinary_dm_ask_is_untouched_by_the_scheduled_arm(

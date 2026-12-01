@@ -1902,8 +1902,7 @@ async def _notify_plugin_health_locked(channel_manager: Any, path: str) -> None:
 
 
 # ------------------------------------------------------------------
-# Authorization-grant TTL sweep (A:§3.3) — hourly, beside the engagement
-# daily sweep. GrantStore has no private loop of its own (unlike
+# Authorization-grant TTL sweep (A:§3.3) — hourly. GrantStore has no private loop of its own (unlike
 # session_sweeper.py, which owns one) — this scheduler job is its only
 # sweep seam.
 # ------------------------------------------------------------------
@@ -2477,20 +2476,6 @@ async def main() -> None:
     # thread.
     await asyncio.to_thread(specialist_registry.load, roles_dir=str(roles_overlay))
 
-    from engagement_registry import EngagementRegistry
-    # #283: the agent-spawn occupancy limiter, constructed BEFORE the
-    # registry so load() can restore one token per live marked record
-    # (design r3, Sol: registry load used to precede limiter construction —
-    # restoration would silently no-op).
-    from specialist_limits import AgentSpawnLimiter
-    from tools import _AGENT_SPAWN_CAP
-    agent_spawn_limiter = AgentSpawnLimiter(max_spawns=_AGENT_SPAWN_CAP)
-    engagement_registry = EngagementRegistry(
-        tombstone_path=os.path.join(DATA_DIR, "engagements.json"),
-        agent_spawn_limiter=agent_spawn_limiter,
-    )
-    await engagement_registry.load()
-
     # Scheduler + trigger registry constructed here so the get_schedule
     # tool can see the registry via init_tools. The per-role
     # register_agent loop stays below (needs role_configs).
@@ -2653,7 +2638,6 @@ async def main() -> None:
         ),
         agent_registry=agent_registry,
         trigger_registry=trigger_registry,
-        engagement_registry=engagement_registry,
         runtime=runtime,
         specialist_limiter=specialist_limiter,
         specialist_telemetry=specialist_telemetry,
@@ -3522,29 +3506,13 @@ async def main() -> None:
         max_instances=1,
         misfire_grace_time=3600,
     )
-    # #1162: a finished in_casa engagement's CLI transcripts — same cadence,
-    # and first at scheduler start: an interval clock restarts with the
-    # process, so an install restarted more often than every six hours would
-    # otherwise never reach a pass. The registry was loaded long before here.
     from datetime import datetime as _dt, timezone as _tz
-    from engagement_transcript_reaper import reap_engagement_transcripts
-
-    scheduler.add_job(
-        reap_engagement_transcripts,
-        args=(engagement_registry,),
-        trigger="interval",
-        id="engagement_transcript_reap",
-        hours=6,
-        next_run_time=_dt.now(_tz.utc),
-        replace_existing=True,
-        coalesce=True,
-        max_instances=1,
-        misfire_grace_time=3600,
-    )
     # #1679: keep the store cleanup's ledger current while Casa runs, so an
     # artifact that is named again between two starts has its wait restarted.
     # The pass only observes; deletion happens in the boot oneshot. First at
-    # scheduler start, for the same reason as the reap above.
+    # scheduler start: an interval clock restarts with the process, so an
+    # install restarted more often than its interval would otherwise never
+    # reach a pass.
     import store_gc
 
     scheduler.add_job(

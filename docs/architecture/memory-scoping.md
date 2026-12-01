@@ -161,8 +161,6 @@ every reader clearance over one store holding a canary at every tier.
 What it does not cover: the meter, which reports counts per ledger to the operator, and the
 whole-store export, which is the operator's own copy.
 
-**INV-MEM-045**: An engagement's reads resolve clearance from the origin markers its own record carries.
-
 Enforced where the markers are resolved for an access-control decision: the ambient origin
 wins when it has a route of its own (an in-process delegated turn), otherwise the bound
 engagement record supplies them. Every read an engagement can perform resolves through it:

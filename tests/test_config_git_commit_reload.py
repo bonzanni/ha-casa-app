@@ -228,8 +228,6 @@ def world(tmp_path, monkeypatch, configurator_origin):
     from test_casa_reload_triggers_resident import _runtime_with, _seed_policies
     from test_plugin_persist_commit_real_repo import _redirect_commit_tool
 
-    assert tools_mod.engagement_var.get(None) is None
-
     root = tmp_path / "config"
     root.mkdir()
     config_git.init_repo(str(root))
@@ -422,17 +420,3 @@ async def test_a_reported_subordinate_failure_is_surfaced(world, monkeypatch):
     assert r["reloads"][0]["status"] == "ok"
     assert r["reloads"][0]["failures"] == [{"unit": "probe", "detail": "probe_load_failed"}]
     assert "not live" in r["warning"]
-
-
-async def test_inside_an_engagement_it_reloads_the_same_way(world):
-    """The engagement binding changes nothing: the same reload runs, and
-    nothing is left for completion to do."""
-    import tools as tools_mod
-    tok = tools_mod.engagement_var.set(types.SimpleNamespace(id="e" * 32))
-    try:
-        _write_triggers(world.agent_dir("assistant"), ["probe-z"])
-        await world.commit(["agents/assistant/triggers.yaml"])
-    finally:
-        tools_mod.engagement_var.reset(tok)
-    assert _scopes(world) == [("triggers", "assistant")]
-    assert world.registrations == [("assistant", ["probe-z"])]

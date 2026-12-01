@@ -80,11 +80,9 @@ def _dm_origin(role: str, bot, **over) -> dict:
 
 @pytest.fixture(autouse=True)
 def _restore_tools():
-    saved = (tools._channel_manager, tools._bus, tools._specialist_registry,
-             tools._engagement_registry)
+    saved = (tools._channel_manager, tools._bus, tools._specialist_registry)
     yield
-    (tools._channel_manager, tools._bus, tools._specialist_registry,
-     tools._engagement_registry) = saved
+    (tools._channel_manager, tools._bus, tools._specialist_registry) = saved
 
 
 # ---------------------------------------------------------------------------

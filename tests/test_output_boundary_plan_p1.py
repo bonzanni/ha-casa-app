@@ -1,7 +1,5 @@
 """Plan round 1 findings on R1 (#1038), each pinned before it was fixed:
 
-* an authorization challenge raised under a bound ENGAGEMENT with no ambient turn
-  resolves the engagement's scope, so the persisted note reaches its body (Astra S1);
 * the scheduled `ask_user` arm and `send_media` report the line they added, as the
   documented result contract promises (Astra S2);
 * the LIVE completion callback carries the launch note on the notification it posts
@@ -12,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -21,7 +18,7 @@ import agent as agent_mod
 import output_boundary as ob
 import tools
 from channels import DeliveryOutcome
-from output_boundary import Admitted, IntentKind as K
+from output_boundary import IntentKind as K
 from output_boundary_testing import scope as _scope
 
 pytestmark = [pytest.mark.unit]
@@ -29,30 +26,6 @@ pytestmark = [pytest.mark.unit]
 INVOICE = ("/data/agent-inbox/assistant/ready/1758500000000-a1b2.pdf", "invoice.pdf")
 ANSWERED = "(Test hasn't opened “invoice.pdf”.)"
 WROTE = "(Test wrote this without opening “invoice.pdf”.)"
-
-
-# ---------------------------------------------------------------------------
-# The authz challenge under a bound engagement
-# ---------------------------------------------------------------------------
-
-async def test_a_challenge_under_a_bound_engagement_carries_the_engagements_note(monkeypatch):
-    from test_authz_grants import _create, _fresh_env, _settle
-    broker, coord, channel = _fresh_env(monkeypatch)
-    eng = SimpleNamespace(id="eng-9", status="active",
-                          origin={"role": "assistant", "channel": "telegram", "chat_id": 100,
-                                  "_inherited_note": WROTE})
-    eng_token = tools.engagement_var.set(eng)
-    origin_token = agent_mod.origin_var.set(None)          # no ambient turn at all
-    try:
-        _create(coord, channel, canonical_json='{"amount":412,"id":"INV-1"}', engagement_id="eng-9")
-        await _settle()
-    finally:
-        agent_mod.origin_var.reset(origin_token)
-        tools.engagement_var.reset(eng_token)
-    assert channel.posts, "the challenge was not posted"
-    body = channel.posts[0][2]
-    assert isinstance(body, Admitted)
-    assert body.startswith(WROTE) and "INV-1" in body
 
 
 # ---------------------------------------------------------------------------
@@ -101,8 +74,7 @@ async def test_the_media_result_names_the_line(tmp_path):
     cm = MagicMock()
     cm.get.return_value = ch
     tools.init_tools(channel_manager=cm, bus=MagicMock(), specialist_registry=MagicMock(),
-                     mcp_registry=MagicMock(), trigger_registry=MagicMock(),
-                     engagement_registry=MagicMock())
+                     mcp_registry=MagicMock(), trigger_registry=MagicMock())
     s = _scope()
     s.arm(ob.ReadBeforeDescribe(files=(INVOICE,)))
     path = os.path.join(ob_._root_realpath, "invoice.pdf")

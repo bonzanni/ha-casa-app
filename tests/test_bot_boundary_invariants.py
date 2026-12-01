@@ -281,7 +281,7 @@ async def test_a_continuation_after_a_restart_runs_on_the_bot_its_binding_names(
     path = str(tmp_path / "bindings.json")
     identity = GrantIdentity(operator_id=OPERATOR, chat_id=OPERATOR,
                              enforcement_role="browser", artifact_id="1" * 64,
-                             engagement_id="", bot_id=CASA_BOT)
+                             bot_id=CASA_BOT)
     minted = plugin_bindings.BindingStore(path).for_turn(
         plugin="browser", turn_key="turn-1", identity=identity,
         chain=("finance", "browser"),
@@ -427,7 +427,7 @@ async def test_a_stop_after_a_restart_is_taken_and_told_on_the_bot_that_posted_t
     admissions_path = str(tmp_path / "admissions.json")
     identity = GrantIdentity(operator_id=OPERATOR, chat_id=OPERATOR,
                              enforcement_role="browser", artifact_id="1" * 64,
-                             engagement_id="", bot_id=CASA_BOT)
+                             bot_id=CASA_BOT)
     binding = plugin_bindings.BindingStore(bindings_path).for_turn(
         plugin="browser", turn_key="turn-1", identity=identity,
         chain=("finance", "browser"),
@@ -743,7 +743,7 @@ async def _b_run_card(h, mode):
     from authz_grants import GrantIdentity
     ident = GrantIdentity(operator_id=OPERATOR, chat_id=OPERATOR,
                           enforcement_role="browser", artifact_id="artifact-1",
-                          engagement_id="", bot_id=FINANCE_BOT)
+                          bot_id=FINANCE_BOT)
     binding = plugin_bindings.BINDINGS.for_turn(
         plugin="browser", turn_key="d-run", identity=ident,
         chain=("finance", "browser"),
@@ -1569,8 +1569,7 @@ def d_boot(monkeypatch, tmp_path):
         return chain
 
     monkeypatch.setattr(Application, "builder", builder)
-    saved = (tools._channel_manager, tools._bus, tools._specialist_registry,
-             tools._engagement_registry)
+    saved = (tools._channel_manager, tools._bus, tools._specialist_registry)
     broker = VerdictBroker()
     monkeypatch.setattr(verdict_broker, "BROKER", broker)
     monkeypatch.setattr(authz_grants, "GRANTS", authz_grants.GrantStore())
@@ -1610,8 +1609,7 @@ def d_boot(monkeypatch, tmp_path):
                   broker=broker, monkeypatch=monkeypatch)
 
     yield boot
-    (tools._channel_manager, tools._bus, tools._specialist_registry,
-     tools._engagement_registry) = saved
+    (tools._channel_manager, tools._bus, tools._specialist_registry) = saved
 
 
 # -- the six ingresses, each through its real birth --------------------------
@@ -2107,17 +2105,6 @@ def _e_completion_synthesis(env, tmp_path, monkeypatch):
     return [agent._synthesize_delegation_turn(msg).context.get("_tg_bot")]
 
 
-async def _e_engagement_persist(env, tmp_path, monkeypatch):
-    from engagement_registry import EngagementRegistry
-    reg = EngagementRegistry(tombstone_path=str(tmp_path / "e.json"))
-    await reg.load()
-    rec = await reg.create(kind="specialist", role_or_type="finance",
-                           driver="in_casa", task="t", origin=_e_origin())
-    again = EngagementRegistry(tombstone_path=str(tmp_path / "e.json"))
-    await again.load()
-    return [rec.origin.get("_tg_bot"), again.get(rec.id).origin.get("_tg_bot")]
-
-
 async def _e_delegation_row(env, tmp_path, monkeypatch):
     from job_registry import JobRegistry
     from specialist_registry import (
@@ -2157,7 +2144,7 @@ def _e_identity(bot_id: int = FINANCE_BOT):
     from authz_grants import GrantIdentity
     return GrantIdentity(operator_id=OPERATOR, chat_id=OPERATOR,
                          enforcement_role="browser", artifact_id="1" * 64,
-                         engagement_id="", bot_id=bot_id)
+                         bot_id=bot_id)
 
 
 def _e_binding(tmp_path, monkeypatch):
@@ -2355,7 +2342,6 @@ async def _e_voice_job_run(env, tmp_path, monkeypatch):
 DERIVED_CASES = {
     "turn_reply": _e_turn_reply,
     "completion_synthesis": _e_completion_synthesis,
-    "engagement_persist": _e_engagement_persist,
     "delegation_row": _e_delegation_row,
     "boot_replay": _e_boot_replay,
     "binding": _e_binding_route,
@@ -2497,7 +2483,7 @@ async def _f_operator_question(h, tmp_path):
     from authz_grants import GrantIdentity
     identity = GrantIdentity(operator_id=OPERATOR, chat_id=OPERATOR,
                              enforcement_role="browser", artifact_id="1" * 64,
-                             engagement_id="", bot_id=CASA_BOT)
+                             bot_id=CASA_BOT)
     return await operator_calls.post_question(
         endpoint=h.casa, identity=identity, role="browser",
         text="Run the order?", options=["Yes", "No"], timeout_s=30.0,

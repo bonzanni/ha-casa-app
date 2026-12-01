@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -166,37 +165,6 @@ async def test_a_failed_naming_keeps_the_resident_transcript(home):
     path = write_transcript(AGENT_HOME, sid)
     await _sweep_resident(child_home / "sessions.json")
     assert path.exists()
-
-
-# --- an unnamed row in a shared folder ---------------------------------------------
-
-async def test_an_unnamed_row_holds_a_shared_folder_until_it_is_confirmed(
-        home, monkeypatch):
-    """An unconfirmed, unnamed row in a specialist's shared folder keeps a
-    sibling engagement's transcript there; once it is confirmed, the
-    sibling's goes."""
-    from engagement_registry import EngagementRegistry
-    from engagement_transcript_reaper import reap_engagement_transcripts
-    from test_engagement_transcript_reaper import _specialists
-
-    cwd = str(home.tmp / "agent-home" / "finance")
-    _specialists(monkeypatch, finance=SimpleNamespace(role="finance", cwd=cwd))
-    run = transcript_runs.register(home.store, kind="engagement",
-                                   role="finance", directory=cwd)
-    reg = EngagementRegistry(tombstone_path=str(home.tmp / "e.json"))
-    sibling = await reg.create(kind="specialist", role_or_type="finance",
-                               driver="in_casa", task="t", origin={})
-    other = str(uuid.uuid4())
-    await reg.persist_session_id(sibling.id, other)
-    await reg.mark_completed(sibling.id, time.time())
-    path = write_transcript(cwd, other)
-    later = time.time() + 400 * 86400
-
-    await reap_engagement_transcripts(reg, now=later)
-    assert path.exists()
-    transcript_runs.confirm(home.store, run)
-    await reap_engagement_transcripts(reg, now=later)
-    assert not path.exists()
 
 
 RETRY_FAILED_NAMING_CHILD = r"""

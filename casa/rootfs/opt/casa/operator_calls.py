@@ -92,10 +92,7 @@ class OperatorCalls:
              agent_id: "str | None" = None, capped: bool = True) -> OperatorCall:
         from handoff import child_chain, operator_words, requester_of
         # The chain ends with the agent making the call (``role``). A delegated
-        # run's origin already carries it; an engagement turn's ambient origin
-        # is the launching resident's turn, which does not — and a binding
-        # whose chain ends with the resident would continue the run as a turn
-        # of the resident instead of the agent that runs it.
+        # run's origin already carries it.
         chain = child_chain(origin, role)
         binding = origin.get("_binding_ref")
         call = OperatorCall(

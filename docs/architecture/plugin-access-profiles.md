@@ -178,7 +178,6 @@ INV-MCP-016).
 - `casa/rootfs/opt/casa/plugin_store.py::manifest_profiles`
 - `casa/rootfs/opt/casa/plugin_store.py::manifest_requires`
 - `casa/rootfs/opt/casa/plugin_store.py::expand_tool_names`
-- `casa/rootfs/opt/casa/engagement_registry.py::EngagementRegistry.update_plugin_profiles`
 - `casa/rootfs/opt/casa/tools.py::_requirement_candidates_for`
 - `casa/rootfs/opt/casa/tools.py::_dependents_for`
 - `casa/rootfs/opt/casa/tools.py::_profile_tools_denied_by_config`
@@ -188,9 +187,7 @@ INV-MCP-016).
 - `tests/test_plugin_profiles_manifest.py`
 - `tests/test_plugin_profiles_plan.py`
 - `tests/test_plugin_profiles_builders.py`
-- `tests/test_plugin_profiles_record.py`
 - `tests/test_plugin_profiles_tools.py`
-- `tests/test_plugin_profiles_withheld.py`
 
 **Related**
 - [`architecture/plugins.md`](../architecture/plugins.md)

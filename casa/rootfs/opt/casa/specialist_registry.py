@@ -134,17 +134,14 @@ class DelegationComplete:
     output_truncated: bool = False
     # #701/#688: False when this notice does not carry the delegation's answer
     # — a boot replay of a row that retained none (a legacy row, an orphan
-    # conversion), or a replayed ENGAGEMENT outcome, whose producer never
-    # carries one. `status` stays truthful — the work succeeded — and the empty
+    # conversion). `status` stays truthful — the work succeeded — and the empty
     # `text` must never be narrated as if it were the answer. Since #688 a
     # replayed delegation whose row DID retain its answer sets this True and
     # carries the text, so this states a fact about the notice rather than a
     # retention posture.
     result_available: bool = True
     # #926: True only on a notice a BOOT REPLAY built — of a delegation row
-    # (`casa_core._notify_recovered_delegations`) or, since #1087, of an
-    # engagement record still owing its outcome
-    # (`casa_core._replay_one_engagement_outcome`); no live producer sets it.
+    # (`casa_core._notify_recovered_delegations`); no live producer sets it.
     # It states where the notice came from, not what reached the screen: the
     # relay the restart interrupted may have shown the user nothing, a partial
     # streamed draft, or the whole answer whose acknowledgement was lost with
@@ -154,9 +151,8 @@ class DelegationComplete:
     replayed_after_restart: bool = False
     # #1084: the time the registry recorded the outcome terminal — for a
     # delegation row `VoiceJob.terminal_at` (for a converted orphan, the boot
-    # that converted it, so a lower bound on the loss's age); for an
-    # engagement (#1087) `EngagementRecord.completed_at`, carried as
-    # persisted. Set by the same producers as `replayed_after_restart`, and
+    # that converted it, so a lower bound on the loss's age). Set by the same
+    # producers as `replayed_after_restart`, and
     # read only when that flag is True: a timestamp on its own never marks a
     # prompt.
     terminal_at: float | None = None
@@ -435,8 +431,7 @@ class SpecialistRegistry:
     # here would free the slot for a NEW delegation while the original is
     # still executing (idempotence cannot undo a premature release). Pre-
     # launch cancellation is covered by the lexical ``owned`` guard in
-    # delegate_to_agent. (Interactive engagements, which have no task done-
-    # callback, DO release in EngagementRegistry terminal transitions.)
+    # delegate_to_agent.
     async def complete_delegation(
         self, delegation_id: str, result: str = "",
         *, announce_creator: bool = False, closing_message: str = "",

@@ -138,7 +138,6 @@ init_tools(
     agent_role_map=merged,
     agent_registry=agent_registry,
     trigger_registry=None,
-    engagement_registry=None,
 )
 print("HARNESS: init_tools OK", file=sys.stderr)
 

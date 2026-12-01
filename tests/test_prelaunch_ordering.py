@@ -56,8 +56,7 @@ class TestPrelaunchOrdering:
         tm.init_tools(
             channel_manager=MagicMock(), bus=MagicMock(),
             specialist_registry=reg, mcp_registry=MagicMock(),
-            trigger_registry=MagicMock(), engagement_registry=MagicMock(),
-            agent_role_map={
+            trigger_registry=MagicMock(),            agent_role_map={
                 "assistant": _cfg("assistant", delegates=("finance",)),
                 "finance": _cfg("finance"),
             },

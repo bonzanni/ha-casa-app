@@ -529,7 +529,7 @@ async def test_the_settled_memory_keeps_a_chats_latest_entries_only(env):
 def _post_args(revision=""):
     from authz_grants import GrantIdentity
     identity = GrantIdentity(operator_id=OPERATOR, chat_id=OPERATOR, enforcement_role="finance",
-                             artifact_id="7" * 64, engagement_id="", delegation_id="d-1",
+                             artifact_id="7" * 64, delegation_id="d-1",
                              bot_id=BOT, delivery=TgAddress(BOT, OPERATOR))
     call = types.SimpleNamespace(tool_use_id="call-1")
     proposal = {"text": "Pair 17?", "revision": revision,

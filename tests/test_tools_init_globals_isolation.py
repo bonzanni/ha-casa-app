@@ -18,25 +18,23 @@ _BEFORE: dict = {}
 
 def test_the_sweep_covers_the_globals_the_leaks_were_measured_on():
     names = conftest._init_tools_globals()
-    assert "_engagement_registry" in names and "_channel_manager" in names
-    # init_tools rebinds twelve globals.
-    assert len(names) >= 12
+    assert "_trigger_registry" in names and "_channel_manager" in names
+    # init_tools rebinds eleven globals.
+    assert len(names) >= 11
 
 
 def test_leak_by_init_tools():
     _BEFORE.update({n: getattr(tools, n) for n in conftest._init_tools_globals()})
-    rec = SimpleNamespace(kind="specialist", role_or_type="fin")
+    triggers = object()
     tools.init_tools(
         channel_manager=SimpleNamespace(get=lambda name: None), bus=object(),
-        specialist_registry=object(),
-        engagement_registry=SimpleNamespace(active_and_idle=lambda: [rec]))
-    assert tools._open_specialist_engagements("fin") == [rec]
+        specialist_registry=object(), trigger_registry=triggers)
+    assert tools._trigger_registry is triggers
 
 
 def test_the_leak_is_gone_in_the_next_test():
     for name, value in _BEFORE.items():
         assert getattr(tools, name) is value, name
-    assert tools._open_specialist_engagements("fin") == []
 
 
 def test_leak_by_bare_assignment():
@@ -53,15 +51,15 @@ def test_leak_then_monkeypatch(monkeypatch):
     # The diff-review r1 shape: init_tools leaks, then a monkeypatch of the same
     # global saves the LEAKED value as the one to restore at its undo.
     _BEFORE.clear()
-    _BEFORE["_engagement_registry"] = tools._engagement_registry
+    _BEFORE["_trigger_registry"] = tools._trigger_registry
     tools.init_tools(
         channel_manager=None, bus=object(), specialist_registry=object(),
-        engagement_registry=SimpleNamespace(active_and_idle=lambda: []))
-    monkeypatch.setattr(tools, "_engagement_registry", None)
+        trigger_registry=object())
+    monkeypatch.setattr(tools, "_trigger_registry", None)
 
 
 def test_the_monkeypatched_leak_is_gone_too():
-    assert tools._engagement_registry is _BEFORE["_engagement_registry"]
+    assert tools._trigger_registry is _BEFORE["_trigger_registry"]
 
 
 def test_the_restorer_is_set_up_before_monkeypatch(request, monkeypatch):

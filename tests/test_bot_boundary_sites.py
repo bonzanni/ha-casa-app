@@ -210,8 +210,6 @@ ORIGIN_SITES = {
     ("origin-builders", "channels/telegram.py", "TelegramChannel.speak_first"): (2, FRESH, "test_own_chat_routing.py::test_the_greeting_is_casas_turn_carrying_the_opening"),
     ("origin-builders", "channels/voice/channel.py", "VoiceChannel._run_ws_utterance"): (2, FRESH, "test_bot_boundary_invariants.py::test_after_a_normal_reboot_a_turn_born_before_the_bot_connects_carries_its_id"),
     ("origin-builders", "channels/voice/channel.py", "VoiceChannel._sse_handler"): (2, FRESH, "test_bot_boundary_invariants.py::test_after_a_normal_reboot_a_turn_born_before_the_bot_connects_carries_its_id"),
-    ("origin-builders", "engagement_registry.py", "<module>"): (1, DERIVED, "engagement_persist"),
-    ("origin-builders", "engagement_registry.py", "_persistable_origin"): (2, DERIVED, "engagement_persist"),
     ("origin-builders", "job_registry.py", "JobRegistry._authorize_actor"): (2, NOISE, "compares a job's creating peer kind"),
     ("origin-builders", "job_registry.py", "JobRegistry._decode_job"): (1, DERIVED, "delegation_row"),
     ("origin-builders", "job_registry.py", "JobRegistry._decode_snapshot"): (2, PERSISTED, "test_job_addresses.py::TestDelegationRoute::test_a_telegram_row_without_a_valid_route_is_refused"),
@@ -249,7 +247,7 @@ ORIGIN_SITES = {
     ("origin-builders", "tools.py", "_ask_user_scheduled"): (2, PRE_POST, "test_tools_route.py::test_a_scheduled_question_before_casas_bot_has_an_id_touches_nothing"),
     ("origin-builders", "tools.py", "_job_actor_from_origin"): (1, NOISE, "a job actor's peer kind"),
     ("origin-builders", "tools.py", "_new_voice_job"): (1, NOISE, "a voice job's peer kind"),
-    ("origin-builders", "tools.py", "_origin_clearance_markers"): (2, NOISE, "reads the ingress kind (_origin_route), not a Telegram route"),
+    ("origin-builders", "tools.py", "_origin_clearance_markers"): (1, NOISE, "reads the ingress kind (_origin_route), not a Telegram route"),
     ("origin-builders", "tools.py", "_post_task_text"): (1, OUTBOUND, "a send on the task delivery's own endpoint, the chat of its delivery"),
     ("origin-builders", "tools.py", "_settle_then_announce"): (2, DERIVED, "delegation_envelope"),
     ("origin-builders", "tools.py", "ask_user"): (1, PRE_POST, "test_ask_scopes.py::test_a_pending_question_on_one_bot_does_not_block_the_other"),
@@ -265,7 +263,6 @@ ORIGIN_SITES = {
     ("cid-only-contexts", "casa_core.py", "_notify_config_sync_locked"): (1, RULE_C, "test_bot_boundary_invariants.py::test_casas_own_cards_and_notices_post_only_on_casas_bot"),
     ("cid-only-contexts", "casa_core.py", "notify_placeholder_rewrites"): (1, RULE_C, "test_bot_boundary_invariants.py::test_casas_own_cards_and_notices_post_only_on_casas_bot"),
     # whole-copies
-    ("whole-copies", "engagement_registry.py", "EngagementRegistry.create"): (1, DERIVED, "engagement_persist"),
     ("whole-copies", "tools.py", "_launch_note"): (1, DERIVED, "launch_note"),
     ("whole-copies", "tools.py", "_run_delegated_turn"): (1, DERIVED, "delegated_run"),
     ("whole-copies", "tools.py", "_start_voice_async_job"): (1, DERIVED, "voice_job_run"),
@@ -341,8 +338,8 @@ IDENTITY_SITE_HITS = {
         "ChallengeCoordinator._make_finish_hook._deliver": 1,
         "ChallengeCoordinator._make_finish_hook._finish": 1,
         "ChallengeCoordinator._maybe_remove": 2, "ChallengeCoordinator.cancel_matching": 1,
-        "ChallengeCoordinator.get_or_create": 1, "ChallengeCoordinator.live_kinds": 1,
-        "ChallengeCoordinator.register_challenge": 3, "GrantIdentity": 2, "GrantKey": 3,
+        "ChallengeCoordinator.get_or_create": 2, "ChallengeCoordinator.live_kinds": 1,
+        "ChallengeCoordinator.register_challenge": 3, "GrantIdentity": 2, "GrantKey": 2,
         "_live_operator_identity": 2, "make_resident_authz_hook": 1,
         "make_resident_authz_hook._hook._authorize": 1,
     },
@@ -429,15 +426,6 @@ IDENTITY_SITE_HITS = {
         "DeliveryKeys.load": 4, "DeliveryKeys.lookup": 2, "DeliveryKeys.record": 2,
     },
     "drivers/turn_progress.py": {"<module>": 3},
-    "engagement_registry.py": {
-        "EngagementRegistry.__init__": 3, "EngagementRegistry._settle_job_posts": 3,
-        "EngagementRegistry.counts_as_live": 1, "EngagementRegistry.ended_job_post_owner": 2,
-        "EngagementRegistry.job_occupants": 1, "EngagementRegistry.job_post_owner": 1,
-        "EngagementRegistry.load": 4, "EngagementRegistry.record_job_post": 2,
-        "EngagementRegistry.settle_pending": 1, "EngagementRegistry.terminal_pending": 1,
-        "EngagementRegistry.try_transition_terminal": 1,
-        "EngagementRegistry.try_transition_terminal._mutate_and_persist": 1,
-    },
     "event_consent.py": {
         "EventConsentKey": 1, "prompt_event_consent._finish_factory._finish": 1,
     },
@@ -456,7 +444,7 @@ IDENTITY_SITE_HITS = {
         "McpServerRegistry.role_surfaces": 1,
     },
     "memory/capture.py": {"Event": 1},
-    "memory/maintenance.py": {"_reset_open_in_casa_sessions": 2, "write_restore_intent": 1},
+    "memory/maintenance.py": {"write_restore_intent": 1},
     "memory/occurrence.py": {"message_key": 1, "post_key": 1},
     "memory/patches.py": {"apply": 1},
     "memory/search.py": {"_neighbours": 1},
@@ -608,7 +596,6 @@ IDENTITY_SITE_HITS = {
         "_episode_sentence": 1, "_erase_gate": 1, "_erase_gate._run": 1,
         "_erased_everything": 1, "_failure_message": 2, "_guest_access_from_resident": 1,
         "_guest_chat_of": 3,
-        "_plugin_conversation_blocks": 1,
         "_run_delegated_turn": 5,
         "_scheduled_operator_target": 1, "_settle_setup_from_delegated_results": 1,
         "_take_complete_erasures": 1, "_tool_set_plugin_env_reference": 1,
@@ -662,7 +649,6 @@ IDENTITY_FILES = {
                                 "test_new_on_one_bot_leaves_the_other_bots_ask_challenge_and_grant"),
     "plugin_bindings.py": (SAFE, "keyed by the binding's Casa-minted ref; the binding keeps its "
                                  "route"),
-    "engagement_registry.py": (SAFE, "keyed by the Casa-minted engagement id"),
     "verdict_broker.py": (RULE_K, "test_ask_scopes.py::"
                                   "test_a_pending_question_on_one_bot_does_not_block_the_other"),
     "operator_calls.py": (SAFE, "keyed by (client id, tool-use id), both Casa-minted"),
@@ -775,24 +761,6 @@ IDENTITY_FUNCTIONS = {
     ("authz_grants.py", "make_resident_authz_hook._hook._authorize"): (NOISE, "a signature"),
     ("plugin_bindings.py", "Binding"): (NOISE, "a binding's fields"),
     ("plugin_bindings.py", "<module>"): (NOISE, "a docstring"),
-    ("engagement_registry.py", "EngagementRegistry.__init__"): (
-        RULE_K, "test_job_addresses.py::TestEqualMessageIdsOnTwoBots::"
-                "test_live_owners_are_distinct_per_bot"),
-    ("engagement_registry.py", "EngagementRegistry._settle_job_posts"): (
-        RULE_K, "test_job_addresses.py::TestEqualMessageIdsOnTwoBots::"
-                "test_ended_owners_are_distinct_per_bot_and_survive_a_reload"),
-    ("engagement_registry.py", "EngagementRegistry.ended_job_post_owner"): (
-        RULE_K, "test_job_addresses.py::TestEqualMessageIdsOnTwoBots::"
-                "test_ended_owners_are_distinct_per_bot_and_survive_a_reload"),
-    ("engagement_registry.py", "EngagementRegistry.job_post_owner"): (
-        RULE_K, "test_job_addresses.py::TestEqualMessageIdsOnTwoBots::"
-                "test_live_owners_are_distinct_per_bot"),
-    ("engagement_registry.py", "EngagementRegistry.load"): (
-        RULE_K, "test_job_addresses.py::TestEqualMessageIdsOnTwoBots::"
-                "test_the_live_index_is_rebuilt_per_bot_at_load"),
-    ("engagement_registry.py", "EngagementRegistry.record_job_post"): (
-        RULE_K, "test_job_addresses.py::TestEqualMessageIdsOnTwoBots::"
-                "test_live_owners_are_distinct_per_bot"),
     ("configurator_continue.py", "_continuation"): (SAFE, "the limiter's per-(operator, role) "
                                                           "permit scope, as a delegation's"),
     ("stored_call_settler.py", "handle_tap._notice"): (NOISE, "a call's arguments"),
@@ -901,7 +869,6 @@ ROUTE_READERS = {
     ("channels/telegram_transport.py", "TelegramTransport.endpoint_for_route"): (2, ROUTE, "resolution"),
     ("channels/telegram_transport.py", "TelegramTransport.route_for"): (2, ROUTE, "resolution"),
     ("channels/voice/channel.py", "_fresh_route"): (2, ROUTE, "stamped where a voice turn is born"),
-    ("engagement_registry.py", "EngagementRegistry.load"): (2, ROUTE, "the strict loader checks the stored route"),
     ("job_registry.py", "<module>"): (1, ROUTE, "the delegation row stores and checks the route"),
     ("own_voice.py", "_delegations_on"): (1, ROUTE, "a stored delegation's route, compared with the bot an agent may leave"),
     ("job_registry.py", "JobRegistry._decode_route"): (1, ROUTE, "the delegation row stores and checks the route"),
@@ -974,8 +941,6 @@ BOT_ID_READS = {
     ("channels/tg_address.py", "EndpointUnavailable.__init__"): (1, FIELD, "the exception's or address's own field"),
     ("channels/tg_address.py", "TgAddress.__post_init__"): (1, FIELD, "the exception's or address's own field"),
     ("channels/tg_address.py", "TgAddress.to_json"): (1, FIELD, "the exception's or address's own field"),
-    ("delegated_memory.py", "capture_job_reply"): (1, RECEIPT, "the endpoint that received the reply"),
-    ("engagement_registry.py", "_post_key"): (1, FIELD, "the post address's own bot"),
     ("job_registry.py", "_post_key"): (1, FIELD, "the post address's own bot"),
     ("event_consent.py", "prompt_event_consent"): (2, PRE_POST, "test_bot_boundary_invariants.py::test_before_casas_bot_has_an_id_a_card_that_names_it_is_not_posted"),
     ("operator_calls.py", "post_question"): (1, PRE_POST, "test_bot_boundary_invariants.py::test_before_casas_bot_has_an_id_a_card_that_names_it_is_not_posted"),
@@ -1035,7 +1000,7 @@ def test_every_bot_id_read_is_classified(found):
 
 #: The functions that build an identity naming a bot.
 _IDENTITY_BUILDERS = {"scope", "lane_scope", "tg_scope", "TgAddress", "message_key",
-                      "engagement_key", "GrantIdentity", "GrantKey", "EraseChoiceKey",
+                      "GrantIdentity", "GrantKey", "EraseChoiceKey",
                       "_echo_owner", "get_or_create"}
 
 
@@ -1186,8 +1151,6 @@ _TELEGRAM_IDENTITY = re.compile(r'TgAddress|"_tg_bot"|ROUTING_KEYS|\bbot_id\b|\b
 #: that round-trips the stored bot (and refuses a record without it), or why
 #: the module stores none.
 PERSISTED_WRITERS = {
-    "engagement_registry.py": "test_job_addresses.py::TestEngagementRoundTrip::"
-                              "test_posts_and_keyboards_round_trip_with_their_bot",
     "job_registry.py": "test_job_addresses.py::TestDelegationRoute::"
                        "test_the_route_round_trips_through_jobs_json",
     "scheduled_asks.py": "test_ask_scopes.py::test_a_stored_question_round_trips_its_bot",
@@ -1254,11 +1217,10 @@ def _source(node: ast.AST) -> str:
 
 
 def test_every_origin_that_reaches_a_durable_job_record_carries_its_route():
-    """The engagement and delegation loaders refuse a Telegram record with no
-    route at the next boot, so every origin they store must carry one. Nothing
-    creates an engagement record any more; the paths to the delegation ledger
-    are closed, and each producer of an origin on them either copies the turn's
-    origin whole, or stamps or carries the route."""
+    """The delegation loader refuses a Telegram record with no route at the
+    next boot, so every origin it stores must carry one. The paths to the
+    delegation ledger are closed, and each producer of an origin on them
+    either copies the turn's origin whole, or stamps or carries the route."""
     import agent
 
     # the turn's origin copies the route from the turn's context
@@ -1267,12 +1229,6 @@ def test_every_origin_that_reaches_a_durable_job_record_carries_its_route():
     assert _callers("register_delegation") == {
         ("tools.py", "delegate_to_agent"), ("plugin_continuations.py", "run_continuation"),
         ("configurator_continue.py", "_continuation")}
-    engagement_creates = {
-        key for key in _callers("create")
-        if key[0] == "tools.py" and any(
-            _source(c.func).endswith("_engagement_registry.create")
-            for c in _calls(_functions("tools.py")[key[1].split(".")[-1]], "create"))}
-    assert engagement_creates == set()
 
     tools = _functions("tools.py")
     # a delegation: the turn's own origin, whole
@@ -1355,12 +1311,9 @@ INVARIANTS = {
         "test_endpoint_isolation.py::test_a_turn_on_222_is_answered_through_222_only"],
     "a reply on one bot never reaches another bot's job or post": [
         "test_endpoint_isolation.py::test_a_post_filed_on_111_is_not_222s_message_with_the_"
-        "same_id",
-        "test_job_addresses.py::TestEqualMessageIdsOnTwoBots::test_a_reply_on_another_bot_does_"
-        "not_reach_the_live_job"],
+        "same_id"],
     "equal messages on two bots are two memory events": [
-        "test_fresh_routes.py::test_equal_chat_and_message_on_two_bots_are_two_events",
-        "test_fresh_routes.py::test_job_replies_on_two_bots_are_two_events"],
+        "test_fresh_routes.py::test_equal_chat_and_message_on_two_bots_are_two_events"],
     "albums and file armings are per bot": [
         "test_endpoint_isolation.py::test_equal_album_ids_on_two_bots_make_two_acknowledgements",
         "test_endpoint_isolation.py::test_an_arming_on_111_does_not_take_a_file_sent_to_222"],

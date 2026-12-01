@@ -173,7 +173,7 @@ class ManagedSdkClient:
     """
 
     def __init__(self, options, *, origin_ctxvar, cid_ctxvar,
-                 engagement_ctxvar, make_client=None,
+                 make_client=None,
                  monotonic=time.monotonic, binding_digest: str = "",
                  tree: "TreeBinding | None" = None,
                  between_turns: Callable[[], dict] | None = None,
@@ -183,7 +183,6 @@ class ManagedSdkClient:
         self.options = options
         self._origin_ctxvar = origin_ctxvar
         self._cid_ctxvar = cid_ctxvar
-        self._engagement_ctxvar = engagement_ctxvar
         self._make_client = make_client or _default_make_client
         self._monotonic = monotonic
         # Task 9: the identity this warm conversation was built for. A warm
@@ -344,11 +343,7 @@ class ManagedSdkClient:
 
         The SDK's read task is created inside connect() and snapshots the
         ambient context (F7) — so the holders MUST be bound before the
-        connect call, and engagement_var MUST be None (resident turns
-        never run inside an engagement binding — spec Q7)."""
-        assert self._engagement_ctxvar.get(None) is None, (
-            "ManagedSdkClient.open() inside an engagement binding"
-        )
+        connect call."""
         from role_tree import tree_var
 
         assert self.state == "new", f"open() on state={self.state}"
@@ -1329,7 +1324,7 @@ class SdkClientPool:
     _instances: "list[SdkClientPool]" = []   # fleet accounting (Task 6)
 
     def __init__(self, session_registry, *, decide, origin_ctxvar, cid_ctxvar,
-                 engagement_ctxvar, freshness=None, make_client=None,
+                 freshness=None, make_client=None,
                  monotonic=time.monotonic, wall_now=None,
                  on_force_close=None) -> None:
         if freshness is None:
@@ -1338,7 +1333,6 @@ class SdkClientPool:
         self._decide = decide
         self._origin_ctxvar = origin_ctxvar
         self._cid_ctxvar = cid_ctxvar
-        self._engagement_ctxvar = engagement_ctxvar
         self._freshness = freshness
         self._make_client = make_client
         self._monotonic = monotonic
@@ -1498,7 +1492,6 @@ class SdkClientPool:
                         options,
                         origin_ctxvar=self._origin_ctxvar,
                         cid_ctxvar=self._cid_ctxvar,
-                        engagement_ctxvar=self._engagement_ctxvar,
                         make_client=self._make_client or _default_make_client,
                         monotonic=self._monotonic,
                         binding_digest=binding_digest,
@@ -1655,7 +1648,6 @@ class SdkClientPool:
                             None,
                             origin_ctxvar=self._origin_ctxvar,
                             cid_ctxvar=self._cid_ctxvar,
-                            engagement_ctxvar=self._engagement_ctxvar,
                             make_client=(
                                 self._make_client or _default_make_client
                             ),

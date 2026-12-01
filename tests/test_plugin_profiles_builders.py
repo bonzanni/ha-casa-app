@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from plugin_registry import reload_snapshot, resolve_for
+from plugin_registry import reload_snapshot
 from plugin_fixtures import entry, mk_artifact, mk_registry
 
 try:
@@ -135,11 +135,3 @@ async def test_resident_builder_enforces_the_live_profile(tmp_path, profiled):
         channel="telegram", channel_key="telegram-k",
         resume_sid=None)
     (_assert_profiled if profiled else _assert_unprofiled)(opts)
-
-
-def test_plan_effective_profiles_is_what_a_record_persists(tmp_path):
-    from plugin_grants import profile_plan
-    _live(tmp_path, "specialist:finance")
-    plan = profile_plan(resolve_for("specialist:finance"), target="specialist:finance")
-    assert plan.effective_profiles() == {"gmail": "read"}
-

@@ -487,13 +487,11 @@ async def test_a_delegated_run_started_from_a_note_turn_is_not_taken_for_a_main(
 # --- the grant identity of a record of Casa's ---------------------------------------------------
 
 @contextlib.contextmanager
-def _as_origin(record: dict, engagement=None):
+def _as_origin(record: dict):
     token = agent_mod.origin_var.set(record)
-    eng = tools_mod.engagement_var.set(engagement)
     try:
         yield
     finally:
-        tools_mod.engagement_var.reset(eng)
         agent_mod.origin_var.reset(token)
 
 
@@ -507,7 +505,7 @@ async def test_a_record_of_casas_is_given_the_operator_on_its_bot_and_chat(main)
         assert why is None
         assert identity == GrantIdentity(
             operator_id=OPERATOR, bot_id=ALEX_BOT, chat_id=OPERATOR,
-            enforcement_role="finance", artifact_id="art-1", engagement_id="")
+            enforcement_role="finance", artifact_id="art-1")
         assert type(identity.operator_id) is int and type(identity.chat_id) is int
         assert identity.target_role == "finance" and identity.delegation_id == ""
         assert identity.delivery == TgAddress(ALEX_BOT, OPERATOR)
@@ -537,14 +535,6 @@ async def test_a_record_that_only_looks_like_casas_gets_no_card(main, flip):
     with _as_origin(record):
         out = await _admission(alex)(_call(PAY, tool_input={"bill": "rent"}), "t", {})
     assert _reason(out) is not None and _keyboards(alex.bot) == []
-
-
-async def test_a_record_of_casas_under_a_job_is_the_jobs(main):
-    alex = main.alex
-    await his_turn(main.home, alex, "hello", says="hi")
-    job = SimpleNamespace(id="", kind="specialist", status="active", origin={})
-    with _as_origin(alex.agent._worker_origin(alex.identity, W1), engagement=job):
-        assert resolve_grant_identity("finance") == (None, "engagement_unavailable")
 
 
 async def test_a_record_of_casas_with_no_operator_configured_gets_no_card(main, monkeypatch):

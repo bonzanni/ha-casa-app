@@ -102,7 +102,6 @@ from text_util import replace_lone_surrogates, utf16_len
 from channels.telegram_supervisor import ReconnectSupervisor
 from log_cid import cid_var, new_cid
 from provenance import (
-    ANSWERED_BY_OPERATOR,
     sanitize_external_context,
     scheduled_delivery_markers,
     strict_positive_id,
@@ -4208,7 +4207,7 @@ class TelegramChannel(Channel):
 
     async def _dispatch_scheduled_continuation(
         self, *, session_scope: str, target_role: str, request_id: str,
-        text: str, epoch: str | None = None, answered_by_operator: bool = False,
+        text: str, epoch: str | None = None,
         _sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> bool:
         """Deliver a scheduled ask's TERMINAL outcome back into the session
@@ -4231,10 +4230,6 @@ class TelegramChannel(Channel):
         machine-authored turn in that session as operator-authored (the
         registry keeps ONE ``user_provenance`` per entry).
 
-        ``answered_by_operator`` (#1277) adds the one reserved
-        ``ANSWERED_BY_OPERATOR`` marker. It names no speaker and grants
-        nothing.
-
         The turn's route is this bot, the one the question's record names:
         its keyboard was posted, and is settled, through this endpoint.
         """
@@ -4254,7 +4249,6 @@ class TelegramChannel(Channel):
                     "button_answer": request_id,
                     "_tg_bot": route,
                     **scheduled_delivery_markers("telegram", epoch),
-                    **({ANSWERED_BY_OPERATOR: True} if answered_by_operator else {}),
                 },
             )
             try:

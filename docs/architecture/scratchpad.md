@@ -106,7 +106,7 @@ path, `/data/job-pads/<id>.pad` (`background_jobs.job_pad_path`), its server loa
 the job's own prompt line and tool description: the notes last through compaction and a Casa restart and
 go when the job ends.
 
-**Opening.** `attach` with a path calls `PadStore.bind` and never `seed`. A pad already in memory
+**Opening.** `attach` with a path binds the pad to its file and never seeds it. A pad already in memory
 is bound and kept as it is; memory is authoritative while the process lives. Otherwise the file
 is loaded. With neither, the pad starts bound and empty, or with the brief when the build is a
 launch, and is written. Only the launch passes a brief: the job's request and its context, and
@@ -216,7 +216,7 @@ the send. A `read` or `search` reply carries one fixed sentence saying so; nothi
 marked, and a page can still talk the model into storing and later obeying something. A delegated
 agent can copy pad text into its result, which already reaches the assistant by design.
 
-Enforced by `PadStore.bind`, the write-through in `PadStore.respond`, `PadStore.from_plugin` and
+Enforced by the pad's binding to its file, the write-through in `PadStore.respond`, `PadStore.from_plugin` and
 `PadStore.put`, `PadStore.expire`, `PadStore.discard` with its `path`,
 `background_jobs.job_session_options`, `tools._settle_job_journal` and
 `casa_core._settle_ended_job_state`. A delegated pad has no path, so none of this applies to it.

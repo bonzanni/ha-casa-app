@@ -204,7 +204,6 @@ content does so inside the `maintenance.json` guard, or the scan fails.
 
 **Source**
 - `casa/rootfs/opt/casa/memory/maintenance.py`
-- `casa/rootfs/opt/casa/tools.py::_engagement_rebuild_fence`
 - `casa/rootfs/opt/casa/supervisor_restart.py`
 - `casa/rootfs/opt/casa/tools.py::wipe_memory`
 - `casa/rootfs/opt/casa/internal_handlers.py::build_admin_memory_wipe_handler`

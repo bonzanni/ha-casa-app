@@ -209,30 +209,6 @@ async def test_a_restricted_webhook_turn_reads_public_only(mem, turn):
     assert [h["text"] for h in out["hits"]] == ["the garage opens at seven"]
 
 
-@pytest.mark.parametrize("stamped,seen", [
-    ("public", ["the salary review is on friday"]),
-    ("private", ["the salary is private", "the salary review is on friday"]),
-])
-async def test_an_engagement_reads_at_its_own_records_clearance(
-        mem, stamped, seen):
-    """INV-MEM-045: an engagement's tool calls arrive with no ambient origin,
-    so the clearance comes from the engagement's own record. Red case:
-    dropping the record fallback in ``_origin_clearance_markers`` yields the
-    telegram channel default (private) for the non-operator's engagement."""
-    from types import SimpleNamespace
-    store_event(mem, "the salary is private", tier="private")
-    store_event(mem, "the salary review is on friday", tier="public")
-    token = tools.engagement_var.set(SimpleNamespace(
-        id="e1", context_rebuild_pending=False, kind="executor",
-        origin={"channel": "telegram", "_origin_route": "telegram",
-                "_origin_clearance": stamped}))
-    try:
-        out = await _search(query="salary")
-    finally:
-        tools.engagement_var.reset(token)
-    assert sorted(h["text"] for h in out["hits"]) == sorted(seen)
-
-
 async def test_two_first_catch_ups_build_one_index(tmp_path):
     """Catch-ups that each find no index build it once between them: the
     one that waits sees the other's tables and does not create them again,

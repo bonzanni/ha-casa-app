@@ -40,7 +40,7 @@ pytestmark = pytest.mark.unit
 _TOOLS_GLOBALS = (
     "_channel_manager", "_bus", "_specialist_registry", "_mcp_registry",
     "_agent_role_map", "_agent_registry", "_trigger_registry",
-    "_engagement_registry", "_runtime",
+    "_runtime",
     "_specialist_limiter", "_specialist_telemetry", "_voice_job_route_cap",
 )
 

@@ -852,52 +852,6 @@ def test_output_scope_properties_and_admission_are_separate():
         assert (total, owned) == (1, 1), (lead, total, owned)
 
 
-def test_transcript_reaping_and_durable_finalization_are_separate():
-    """#1195: the split separates the transcript reaper from how a durable
-    engagement ends.
-
-    The seam is the one the document names itself at 814ce23c:
-    ``docs/architecture/engagement-finalization.md:11-15`` joins how a
-    durable engagement ends to "where a finished `in_casa` engagement's CLI
-    transcripts are deleted"; the row's ``when_changing``
-    (``docs/manifest.d/architecture-e.yaml:131-133``) ends "or deleting a
-    finished engagement's transcripts", while ``defines_invariants``
-    (``:154``) lists the reaper's invariant (INV-ENG-027 today) beside
-    INV-ENG-001/002/005/010 on one
-    document. The document is past the 25 KB ceiling at that base and
-    INV-DOC-007 (``docs/contributing/doc-contract.md:75``) owes the split.
-
-    At 814ce23c all five ids resolve to one document: the ownership counts
-    are (1, 1), not (1, 2). The ledger arm and the five payload-location
-    checks independently hold at base and are regression arms.
-
-    Pins ownership and lead location; byte-identical movement and
-    completeness of the passages remain review obligations.
-
-    Specified by **astra** in the drive red-case round.
-    """
-    moved = _declaring_document("INV-ENG-027")
-    retained = {_declaring_document(inv)
-                for inv in ("INV-ENG-001", "INV-ENG-002")}
-    counts = (len(retained), len(retained | {moved}))
-    assert counts == (1, 2), (counts, retained, moved)
-    assert _ledger_owner(
-        "casa/rootfs/opt/casa/engagement_transcript_reaper.py"
-    ) == moved
-    texts = {doc: _normalized((DOCS / doc).read_text())
-             for doc in _text_corpus()}
-    for lead in (
-        "Casa owns transcript deletion:",
-        "The condition is the status",
-        "The folder lookup is the SDK's own private helper",
-        "What it does not cover, and these are gaps",
-        "A transcript removal fails.",
-    ):
-        total = sum(text.count(lead) for text in texts.values())
-        owned = texts[moved].count(lead)
-        assert (total, owned) == (1, 1), (lead, total, owned)
-
-
 PLUGIN_SHARD_RANGES = {
     "architecture/plugin-authorization.md": "manifest.d/architecture-plugin-a-d.yaml",
     "architecture/plugin-delivered-files.md": "manifest.d/architecture-plugin-a-d.yaml",
@@ -941,15 +895,15 @@ PLUGIN_SHARD_RANGES = {
 # file went to the plugin-event-spool row, which the row now names as related.
 PLUGIN_SHARD_ROW_DIGESTS = {
     "architecture/plugin-authorization.md":
-        "fd0a1c2aec323ac41bfb9d6adfe5242aff8979ac3750fcc79b5b8e676e34ed7e",
+        "0a230d7eade4a852c3baac42f1217abee7cc81119b9ec366f578f34a727cdab6",
     "architecture/plugin-delivered-files.md":
         "06be628ad8c9cd6134135f26b8eb4c8e5934a528e1946133b419997878f9328e",
     "architecture/plugin-delivered-slots.md":
-        "ec4f47026f3cdc0731045aef376436a92664d5d8e059d9844f16ef2f857fd405",
+        "f573f862f61cf2a51899dfa78fcc316a3f455c2663abd96b091cf8c88ae3960a",
     "architecture/plugin-events.md":
         "e6b2cf59c2df3b6de7969ff434b59d62959461b5f972fcf88dc5ad8ea4698fd2",
     "architecture/plugin-access-profiles.md":
-        "4c1ce3290cde38da1634e6b8c647e2e01780000a620da9db32fba992c0bcbe79",
+        "e1040ab7f0c4adddac0e3696d0e1425854a5d014512e2a80e682155e1fa524e8",
     "architecture/plugin-handoff.md":
         "83914c68bf237085ef09f7ff8937b9bbf9dac214c3a769b40e7308850975a4f2",
     "architecture/plugin-health.md":

@@ -24,7 +24,6 @@ def test_cidbox_str_and_default():
 # Contextvars for testing
 test_origin: ContextVar = ContextVar("test_origin", default=None)
 test_cid: ContextVar = ContextVar("test_cid", default="-")
-test_engagement: ContextVar = ContextVar("test_engagement", default=None)
 
 
 class ScriptedClient:
@@ -65,7 +64,6 @@ def _client(options=None, **kw):
     return ManagedSdkClient(
         options or object(),
         origin_ctxvar=test_origin, cid_ctxvar=test_cid,
-        engagement_ctxvar=test_engagement,
         make_client=ScriptedClient, **kw,
     )
 
@@ -99,23 +97,13 @@ async def test_open_connect_failure_invalidates_and_disconnects():
     from sdk_client_pool import ManagedSdkClient
     c = ManagedSdkClient(
         object(), origin_ctxvar=test_origin, cid_ctxvar=test_cid,
-        engagement_ctxvar=test_engagement, make_client=FailingConnectClient,
+        make_client=FailingConnectClient,
     )
     with pytest.raises(RuntimeError):
         await c.open()
     assert c.state == "invalid"
     assert c._client is None
     assert made[0].disconnected
-
-
-async def test_open_refuses_inside_engagement():
-    tok = test_engagement.set(object())
-    try:
-        c = _client()
-        with pytest.raises(AssertionError):
-            await c.open()
-    finally:
-        test_engagement.reset(tok)
 
 
 async def test_run_turn_returns_sid_and_dispatches_messages():

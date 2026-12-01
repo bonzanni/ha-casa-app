@@ -66,7 +66,6 @@ container variable can survive an empty option elsewhere.
 | `phone_owner_name` | `PHONE_OWNER_NAME` | the phone line's prompts: how the voice agent names the person whose phone it answers | empty → "the person you called" | restart |
 | `live_voices` | `LIVE_VOICES` | the phone line: seed voices per language, `nl=voice_abc,en=marin`; a value starting `voice_` is sent as a custom voice id, anything else as a stock name; a voice stored in the phone store wins | empty → a stock voice | restart |
 | `live_api_host` | `LIVE_API_HOST` | the live voice client: the OpenAI API host for calls and their records | empty → `api.openai.com` | restart |
-| `engagement_reap_days` | `ENGAGEMENT_REAP_DAYS` | engagement reaper | 7 (0 disables) | restart |
 | `log_level` | `LOG_LEVEL` | main startup logging; the standalone MCP service's logging | info (runtime falls back to INFO when absent/empty) | restart |
 | `specialist_max_concurrency` | `SPECIALIST_MAX_CONCURRENCY` | specialist limiter (clamped 1–20) — the *fleet-wide* cap; a separate hard-coded rule allows exactly one active delegation per scope regardless | 2 | restart |
 | `specialist_cost_alert_threshold` | `SPECIALIST_COST_ALERT_THRESHOLD` | specialist telemetry (malformed → default) — a cumulative per-role USD threshold that only *logs* on every result once exceeded; it caps and cancels nothing | 5.0 | restart |

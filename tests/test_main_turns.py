@@ -18,7 +18,6 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import itertools
-import json
 import logging
 import types
 from types import SimpleNamespace
@@ -29,7 +28,6 @@ from claude_agent_sdk import ProcessError, StreamEvent
 import agent as agent_mod
 import agent_inbox
 import chat_notes
-import engagement_registry
 import hooks as hooks_mod
 import own_voice
 import own_voice_lifecycle as ovl
@@ -971,8 +969,6 @@ async def test_the_record_of_a_turn_the_sdk_started_can_be_stored(home):
 
     for record in (first, second, helper):
         assert isinstance(record["cid"], str) and record["cid"] not in ("", "-")
-        stored = json.loads(json.dumps(engagement_registry._persistable_origin(record)))
-        assert stored["cid"] == record["cid"] and stored["role"] == "finance"
         assert record["synthetic"] == "tree_note" and "_operator_turn" not in record
         assert isinstance(record["turn_scope"], TurnScope)
         assert record["turn_scope"].cid == record["cid"]

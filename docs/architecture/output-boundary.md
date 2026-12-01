@@ -112,7 +112,7 @@ record's origin and on an engagement's persisted origin as a plain string, which
 persistence where the live scope does not; the registration adapter writes it to the job
 row's `output_note`, boot recovery restores it onto the replay origin, and the synthesized
 completion turn copies it into its context. An engagement's own DM sends mint their scope
-from the persisted record (`TurnScope.for_engagement`), which carries the persisted note and
+from the persisted record, which carries the persisted note and
 nothing else, so launch, resume and boot recovery all see the same.
 
 **A child never runs under its parent's live scope.** A parent `Read` after launch would

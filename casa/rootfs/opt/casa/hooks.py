@@ -2014,7 +2014,7 @@ def _provably_read_only(command: str) -> bool:
         prog = argv[0]
         if "/" in prog:
             # A PATH-QUALIFIED program is never allowlisted. The set names
-            # programs, not files, and `/data/engagements/e1/cat` is an
+            # programs, not files, and `/data/work/e1/cat` is an
             # executable an agent wrote itself (Terra r3-2) — basename matching
             # alone would let it inherit `cat`'s reputation. This does not close
             # the class (a shadowing `cat` earlier in PATH still runs), which is

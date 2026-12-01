@@ -87,8 +87,7 @@ def _stop(monkeypatch, tmp_path, *, release: bool, with_bus: bool,
         cm.stop_all = AsyncMock()
         tools.init_tools(
             channel_manager=cm, bus=bus, specialist_registry=spec,
-            mcp_registry=MagicMock(), trigger_registry=MagicMock(),
-            engagement_registry=MagicMock())
+            mcp_registry=MagicMock(), trigger_registry=MagicMock())
         gate_holder["gate"] = asyncio.Event()
         rec = DelegationRecord(
             id="d-1", agent="researcher", started_at=time.time(),

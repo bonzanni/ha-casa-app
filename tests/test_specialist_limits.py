@@ -713,46 +713,6 @@ class TestConcurrencyWiring:
 
 
 # ---------------------------------------------------------------------------
-# Engagement record — permit release
-# ---------------------------------------------------------------------------
-
-
-class TestInteractiveEngagementPermitRelease:
-    pytestmark = pytest.mark.asyncio
-
-    async def test_direct_mark_error_releases_permit(self, tmp_path):
-        """CRITICAL 2: a DIRECT `mark_error` (resume/orphan failure route in
-        channels/telegram.py) makes the engagement terminal WITHOUT going
-        through `_finalize_engagement`. The permit must still be released by
-        the registry terminal transition itself, or the scope leaks (Sol
-        reproduced: a later `_finalize_engagement` can't recover because
-        `try_transition_terminal` returns False for an already-terminal
-        record)."""
-        from engagement_registry import EngagementRegistry
-
-        limiter = SpecialistLimiter(max_global=1)
-        eng_reg = EngagementRegistry(
-            tombstone_path=str(tmp_path / "e.json"))
-        scope = "room-1:finance"
-        permit = limiter.try_acquire(scope)
-        assert permit is not None
-        assert limiter.try_acquire(scope) is None  # scope held
-
-        rec = await eng_reg.create(
-            kind="specialist", role_or_type="finance", driver="in_casa",
-            task="t", origin=_origin(chat_id="room-1"),
-        )
-        rec.permit = permit
-
-        # Direct terminal transition — bypasses _finalize_engagement entirely.
-        await eng_reg.mark_error(rec.id, kind="resume_failed", message="boom")
-
-        again = limiter.try_acquire(scope)
-        assert again is not None, "mark_error did not release the permit"
-        again.release()
-
-
-# ---------------------------------------------------------------------------
 # Input bounds
 # ---------------------------------------------------------------------------
 

@@ -45,25 +45,6 @@ MODEL_EFFORT: dict[str, str] = {
 }
 
 
-# #1353: a resident-hosted plugin job records its host's model at launch
-# (``origin.plugin_job.model``) and is rebuilt from that record when it
-# resumes, so a job launched before the 5.5 move carries an id the residents
-# no longer run. A resident only ever resolves one of MODEL_MAP's values, so a
-# recorded pre-5.5 id is always one of these three and resumes on its
-# successor. Applied to that record only: ``claude-sonnet-5`` is still a model
-# Casa runs, for the configurator.
-_RESIDENT_MODEL_SUCCESSOR: dict[str, str] = {
-    "claude-opus-5": MODEL_MAP["opus"],
-    "claude-sonnet-5": MODEL_MAP["sonnet"],
-    "claude-haiku-4-5": MODEL_MAP["haiku"],
-}
-
-
-def current_resident_model(recorded: str) -> str:
-    """The model a resident-hosted job recorded as *recorded* runs on now."""
-    return _RESIDENT_MODEL_SUCCESSOR.get(recorded, recorded)
-
-
 def effort_for(model: str | None) -> str | None:
     """The effort Casa passes for a call running *model* (a full model id),
     or ``None`` when the table names none for it."""

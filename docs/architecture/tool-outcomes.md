@@ -69,8 +69,8 @@ INV-OUT-005 in [`output-boundary.md`](output-boundary.md). Each call of `send_me
 included, by a wrapper outside the registered handler that changes no result (#1075).
 
 **Engagement mutation is a funnel, not parallel paths.** Completion and cancellation
-converge on one finalize path whose strict registry transition picks a single winner
-(INV-ENG-001); everything observable — permits, brokers, notifications, retention —
+converge on one finalize path whose strict registry transition picks a single winner;
+everything observable — permits, brokers, notifications, retention —
 happens after, best-effort, and is not transactional.
 
 ## Contracts & invariants

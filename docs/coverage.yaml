@@ -121,10 +121,6 @@
   doc: architecture/plugin-stop.md
 - item: casa/rootfs/opt/casa/drivers/turn_progress.py
   doc: architecture/configurator.md
-- item: casa/rootfs/opt/casa/engagement_registry.py
-  doc: architecture/engagements.md
-- item: casa/rootfs/opt/casa/engagement_transcript_reaper.py
-  doc: architecture/engagement-transcript-reaping.md
 - item: casa/rootfs/opt/casa/specialist_session.py
   doc: architecture/scratchpad.md
 - item: casa/rootfs/opt/casa/stored_call_settler.py
@@ -390,8 +386,6 @@
 - item: option:claude_oauth_token
   doc: reference/operator-options.md
 - item: option:enable_terminal
-  doc: reference/operator-options.md
-- item: option:engagement_reap_days
   doc: reference/operator-options.md
 - item: option:log_level
   doc: reference/operator-options.md

@@ -255,25 +255,6 @@ def test_verify_disabled_executor_target_not_authorization_missing(
     assert r["ready"] is True                            # top-level: no health issue
 
 
-def test_verify_running_engagement_on_previous_artifact_is_informational(
-        tmp_path, monkeypatch):
-    import tools as tools_mod
-    store = tmp_path / "store"
-    # #923: attached to a worker ⇒ bundled (an operator-installed plugin gets
-    # no worker target row at all, which is a different test).
-    e = entry("probe", ["executor:plugin-developer"], source_type="bundled")
-    mk_artifact(store, "probe", e["artifact_id"])
-    mk_registry(tmp_path, [e])
-    rec = SimpleNamespace(id="eng1", plugin_artifacts=[
-        {"name": "probe", "artifact_id": "old" * 21 + "o"}])
-    fake_reg = SimpleNamespace(active_and_idle=lambda: [rec])
-    monkeypatch.setattr(tools_mod, "_engagement_registry", fake_reg)
-    r = _verify(tmp_path)
-    assert r["ready"] is True                     # informational, not blocking
-    assert r["sessions_on_previous_artifact"] == [
-        {"engagement_id": "eng1", "artifact_id": "old" * 21 + "o"}]
-
-
 def test_verify_plugin_secrets_shim(tmp_path, monkeypatch):
     import tools as tools_mod
     store = tmp_path / "store"

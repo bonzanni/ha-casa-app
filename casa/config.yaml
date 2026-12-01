@@ -43,7 +43,6 @@ options:
 
   # Scheduling
   casa_tz: ""
-  engagement_reap_days: 7
 
   # Contacts
   contacts_default_region: ""
@@ -82,7 +81,6 @@ schema:
   voice_agent_model: "list(opus|sonnet|haiku)?"
   enable_terminal: bool?
   casa_tz: str?
-  engagement_reap_days: int?
   contacts_default_region: str?
   phone_enabled: bool?
   phone_transfer_number: str?

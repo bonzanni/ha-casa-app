@@ -153,12 +153,6 @@ if [ "$_log_level" != "null" ] && [ -n "$_log_level" ]; then
     export LOG_LEVEL="$_log_level"
 fi
 
-# Stale-engagement reap TTL in days: still exported, no longer read.
-_reap_days="$(bashio::config 'engagement_reap_days')"
-if [ "$_reap_days" != "null" ] && [ -n "$_reap_days" ]; then
-    export ENGAGEMENT_REAP_DAYS="$_reap_days"
-fi
-
 # Specialist concurrency/cost-alert options. Both ship with a default in the
 # options block, but #291: a key deleted from the stored options still makes
 # bashio return "null" — normalize to empty so casa_core's guarded numeric

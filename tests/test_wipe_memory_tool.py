@@ -180,21 +180,6 @@ async def _tap(broker, channel, *, chat_id=500, actor_id=500, idx=0):
 
 
 class TestGates:
-    async def test_refused_from_engagement_context(self, monkeypatch):
-        import tools as tools_mod
-        rec = MagicMock()
-        rec.context_rebuild_pending = False   # get past the #369 rebuild fence
-        tok = tools_mod.engagement_var.set(rec)
-        try:
-            payload, _ = await _invoke(monkeypatch)
-        finally:
-            tools_mod.engagement_var.reset(tok)
-        # The refusal is the contract; WHICH gate fires first is not — the
-        # provenance gate (engagement turns are never direct DM turns)
-        # normally wins, with the explicit engagement check as backstop.
-        assert payload["status"] == "error"
-        assert payload["kind"] in ("forbidden", "unsupported_origin")
-
     async def test_refused_on_non_direct_origin(self, monkeypatch):
         payload, _ = await _invoke(
             monkeypatch,
@@ -386,5 +371,6 @@ class TestConsentFlow:
 class TestRegistration:
     def test_in_casa_tools_but_never_in_specialist_allowlist(self):
         import tools
+        from specialist_component import SPECIALIST_CASA_TOOL_ALLOWLIST
         assert any(t.name == "wipe_memory" for t in tools.CASA_TOOLS)
-        assert "wipe_memory" not in tools.SPECIALIST_CASA_TOOL_ALLOWLIST
+        assert "wipe_memory" not in SPECIALIST_CASA_TOOL_ALLOWLIST

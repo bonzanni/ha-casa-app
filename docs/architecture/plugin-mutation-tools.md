@@ -160,8 +160,6 @@ assert each shipped surface carries the prohibition and has not reverted to a
 previously-shipped phrasing, which is not the same as proving no new phrasing can express the
 claim.
 
-**INV-TOOL-013**: While a specialist a plugin change reaches has open conversations, `plugin_add`, `plugin_update`, `plugin_assign`, `plugin_unassign` and `plugin_remove` change nothing on a call whose acknowledgement names no engagement of any reached specialist and return a warning listing them, each specialist's conversations followed by the sentence for that kind of change; a confirmed call commits and names each open conversation of a reached specialist that the acknowledgement does not name.
-
 A change reaches: for `plugin_add`, its `specialist:` targets; for `plugin_assign`, its
 target, only when the call creates the assignment; for `plugin_unassign`, its target, only
 when it was assigned; for `plugin_update` and `plugin_remove`, every `specialist:` target of
@@ -175,7 +173,7 @@ sentence follows each specialist's list, so "Its" always names one specialist.
 
 The refusal is the pending result `open_conversations_unconfirmed`, carrying INV-TOOL-003's
 envelope (`activation_committed: false`), a `slugs` list, and conversation rows that each name
-their specialist. The rule for confirming is #1095's for one specialist (INV-SPEC-022), applied
+their specialist. The rule for confirming is #1095's for one specialist, applied
 across every specialist the change reaches: an acknowledgement naming an engagement — open or
 since closed — of any of them confirms the call, and the open conversations it does not name
 are listed in the result afterwards (`opened_after_confirmation`, with the same sentences in
@@ -197,7 +195,7 @@ and the system requirements all come after the warning, so a confirmed call can 
 refused there — with the registry and activation unchanged, though a refusal that comes after
 publishing (the tag check, the held-profile check or the system requirements) leaves the
 fetched artifact in the store. Residents' conversations are not specialist
-conversations and are not listed. The specialist tools keep their own rule (INV-SPEC-022).
+conversations and are not listed. The specialist tools keep their own rule.
 
 **A mutation result also carries what the default vault holds for the plugin's unresolved
 secrets** — `secret_candidates`: ids, roles and types, never an operator-typed string, wired by nothing here. Its contract, the vault
@@ -328,14 +326,12 @@ verifies and pins the envelope.
 
 **Source**
 - `casa/rootfs/opt/casa/tools.py::plugin_add`
-- `casa/rootfs/opt/casa/tools.py::_plugin_change_gate`
 - `casa/rootfs/opt/casa/tools.py::_to_thread_settled`
 - `casa/rootfs/opt/casa/consent_denials.py`
 
 **Tests**
 - `tests/test_plugin_tools.py`
 - `tests/test_assistant_prompts.py`
-- `tests/test_plugin_open_conversations.py`
 - `tests/test_plugin_confirmed_refusal_leaves_artifact.py`
 - `tests/test_plugin_tools_cancel_settles.py`
 

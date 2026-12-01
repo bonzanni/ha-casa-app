@@ -13,15 +13,12 @@ Invariants:
   C schema-valid   — validate_config_repo(/config) returns no errors
                      (env-substituted, so model placeholders resolve).
   D sessions.json  — parses; no 'active' entry missing sdk_session_id.
-  E engagements    — engagements.json parses; no active/idle entry whose origin
-                     names no direct chat (a job's posts go there).
 """
 from __future__ import annotations
 
 import json
 import os
 import sys
-import time
 
 CONFIG_DIR = os.environ.get("CASA_CONFIG_DIR", "/config")
 DATA_DIR = os.environ.get("CASA_DATA_DIR", "/data")
@@ -140,67 +137,9 @@ def check_sessions():
         _ok("D/sessions", f"{len(data or {})} entries, well-formed")
 
 
-def check_engagements():
-    p = os.path.join(DATA_DIR, "engagements.json")
-    if not os.path.exists(p):
-        _ok("E/engagements", "no engagements.json (empty)")
-        return
-    try:
-        data = _read_json(p)
-    except Exception as e:
-        _fail("E/engagements", f"unparseable: {e}")
-        return
-    # Malformed-but-parseable JSON must record a FAIL, not crash the auditor
-    # (codex review, v0.69.6): a non-list/dict top level, non-dict rows, or a
-    # non-numeric last_user_turn_ts would otherwise raise past this function.
-    if isinstance(data, list):
-        recs = data
-    elif isinstance(data, dict):
-        recs = data.get("engagements", [])
-    else:
-        _fail("E/engagements", f"top-level is {type(data).__name__}, not list/object")
-        return
-    if not isinstance(recs, list) or any(not isinstance(r, dict) for r in recs):
-        _fail("E/engagements", "records is not a list of objects")
-        return
-    def _chat(r):
-        origin = r.get("origin")
-        return origin.get("chat_id") if isinstance(origin, dict) else None
-
-    bad = [str(r.get("id", "?"))[:8] for r in recs
-           if r.get("status") in ("active", "idle") and not _chat(r)]
-    # D-4 (v0.69.0): the daily sweep auto-reaps active/idle records past
-    # ENGAGEMENT_REAP_DAYS (default 7). Anything older than TTL + 2d grace
-    # means the reap is not running — the block-M stale-engagement gap.
-    try:
-        ttl_days = float(os.environ.get("ENGAGEMENT_REAP_DAYS", "") or 7)
-    except ValueError:
-        ttl_days = 7.0
-
-    def _last_turn(r):
-        try:
-            return float(r.get("last_user_turn_ts") or 0)
-        except (TypeError, ValueError):
-            return 0.0  # unparseable ts → treat as epoch (won't hide a stale one)
-
-    stale = []
-    if ttl_days > 0:
-        cutoff = time.time() - (ttl_days + 2) * 86400
-        stale = [str(r.get("id", "?"))[:8] for r in recs
-                 if r.get("status") in ("active", "idle")
-                 and _last_turn(r) < cutoff]
-    if bad:
-        _fail("E/engagements", f"active/idle without a direct chat: {bad}")
-    elif stale:
-        _fail("E/engagements",
-              f"active/idle older than reap TTL+2d — reap not running? {stale}")
-    else:
-        _ok("E/engagements", f"{len(recs)} records, well-formed")
-
-
 def main():
     for fn in (check_config_sync, check_delegates_tool, check_schema_valid,
-               check_sessions, check_engagements):
+               check_sessions):
         try:
             fn()
         except Exception as e:  # an auditor bug must not look like a prod fail

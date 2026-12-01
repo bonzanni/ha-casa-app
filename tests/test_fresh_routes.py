@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import json
 import types
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -63,18 +62,12 @@ async def test_message_key_names_the_receiving_bot():
     assert key == occurrence.message_key("telegram", CASA_BOT, str(CHAT), "55")
     assert key != occurrence.message_key("telegram", FINANCE_BOT, CHAT, 55)
     assert key.startswith("provider:")
-    assert (occurrence.engagement_key("telegram", CASA_BOT, "e1", 55)
-            != occurrence.engagement_key("telegram", FINANCE_BOT, "e1", 55))
-    assert (occurrence.engagement_key("telegram", CASA_BOT, "e1", 55)
-            == occurrence.message_key("telegram", CASA_BOT, "engagement:e1", 55))
 
 
 @pytest.mark.parametrize("bot", [CASA, None, True, 0, -1, "111", 111.0])
 async def test_a_route_value_never_becomes_a_memory_key(bot):
     with pytest.raises(AddressError):
         occurrence.message_key("telegram", bot, CHAT, 55)
-    with pytest.raises(AddressError):
-        occurrence.engagement_key("telegram", bot, "e1", 55)
 
 
 def _operator_item(key: str, text: str) -> capture.Event:
@@ -106,34 +99,6 @@ class _Endpoint:
 
     def _user_id_is_operator(self, user_id) -> bool:
         return user_id == OPERATOR
-
-
-@pytest.fixture
-def no_memory_specialist(monkeypatch):
-    """``finance`` keeps no memory, so the replies to his job are captured by
-    the operator-words seam."""
-    monkeypatch.setattr(tools_mod, "_agent_role_map", {
-        "assistant": SimpleNamespace(kind="resident"),
-        "finance": SimpleNamespace(kind="specialist",
-                                   memory=SimpleNamespace(token_budget=0)),
-    })
-
-
-async def test_job_replies_on_two_bots_are_two_events(
-        mem, no_memory_specialist):
-    from delegated_memory import capture_job_reply
-
-    job = SimpleNamespace(kind="specialist", id="a" * 32, role_or_type="finance")
-    for bot in (CASA_BOT, FINANCE_BOT):
-        capture_job_reply(channel=_Endpoint(bot), engagement=job, user_id=OPERATOR,
-                          user_name="Op", message_id=9, resident="assistant",
-                          text=f"job on {bot}")
-    rows = await captured_events(mem)
-    keys = {r["text"]: r["source_key"] for r in rows}
-    assert keys == {
-        f"job on {b}": occurrence.engagement_key("telegram", b, job.id, "9")
-        for b in (CASA_BOT, FINANCE_BOT)
-    }
 
 
 # --- the chat notes' keys -----------------------------------------------------

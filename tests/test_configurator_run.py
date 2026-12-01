@@ -115,8 +115,6 @@ async def test_the_image_owned_configurator_loads_with_its_guards():
             "commit_size_guard", "trigger_file_write_guard",
             "response_shape_write_guard", "resident_prompt_write_guard",
             "block_dangerous_bash"} <= policies
-    assert "mcp__casa-framework__emit_completion" not in cfg.tools.allowed
-    assert "mcp__casa-framework__query_engager" not in cfg.tools.allowed
     assert cfg.system_prompt.strip()
 
 
@@ -144,7 +142,7 @@ async def test_the_boot_role_map_holds_the_configurator_with_no_reload(monkeypat
     # init_tools adopts this map as the one delegate_to_agent resolves against
     for name in ("_channel_manager", "_bus", "_specialist_registry", "_mcp_registry",
                  "_agent_role_map", "_agent_registry", "_trigger_registry",
-                 "_engagement_registry", "_runtime", "_specialist_limiter",
+                 "_runtime", "_specialist_limiter",
                  "_specialist_telemetry", "_voice_job_route_cap"):
         monkeypatch.setattr(tools, name, getattr(tools, name))
     tools.init_tools(None, None, None, agent_role_map=boot_map)
@@ -865,7 +863,7 @@ async def test_install_tools_pause_the_ceiling(name, monkeypatch):
     clock = tools._CeilingClock(600.0)
     seen: list = []
     target = getattr(tools, name)
-    # the fence wrapper (tools._fence_wrapped) closes over the paused layer
+    # the paused layer reads its body off itself, so it is one of its own cells
     paused = next(c.cell_contents for c in target.handler.__closure__
                   if hasattr(c.cell_contents, "__wrapped__"))
 

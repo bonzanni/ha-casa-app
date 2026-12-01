@@ -76,18 +76,6 @@ async def test_only_an_operator_event_is_marked(mem, turn):
     assert _marks(mem) == []
 
 
-async def test_an_engagement_turn_marks_nothing(mem, turn):
-    key = occurrence.message_key("telegram", BOT, CHAT, "702")
-    _operator_event(mem, "no, it is Anna", key)
-    turn("private", **{agent_mod.MEMORY_OPENING_KEY: key})
-    token = tools.engagement_var.set(object())
-    try:
-        out = await _correct()
-    finally:
-        tools.engagement_var.reset(token)
-    assert out["status"] == "error" and _marks(mem) == []
-
-
 async def test_a_spooled_message_is_marked_once_the_drain_stores_it(
         mem, turn, monkeypatch):
     """His message went to the spool while the store was busy: the tool

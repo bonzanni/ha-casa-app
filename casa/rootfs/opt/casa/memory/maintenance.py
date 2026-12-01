@@ -276,7 +276,6 @@ class Counts:
     transcript_entries_deleted: int = 0
     staging_files_deleted: int = 0
     pointers_reset: int = 0
-    sessions_reset: int = 0
 
     def as_dict(self) -> dict:
         return dict(self.__dict__)
@@ -445,52 +444,7 @@ def wipe_loop(*, root: str, now: float | None = None,
         if handler is None:
             raise MaintenanceError(f"no wipe rule for {entry.name!r}")
         handler(root, entry, counts)
-    _reset_open_in_casa_sessions(root, counts)
     return counts
-
-
-#: The engagement registry's record file.
-ENGAGEMENTS_RECORD = "/data/engagements.json"
-
-
-def _reset_open_in_casa_sessions(root: str, counts: Counts) -> None:
-    """Every open in_casa engagement's session transcript is gone with the
-    transcript roots, so a resume of it cannot start. Each active or idle
-    in_casa record gets ``context_rebuild_pending``: its session is never
-    resumed (the driver refuses), so the job ends as one that could not be
-    resumed, and its record is kept.
-
-    The file is read strictly and never repaired: one that cannot be read or
-    parsed, or that holds a malformed row, is left byte for byte as it is and
-    nothing is marked. The marks are written back as the same parsed rows
-    with only that field added, atomically, so no record can be dropped."""
-    path = under(root, ENGAGEMENTS_RECORD)
-    try:
-        with open(path, "rb") as fh:
-            rows = json.loads(fh.read().decode("utf-8"))
-    except FileNotFoundError:
-        return
-    except (OSError, ValueError) as exc:
-        logger.warning("memory maintenance: %s not readable (%s); open "
-                       "in_casa engagements are not marked for a fresh "
-                       "session", path, exc)
-        return
-    if not isinstance(rows, list) or not all(
-            isinstance(r, dict) and isinstance(r.get("status"), str)
-            and isinstance(r.get("driver"), str) for r in rows):
-        logger.warning("memory maintenance: %s holds a malformed record; "
-                       "open in_casa engagements are not marked for a fresh "
-                       "session", path)
-        return
-    marked = 0
-    for row in rows:
-        if (row["status"] in ("active", "idle")
-                and row.get("context_rebuild_pending") is not True):
-            row["context_rebuild_pending"] = True
-            marked += 1
-    if marked:
-        atomic_io.atomic_write_json(path, rows, indent=2, mode=0o600)
-    counts.sessions_reset += marked
 
 
 def _real_subdirs(parent: str) -> Iterator[tuple[str, str]]:
@@ -584,9 +538,8 @@ def _remove(path: str) -> bool:
 
 
 def _expand(root: str, declared: str) -> list[str]:
-    """*declared* beneath *root*, each ``*`` standing for one engagement id.
-    From the first ``*`` on no symlink is followed: those directories belong
-    to an engagement."""
+    """*declared* beneath *root*, each ``*`` standing for one directory name.
+    From the first ``*`` on no symlink is followed."""
     parts = declared.strip("/").split("/")
     if "*" not in parts:
         return [under(root, declared)]
@@ -613,7 +566,7 @@ def _expand(root: str, declared: str) -> list[str]:
 
 def _staging_matches(root: str, pattern: str) -> list[str]:
     """Files matching a declared staging pattern (``*`` in the directory part
-    is an engagement id, in the name a wildcard)."""
+    is one directory name, in the name a wildcard)."""
     directory, name = os.path.split(pattern)
     out = []
     for d in _expand(root, directory):

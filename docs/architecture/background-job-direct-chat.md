@@ -63,7 +63,7 @@ way, and a file replying to a job's post reaches the job (INV-OWN-004, INV-OWN-0
 line, questions and plugin posts (newest last, unbounded while the job lives, and kept with the
 tombstone after it ends), `ui_posts` the ones carrying a keyboard (questions and parking
 lines; a stored `start` kind is skipped at load), and `questions` the asked questions by a random id. The channel files
-each post as it lands (`EngagementRegistry.record_job_post`, reached through `task_posts.record`
+each post as it lands (the registry's post filing, reached through `task_posts.record`
 from the post-landing seam for plugin posts, and called from the start-line and question
 posters), and the registry keeps an index
 from each post's address — the bot that posted it, the chat and the message id, since Telegram
@@ -74,7 +74,7 @@ pruned from the tombstone takes its posts out of both.
 
 **"Live" means live or pending-terminal.** A strict terminal transition commits in memory before
 its write and rolls back if the write fails. While that write is pending the record still
-counts as live (`EngagementRegistry.counts_as_live`) for filing and routing; a turn routed then
+counts as live (the registry's liveness check) for filing and routing; a turn routed then
 waits for the write to settle in the shared readiness step, and is delivered after a rollback or
 refused (and told) after a commit.
 
@@ -94,7 +94,7 @@ but landed); either copy answers while the job lives.
 has ended, a reply quoting one of its posts — its start line, a question, a plugin post, a post
 that landed after the end — goes to no other agent, a specialist-hosted job's plugin post
 included. The channel checks the ended index after the live route
-(`EngagementRegistry.ended_job_post_owner`), with the live route's
+(the registry's lookup of an ended job's post), with the live route's
 own checks — the authenticated operator who started the job, in its chat — and the message
 becomes the ordinary turn of that chat's own agent (the resident, in the resident's chat), whose reply note names the job's agent, its title, how it
 ended and when, as in "a message from
@@ -118,11 +118,9 @@ terminal record and gets "already finished".
 
 ## Contracts & invariants
 
-**INV-BGJOB-026**: A job's direct-chat posts — its start line, its questions and its plugin's delivered posts — are filed on its engagement record as they land, without a cap while the record counts as live, persisted, and indexed by address (bot, chat and message id) again at load; a record counts as live while active or idle and while its strict terminal write is pending; the write that settles the terminal transition stores the record's questions empty and keeps its posts, which then leave the live index for the ended-post index keyed by the same address — rebuilt at load from terminal job records, joined by any post of the job that lands after the end, and left by a record pruned from the tombstone.
-
 A reply to a post no record
 holds is the chat's own agent's turn with its reply note (INV-DESK-004). The reply's words are admitted as they typed them —
-what the completion gate counts and what memory keeps (INV-MEM-044) — and the turn the job
+what the completion gate counts and what memory keeps — and the turn the job
 receives carries Casa's `[replying to «…»]` line before them. It is written into the running
 session as it arrives, never held for a turn to end.
 
@@ -132,8 +130,6 @@ takes its reply) and the file path (`_file_address`).
 What it does not cover: a file without a caption, which is stored in the chat's agent's inbox and
 acknowledged and starts no turn, so no note is attached; and a reply to an ended job whose
 record the tombstone has pruned, which gets the note any reply would.
-
-**INV-BGJOB-013**: A specialist job's question is a filed post whose option buttons carry the engagement id, a random question id redrawn until the record holds no question with it, and the option's index, and whose Cancel button carries the engagement id; job buttons are matched before the generic callback parser; a tap is resolved against the record only — the operator whose job it is, a record that counts as live, a question id it holds and an option it has — and takes the inbound reservation before its first await, so a successful completion is refused from that instant; a question id the record does not hold delivers nothing and answers "This question is no longer active — reply in words".
 
 The payloads are `v1|job_q|<eid>|<qid>|<n>` (at most 53 bytes) and `v1|job_cancel|<eid>`
 (46 bytes), inside Telegram's 64-byte cap; one with a job prefix and any other shape answers
@@ -148,8 +144,6 @@ a completion's, say — is a cancellation like any other: its transition waits f
 cancels the job if it rolled back, and ends with nothing more if it committed. When the funnel's write rolls back, the record stays live, the
 button stays, and one line in reply to the tapped message says "The job could not be stopped
 just now — try again."; through `stop_work` the agent is told the same words.
-
-**INV-BGJOB-014**: Every in-process terminal winner retires the job's direct-chat keyboards — through the registry's terminal observer, which takes them off the record in one synchronous step before the record leaves the pending-terminal set, or, for a completion from inside a running turn, through that completion's finalize tail once the turn has ended or its bounded wait passed; a keyboard post that lands after the terminal write settled is retired by its filer; and at boot every terminal record still carrying keyboard posts has them retired once.
 
 ## Failure behavior
 
@@ -188,16 +182,7 @@ funnel (`tools._finalize_engagement`).
 
 **Source**
 - `casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel._route_task_reply`
-- `casa/rootfs/opt/casa/engagement_registry.py::EngagementRegistry.record_job_post`
-- `casa/rootfs/opt/casa/engagement_registry.py::EngagementRegistry.job_post_owner`
-- `casa/rootfs/opt/casa/engagement_registry.py::EngagementRegistry.ended_job_post_owner`
 - `casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel._quoted_task`
-- `casa/rootfs/opt/casa/engagement_registry.py::EngagementRegistry.counts_as_live`
-- `casa/rootfs/opt/casa/engagement_registry.py::EngagementRegistry.take_ui_posts`
-- `casa/rootfs/opt/casa/engagement_registry.py::EngagementRegistry.new_job_question`
-
-**Tests**
-- `tests/test_job_dm_posts_registry.py`
 
 **Related**
 - [`architecture/background-jobs.md`](../architecture/background-jobs.md)

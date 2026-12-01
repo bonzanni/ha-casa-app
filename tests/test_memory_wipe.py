@@ -15,7 +15,6 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
-import time
 
 import pytest
 
@@ -228,62 +227,7 @@ def test_a_killed_intent_write_leaves_staging_the_wipe_deletes(tmp_path):
     assert list(memdir.glob(".maintenance.json*")) == []
 
 
-# --- an open in_casa engagement after the wipe --------------------------------------
-
-async def _record_file(path):
-    from engagement_registry import EngagementRecord, EngagementRegistry
-    reg = EngagementRegistry(tombstone_path=str(path))
-    for eid, driver, status in (("e1" * 16, "in_casa", "active"),
-                                ("e2" * 16, "in_casa", "completed"),
-                                ("e3" * 16, "in_casa", "cancelled"),
-                                ("e4" * 16, "in_casa", "idle")):
-        reg._records[eid] = EngagementRecord(
-            id=eid, kind="executor", role_or_type="configurator",
-            driver=driver, status=status, started_at=0.0,
-            last_user_turn_ts=0.0,
-            completed_at=None if status == "active" else time.time(),
-            # e4 was persisted before its first session id was recorded
-            sdk_session_id=(w.SID if driver == "in_casa" and eid != "e4" * 16
-                            else None),
-            origin={}, task="Tidy the garden notes")
-    await reg._write_tombstone_locked(strict=True)
-
-
-async def test_the_wipe_marks_every_open_in_casa_record(tmp_path):
-    """The CLI cannot resume a session whose transcript the wipe deleted
-    (measured: "No conversation found", exit 1). The step marks every open
-    in_casa record — active or idle, with a session or persisted before its
-    first one — and never a terminal one."""
-    root, proc = tmp_path / "root", w.fake_proc(tmp_path)
-    record = w.under(root, "/data/engagements.json")
-    record.parent.mkdir(parents=True)
-    await _record_file(record)
-    w.write(w.under(root, f"/config/cc-home/.claude/projects/-cwd/{w.SID}.jsonl"),
-            "turns")
-    assert maintenance.write_wipe_intent(str(root)) == "written"
-    assert w.run_oneshot(root, proc).stdout.strip() == "done"
-    rows = {r["id"]: r for r in json.loads(record.read_text())}
-    assert sorted(i for i, r in rows.items() if r["context_rebuild_pending"]) == [
-        "e1" * 16, "e4" * 16]
-
-
-async def test_a_valid_record_file_keeps_every_record_and_field(tmp_path):
-    root, proc = tmp_path / "root", w.fake_proc(tmp_path)
-    record = w.under(root, "/data/engagements.json")
-    record.parent.mkdir(parents=True)
-    await _record_file(record)
-    before = json.loads(record.read_text())
-    assert maintenance.write_wipe_intent(str(root)) == "written"
-    assert w.run_oneshot(root, proc).stdout.strip() == "done"
-    after = json.loads(record.read_text())
-    marked = {r["id"] for r in after if r.get("context_rebuild_pending")}
-    assert marked == {"e1" * 16, "e4" * 16}
-    for row in after:
-        row["context_rebuild_pending"] = next(
-            b for b in before if b["id"] == row["id"])["context_rebuild_pending"]
-    assert after == before
-    assert (record.stat().st_mode & 0o777) == 0o600
-
+# --- a record file an older install left behind ------------------------------------
 
 @pytest.mark.parametrize("content", [
     b'[{"id": "e1", "task": "KEEP-{canary}"',                 # not JSON
@@ -293,9 +237,9 @@ async def test_a_valid_record_file_keeps_every_record_and_field(tmp_path):
     b'["\xff KEEP-{canary}"]',                                 # not UTF-8
 ])
 def test_an_unreadable_record_file_is_left_byte_identical(tmp_path, content):
-    """r4 S1 (both reviewers): the step never repairs the engagement record
-    file. One it cannot read strictly is left exactly as it is, nothing is
-    marked, and the wipe still completes."""
+    """The step never touches a record file an older install left under
+    ``/data``: whatever it holds is left exactly as it is, and the wipe still
+    completes."""
     root, proc = tmp_path / "root", w.fake_proc(tmp_path)
     canary = os.urandom(8).hex()
     data = content.replace(b"{canary}", canary.encode())

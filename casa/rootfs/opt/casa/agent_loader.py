@@ -1718,9 +1718,8 @@ def load_all_specialists(
         # tool ceiling existed can carry forbidden casa-framework grants in
         # its runtime.yaml. Strip them with a WARN (not boot-fatal: the
         # specialist keeps running minus the forbidden grants). The clamped
-        # cfg is what record-pinning and _build_specialist_options see, so
-        # every fresh launch inherits it; ALREADY-LIVE engagement records
-        # are covered by the dispatch-time ceiling in tools.py (layer 3).
+        # cfg is what _build_specialist_options sees, so every launch
+        # inherits it.
         from specialist_component import specialist_casa_tool_violations
         _violations = specialist_casa_tool_violations(cfg.tools.allowed)
         if _violations:

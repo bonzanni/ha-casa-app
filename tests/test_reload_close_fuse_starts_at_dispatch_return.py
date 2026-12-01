@@ -142,7 +142,6 @@ class _Harness:
             MagicMock(), decide=lambda *a, **k: None,
             origin_ctxvar=contextvars.ContextVar(f"origin-{name}", default=None),
             cid_ctxvar=contextvars.ContextVar(f"cid-{name}", default=None),
-            engagement_ctxvar=contextvars.ContextVar(f"eng-{name}", default=None),
             make_client=make_client,
             on_force_close=on_force_close,
         )

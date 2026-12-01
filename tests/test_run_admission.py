@@ -98,7 +98,7 @@ def wired(monkeypatch, tmp_path):
 def _call(words="download my latest RunPod invoice", chain=("assistant", "browser"),
           **extra):
     ident = GrantIdentity(operator_id=100, chat_id=42, enforcement_role="browser",
-                          artifact_id=ARTIFACT, engagement_id="", bot_id=CASA_BOT,
+                          artifact_id=ARTIFACT, bot_id=CASA_BOT,
                           delivery=TgAddress(CASA_BOT, 42))
     origin = {**ORIGIN, "user_text": words or "", "_handoff_chain": chain, **extra}
     if words is None:
@@ -181,7 +181,7 @@ async def test_status_is_readable_only_by_its_plugin_and_operator(wired):
     other = operator_calls.OperatorCall(
         client_id="c2", tool_use_id="t", tool_name="x", role="finance", plugin="bank",
         identity=GrantIdentity(operator_id=100, chat_id=42, enforcement_role="finance",
-                               artifact_id=ARTIFACT, engagement_id="", bot_id=CASA_BOT),
+                               artifact_id=ARTIFACT, bot_id=CASA_BOT),
         operator_words=None, chain=("assistant", "finance"), requester="assistant",
         turn_key="", binding_ref=None, origin={}, opened_at=0.0)
     assert run_admission.confirmation_status(other, out["confirmation_id"])[
@@ -191,7 +191,7 @@ async def test_status_is_readable_only_by_its_plugin_and_operator(wired):
     stranger = operator_calls.OperatorCall(
         client_id="c3", tool_use_id="t", tool_name="x", role="browser", plugin="browser",
         identity=GrantIdentity(operator_id=999, chat_id=999, enforcement_role="browser",
-                               artifact_id=ARTIFACT, engagement_id="", bot_id=CASA_BOT),
+                               artifact_id=ARTIFACT, bot_id=CASA_BOT),
         operator_words=None, chain=("assistant", "browser"), requester="assistant",
         turn_key="", binding_ref=None, origin={}, opened_at=0.0)
     seen = run_admission.confirmation_status(stranger, out["confirmation_id"])

@@ -31,9 +31,8 @@ MAX_SCOPED_NAME_BYTES = 72
 #     both reviewers); surfaced on the install consent DM.
 #   - send_media kept: the shipped finance specialist's reporting flow needs
 #     it; bounded by a code-owned per-context quota at dispatch (tools.py).
-# Enforced at three layers: HERE (install/upgrade/rollback restage, before
-# consent), agent_loader's load-time clamp (pre-existing installs), and the
-# dispatch-time ceiling in tools.py (already-live engagement records).
+# Enforced at two layers: HERE (install/upgrade/rollback restage, before
+# consent) and agent_loader's load-time clamp at start (pre-existing installs).
 SPECIALIST_CASA_TOOL_ALLOWLIST: frozenset[str] = frozenset({
     "ask_user",
     "search_memory", "browse_memory_day", "open_memory", "ack_event",

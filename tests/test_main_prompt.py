@@ -383,7 +383,7 @@ async def _warm_voice(agent) -> tuple[str, ManagedSdkClient]:
     key = build_scoped_session_key("voice", agent.config.role, "kitchen")
     client = ManagedSdkClient(
         None, origin_ctxvar=agent_mod.origin_var, cid_ctxvar=agent_mod.cid_var,
-        engagement_ctxvar=agent._engagement_var, make_client=StreamClient)
+        make_client=StreamClient)
     await client.open()
     agent._pool._entries[key] = client
     return key, client

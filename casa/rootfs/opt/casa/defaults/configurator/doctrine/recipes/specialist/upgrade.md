@@ -17,7 +17,7 @@ installed one: a different version, or a ref that has moved since the install, m
 upgrade, not a settings change — tell the operator and ask before going on. In step 3 put only the
 values that change in `config`: a setting you leave out keeps its current value. Secret names are
 not carried over, so list them in `secret_names_provided` again as the install did. Steps 2-6
-apply unchanged, step 3's open-conversation warning included.
+apply unchanged.
 
 ## Steps
 
@@ -49,17 +49,6 @@ apply unchanged, step 3's open-conversation warning included.
    receipt_id=..., config={...}, secret_names_provided=[...])` using the EXACT `root_digest` and
    `receipt_id` `specialist_install_inspect` returned. Omitting `receipt_id` (or passing a stale
    one) refuses with `kind: "receipt_required"`.
-   If `ok: false, kind: "open_conversations_unconfirmed"`: NOTHING changed — the specialist has
-   open conversations. Relay the result's `warning` to the operator VERBATIM (it lists each
-   conversation and says what happens to it) and ask whether to go ahead. Only on a yes, repeat
-   the same call with `acknowledged_conversations` set to the ids the result lists; on a no, stop
-   and tell the operator nothing changed — a declined warning voids those ids, so never re-pass
-   them without asking again. If a later result carries `opened_after_confirmation` (or
-   `opened_while_this_change_ran`), tell the operator about those conversations too, with the
-   result's `open_conversation_notice` verbatim.
-   Keep the acknowledged ids: the pending-configuration re-commit (step 4) and a re-run of a kept
-   upgrade (below) pass the same `acknowledged_conversations` again, so the operator is not asked
-   twice in this conversation.
    If `ok: false, kind: "upgrade_kept_new_version"`: the new version is kept on disk and this
    upgrade did not finish. Relay the result's `outcome` to the operator as written. When Casa
    found the new version running (a reload during the upgrade can load it), it says the upgrade
@@ -73,8 +62,7 @@ apply unchanged, step 3's open-conversation warning included.
    previous-version sentence yourself.
    Then do the finishing step the result names. One approval is one attempt, so re-running the
    upgrade needs a new one: ask with `specialist_install_request_approval` (the same values, as in
-   step 2) and stop; the run Casa starts after Approve re-runs the call (same arguments, same
-   `acknowledged_conversations`). When it says "restart Casa, then re-run the upgrade", call
+   step 2) and stop; the run Casa starts after Approve re-runs the call (same arguments). When it says "restart Casa, then re-run the upgrade", call
    `casa_restart_supervised` and end your run saying the update finishes after the restart: the
    operator taps Restart now when it suits him, then asks again (or the operator asks Ellen
    again), and that run asks for the approval again.

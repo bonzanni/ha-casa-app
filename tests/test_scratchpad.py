@@ -572,8 +572,6 @@ def test_every_creation_and_change_moves_the_stamp_and_nothing_else_does(tmp_pat
     store.put("k", ["p"])
     s4 = stamp()
     assert s4 > s3
-    store.bind("k", str(tmp_path / "k.pad"))
-    assert stamp() == s4, "binding a pad in memory sets only its path"
     assert store.apply("k", s4, ["q"])[1] is False
     s5 = stamp()
     assert s5 > s4
@@ -586,11 +584,6 @@ def test_every_creation_and_change_moves_the_stamp_and_nothing_else_does(tmp_pat
     store.register("d", "n")
     store.from_plugin("d", {"op": "write", "section": "x", "text": "y"})
     assert stamp("n") > s_seed
-    (tmp_path / "f.pad").write_text('["from file"]')
-    store.bind("f", str(tmp_path / "f.pad"))
-    store.bind("g", str(tmp_path / "g.pad"), brief=["b"])
-    assert stamp("g") > stamp("f") > stamp("n")
-    assert stamp("f") > stamp("n")
 
 
 def test_the_summary_names_at_most_ten_sections_and_counts_the_rest():

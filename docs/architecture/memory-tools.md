@@ -29,7 +29,7 @@ its own; a model calls a tool.
 
 **Every object a tool returns is checked against the reader's clearance, one by one.** The
 clearance is the one the turn path uses: the turn's stamped origin, or for an engagement's
-call the markers its own record carries (INV-MEM-045). A search hit and each of its window
+call the markers its own record carries. A search hit and each of its window
 neighbours are kept only when that clearance reads the event's tier, read from the store at
 the time of the search; a browse filters every event of its days the same way. Both filter
 **before** anything is paged or counted, so a page break, a page count or an event count

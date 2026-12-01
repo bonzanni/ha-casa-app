@@ -91,7 +91,7 @@ def wired(monkeypatch):
 
 def _call(plugin="browser", operator_id=100, client="c1", tu=None):
     ident = GrantIdentity(operator_id=operator_id, chat_id=42, enforcement_role="browser",
-                          artifact_id=ARTIFACT, engagement_id="", bot_id=CASA_BOT)
+                          artifact_id=ARTIFACT, bot_id=CASA_BOT)
     return operator_calls.CALLS.open(
         client_id=client, tool_use_id=tu or "tu-" + client, tool_name="x", role="browser",
         plugin=plugin, identity=ident, origin={**ORIGIN, "_operator_words": WORDS})
@@ -349,7 +349,7 @@ async def test_route_serves_only_the_in_flight_call(wired):
         client_id="c1", tool_use_id="tu-other", tool_name="x", role="browser",
         plugin="browser", identity=GrantIdentity(
             operator_id=100, chat_id=42, enforcement_role="browser",
-            artifact_id=ARTIFACT, engagement_id="", bot_id=CASA_BOT), origin=ORIGIN)
+            artifact_id=ARTIFACT, bot_id=CASA_BOT), origin=ORIGIN)
     assert await _post({"client": "c1", **body}) == {"error": "ambiguous_call"}
     assert await _post({**body}) == {"error": "bad_client"}
     assert await _post(["not", "an", "object"]) == {"error": "bad_json"}

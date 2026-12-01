@@ -99,7 +99,6 @@ async def test_uninstall_and_rollback_need_no_approval(env, monkeypatch):
         return True
     monkeypatch.setattr(tools_mod, "_bundle_reload_and_verify", _seq)
     monkeypatch.setattr(tools_mod, "_own_chat_hook", _nothing)
-    monkeypatch.setattr(tools_mod, "_open_specialist_engagements", lambda slug: [])
     monkeypatch.setattr(tools_mod, "_bound_persona", lambda slug: None)
     monkeypatch.setattr(specialist_bundle_journal, "complete", lambda p: None)
 

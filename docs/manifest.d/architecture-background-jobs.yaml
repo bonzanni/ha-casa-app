@@ -16,21 +16,11 @@
   when_changing: the 👍 on a job's request, its start line, what its end posts, ask_operator or a question's buttons, how a reply or a tap reaches a live job, where a reply to an ended job's post goes, the job posts an engagement record files, how an ended job's keyboards are retired, or a new surface that shows a job's activity
   covers:
     - casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel._route_task_reply
-    - casa/rootfs/opt/casa/engagement_registry.py::EngagementRegistry.record_job_post
-    - casa/rootfs/opt/casa/engagement_registry.py::EngagementRegistry.job_post_owner
-    - casa/rootfs/opt/casa/engagement_registry.py::EngagementRegistry.ended_job_post_owner
     - casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel._quoted_task
-    - casa/rootfs/opt/casa/engagement_registry.py::EngagementRegistry.counts_as_live
-    - casa/rootfs/opt/casa/engagement_registry.py::EngagementRegistry.take_ui_posts
-    - casa/rootfs/opt/casa/engagement_registry.py::EngagementRegistry.new_job_question
-  tests:
-    - tests/test_job_dm_posts_registry.py
+  tests: []
   related: [architecture/background-jobs.md, architecture/background-job-session.md, architecture/engagement-inbound-disclosure.md, architecture/background-job-quiet-runs.md, architecture/telegram.md, architecture/plugin-stop.md]
-  defines_invariants: [INV-BGJOB-026, INV-BGJOB-013, INV-BGJOB-014]
-  invariant_tests:
-    INV-BGJOB-026: [tests/test_job_dm_posts_registry.py::TestFilingAndIndex::test_a_live_jobs_post_is_filed_indexed_and_persisted, tests/test_job_dm_posts_registry.py::TestFilingAndIndex::test_posts_are_uncapped_while_the_job_lives, tests/test_job_dm_posts_registry.py::TestFilingAndIndex::test_the_index_is_rebuilt_from_live_records_at_load, tests/test_job_dm_posts_registry.py::TestFilingAndIndex::test_settling_the_terminal_transition_drops_posts_and_questions, tests/test_job_dm_posts_registry.py::TestPendingTerminalCountsAsLive::test_a_pending_record_routes_and_files_and_a_rollback_keeps_them, tests/test_job_dm_posts_registry.py::TestEndedJobPosts::test_settlement_moves_the_posts_to_the_ended_index_and_a_reload_keeps_them, tests/test_job_dm_posts_registry.py::TestEndedJobPosts::test_a_post_landing_after_the_end_is_kept_as_the_ended_jobs, tests/test_job_dm_posts_registry.py::TestEndedJobPosts::test_a_pending_terminal_record_is_live_not_ended, tests/test_job_dm_posts_registry.py::TestEndedJobPosts::test_a_direct_mutators_unsettled_end_is_ended_in_its_own_chat_only, tests/test_job_dm_posts_registry.py::TestEndedJobPosts::test_a_record_aged_out_of_the_tombstone_leaves_the_index]
-    INV-BGJOB-013: [tests/test_job_dm_posts_registry.py::TestKeyboardsAndQuestions::test_a_question_id_is_redrawn_until_free]
-    INV-BGJOB-014: [tests/test_job_dm_posts_registry.py::TestPendingTerminalCountsAsLive::test_a_post_filed_while_pending_is_among_the_keyboards_the_end_takes]
+  defines_invariants: []
+  invariant_tests: {}
 
 - doc: architecture/background-job-session.md
   summary: How a running background job's session works — the brief and every later write from one writer, the reader and the CLI's take-up echo, continuing, nudging and parking at a turn end, the one state a job is read as and the line a silent job draws, the one resume after a CLI death or a restart, auto-compaction and the job header, and the cost shown to the operator.
@@ -53,8 +43,7 @@
 - doc: architecture/background-job-occupancy.md
   summary: How many plugin-declared background jobs may be live or starting at once — one per installed plugin and one per plugin manifest name, whichever host kind runs it — and the claim that covers a start before its record exists.
   when_changing: how many jobs of one plugin may be live or starting at once, the job_busy refusal, or the claim that covers a job start before its record exists
-  covers:
-    - casa/rootfs/opt/casa/engagement_registry.py::EngagementRegistry.job_occupants
+  covers: []
   tests: []
   related: [architecture/background-jobs.md, architecture/delegation.md, architecture/job-triggers.md]
   defines_invariants: []
@@ -63,11 +52,8 @@
 - doc: architecture/background-job-quiet-runs.md
   summary: A plugin job declaring quietWhenScheduled — a run its schedule started posts nothing in the direct chat and is told nowhere when it completes unless it asked the operator something or was answered, while its plugin's delivered slots still reach the operator.
   when_changing: the quietWhenScheduled job option, what a quiet run posts, how its end is told, or how interacting with it ends its quietness
-  covers:
-    - casa/rootfs/opt/casa/engagement_registry.py::EngagementRegistry.promote_from_quiet
-  tests:
-    - tests/test_job_dm_posts_registry.py
+  covers: []
+  tests: []
   related: [architecture/background-jobs.md, architecture/job-triggers.md, architecture/plugin-delivered-slots.md, architecture/engagement-finalization.md]
-  defines_invariants: [INV-BGJOB-015]
-  invariant_tests:
-    INV-BGJOB-015: [tests/test_job_dm_posts_registry.py::TestQuietPromotion::test_a_failed_write_rolls_the_stamp_back_and_refuses]
+  defines_invariants: []
+  invariant_tests: {}

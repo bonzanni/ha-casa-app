@@ -58,14 +58,6 @@ def message_key(channel: str, bot: int, chat, provider_message_id) -> str:
     return f"{PROVIDER}:{_digest(channel, _bot(bot), chat, provider_message_id)}"
 
 
-def engagement_key(channel: str, bot: int, engagement_id: str,
-                   provider_message_id) -> str:
-    """The key of an operator message handed to an engagement, received by
-    *bot*: one key per message, whichever seam captures it."""
-    return message_key(channel, bot, f"engagement:{engagement_id}",
-                       provider_message_id)
-
-
 def post_key(channel: str, chat: str, owner: str, tool_use_id: str,
              slot: str) -> str:
     """The key of Casa's line for one post Casa delivered for a specialist."""

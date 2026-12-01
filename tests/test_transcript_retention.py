@@ -1,19 +1,15 @@
-"""Transcript retention (INV-MEM-031, INV-ENG-027; §14 test 14).
+"""Transcript retention (INV-MEM-031; §14 test 14).
 
 Once every run in it is confirmed, a transcript is deleted
 ``TRANSCRIPT_RETENTION_DAYS`` (30) after its session can no longer resume —
-never fewer: a resident session past its freshness window, an engagement's
-from its durable terminal record. That holds for a transcript no run
-registered in too. Every deleter asks the run-confirmation gate at the
+never fewer: a resident session past its freshness window. That holds for a
+transcript no run registered in too. Every deleter asks the run-confirmation gate at the
 delete. Real transcript files, real SQLite, the real deleters.
 """
 from __future__ import annotations
 
 import asyncio
-import time
 import uuid
-from pathlib import Path
-from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -93,141 +89,6 @@ async def test_a_transcript_with_no_registered_run_follows_retention(env, tmp_pa
     assert path.exists()
     await _sweep(tmp_path, sid, "voice", keep + timedelta(hours=1), now)
     assert not path.exists()
-
-
-async def test_an_engagement_transcript_lives_its_retention_after_its_terminal_record(
-        env, tmp_path, monkeypatch):
-    """Counted from the durable terminal record's ``completed_at``; an
-    unconfirmed run naming the session keeps it past that; a confirmed one
-    does not."""
-    from engagement_registry import EngagementRegistry
-    from engagement_transcript_reaper import reap_engagement_transcripts
-    from test_engagement_transcript_reaper import _specialists
-    from types import SimpleNamespace
-
-    cwd = str(tmp_path / "agent-home" / "researcher")
-    _specialists(monkeypatch, researcher=SimpleNamespace(role="researcher", cwd=cwd))
-    reg = EngagementRegistry(tombstone_path=str(tmp_path / "e.json"))
-    rec = await reg.create(kind="specialist", role_or_type="researcher",
-                           driver="in_casa", task="t", origin={})
-    sid = str(uuid.uuid4())
-    await reg.persist_session_id(rec.id, sid)
-    done = time.time()
-    await reg.mark_completed(rec.id, done)
-    path = write_transcript(cwd, sid)
-    days = transcript_runs.retention_days()
-
-    await reap_engagement_transcripts(reg, now=done + days * 86400 - 3600)
-    assert path.exists()
-    run = transcript_runs.register(env, kind="engagement", role="researcher",
-                                   directory=cwd, session_id=sid)
-    await reap_engagement_transcripts(reg, now=done + days * 86400 + 3600)
-    assert path.exists()
-    transcript_runs.confirm(env, run)
-    await reap_engagement_transcripts(reg, now=done + days * 86400 + 3600)
-    assert not path.exists() and rows(env) == []
-
-
-async def _terminal_engagement(tmp_path, monkeypatch, *, cwd, days_ago):
-    from engagement_registry import EngagementRegistry
-    from test_engagement_transcript_reaper import _specialists
-
-    _specialists(monkeypatch, researcher=SimpleNamespace(role="researcher",
-                                                          cwd=cwd))
-    path = str(tmp_path / "e.json")
-    reg = EngagementRegistry(tombstone_path=path)
-    rec = await reg.create(kind="specialist", role_or_type="researcher",
-                           driver="in_casa", task="t", origin={})
-    sid = str(uuid.uuid4())
-    await reg.persist_session_id(rec.id, sid)
-    done = time.time() - days_ago * 86400
-    await reg.mark_completed(rec.id, done)
-    return reg, rec, sid, done, path
-
-
-async def _reloaded(path):
-    from engagement_registry import EngagementRegistry
-    reg = EngagementRegistry(tombstone_path=path)
-    await reg.load()
-    return reg
-
-
-async def _rewrite(reg) -> None:
-    """Any write re-runs the tombstone's expiry over every record (startup
-    reconciliation, a new engagement)."""
-    await reg.create(kind="specialist", role_or_type="researcher",
-                     driver="in_casa", task="later", origin={})
-
-
-def _on_disk(path, rec_id) -> bool:
-    import json
-    return any(r["id"] == rec_id for r in json.loads(Path(path).read_text()))
-
-
-async def test_a_tombstone_waits_for_its_transcripts_across_downtime(
-        env, tmp_path, monkeypatch):
-    """Swept at day 29 (inside retention), Casa is down until day 33; at
-    restart a write runs the tombstone expiry before the reaper's first
-    pass. The record survives it, the reaper then deletes the transcript and
-    marks the record reaped, and only then does the tombstone age out. Red
-    case: a tombstone aged out at a fixed margin past retention, which
-    strands the transcript for good."""
-    from engagement_transcript_reaper import reap_engagement_transcripts
-
-    cwd = str(tmp_path / "agent-home" / "researcher")
-    reg, rec, sid, done, path = await _terminal_engagement(
-        tmp_path, monkeypatch, cwd=cwd, days_ago=33)
-    transcript = write_transcript(cwd, sid)
-    await reap_engagement_transcripts(reg, now=done + 29 * 86400)
-    assert transcript.exists()
-
-    restarted = await _reloaded(path)            # day 33, after downtime
-    await _rewrite(restarted)
-    assert _on_disk(path, rec.id)
-    await reap_engagement_transcripts(restarted)
-    assert not transcript.exists()
-    assert restarted.get(rec.id).transcripts_reaped is True
-    await _rewrite(restarted)
-    assert not _on_disk(path, rec.id)
-
-
-async def test_a_held_transcript_keeps_its_tombstone_until_it_goes(
-        env, tmp_path, monkeypatch):
-    from engagement_transcript_reaper import reap_engagement_transcripts
-
-    cwd = str(tmp_path / "agent-home" / "researcher")
-    reg, rec, sid, _done, path = await _terminal_engagement(
-        tmp_path, monkeypatch, cwd=cwd, days_ago=40)
-    transcript = write_transcript(cwd, sid)
-    run = transcript_runs.register(env, kind="engagement", role="researcher",
-                                   directory=cwd)
-    await reap_engagement_transcripts(reg)
-    await _rewrite(reg)
-    assert transcript.exists() and _on_disk(path, rec.id)
-    transcript_runs.confirm(env, run)
-    await reap_engagement_transcripts(reg)
-    await _rewrite(reg)
-    assert not transcript.exists() and not _on_disk(path, rec.id)
-
-
-@pytest.mark.parametrize("case", ["folder_gone", "uninstalled"])
-async def test_a_record_with_nothing_to_reap_still_ages_out(
-        env, tmp_path, monkeypatch, case):
-    """A record whose folder is already gone, or whose specialist is
-    uninstalled with no launch cwd recorded, has nothing the reaper could
-    ever delete: it is marked reaped and its tombstone ages out."""
-    from engagement_transcript_reaper import reap_engagement_transcripts
-    from test_engagement_transcript_reaper import _specialists
-
-    cwd = str(tmp_path / "agent-home" / "researcher")
-    reg, rec, _sid, _done, path = await _terminal_engagement(
-        tmp_path, monkeypatch, cwd=cwd, days_ago=40)
-    if case == "uninstalled":
-        _specialists(monkeypatch)
-    await reap_engagement_transcripts(reg)
-    assert reg.get(rec.id).transcripts_reaped is True
-    await _rewrite(reg)
-    assert not _on_disk(path, rec.id)
 
 
 @pytest.mark.parametrize("raw,days", [("", 30), ("x", 30), ("0", 30),

@@ -61,7 +61,7 @@ the channel does not know the engagement, and so no seam tells it, is the card c
 that the agent couldn't be reached to do it and to ask again — never to retry in chat — because
 that grant can serve no other caller. An
 engagement that ends before the tap takes its unanswered
-challenges with it (INV-PLUG-033).
+challenges with it.
 [`architecture/engagement-completion-gate.md`](engagement-completion-gate.md) owns the
 reservation's lifetime. A non-authorizable engagement record still denies, fail-closed,
 before any grant lookup: authorizable means an active record whose origin names the
@@ -196,8 +196,6 @@ configured operator, so protected tools are denied for every sender — delibera
 announced by a warning at channel construction. Sender identity itself is Telegram's authentication of its user ids,
 not an additional Casa-side proof.
 
-**INV-PLUG-033**: An engagement that reaches a terminal state in this process leaves no answerable authorization challenge bound to it — its unanswered challenges are withdrawn.
-
 Enforced by the registry's terminal observer (see
 [`engagement-finalization.md`](engagement-finalization.md)): whichever path wins the
 terminal transition — completion, cancellation, error — the tools layer calls
@@ -254,7 +252,7 @@ reuses an approval challenge to the operator. The retry must present identical c
 arguments — a changed argument is a different grant.
 
 **The engagement that raised a challenge ends before the tap.** The challenge is withdrawn
-and its keyboard says so (INV-PLUG-033); nothing is resumed.
+and its keyboard says so; nothing is resumed.
 
 **A card held for the turn's reply cannot be shown.** When the request was not answered and
 was not cancelled because Casa is stopping, Casa tries once to send one line asking the operator to ask again (a

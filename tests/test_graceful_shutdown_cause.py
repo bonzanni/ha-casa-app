@@ -731,8 +731,7 @@ async def test_the_prelaunch_bail_terminalizes_its_own_row_during_a_stop(
     tm.init_tools(
         channel_manager=MagicMock(), bus=MagicMock(),
         specialist_registry=specialists, mcp_registry=MagicMock(),
-        trigger_registry=MagicMock(), engagement_registry=MagicMock(),
-        agent_role_map={
+        trigger_registry=MagicMock(),        agent_role_map={
             "assistant": cfg("assistant", delegates=("researcher",)),
             "researcher": cfg("researcher"),
         },

@@ -316,17 +316,6 @@ class TestProvenanceGate:
         assert payload["kind"] == "unsupported_origin"
         assert ch.calls == []
 
-    async def test_dm_engagement_rejected(self, monkeypatch, _fresh_broker):
-        import tools as tools_mod
-        etok = tools_mod.engagement_var.set(types.SimpleNamespace(id="eng-1"))
-        try:
-            _res, payload, ch = await _ask(monkeypatch)
-        finally:
-            tools_mod.engagement_var.reset(etok)
-        assert payload["status"] == "error"
-        assert payload["kind"] == "unsupported_origin"
-        assert ch.calls == []
-
     async def test_other_transport_rejected_wrong_channel(self, monkeypatch, _fresh_broker):
         _res, payload, ch = await _ask(
             monkeypatch, origin_overrides={"channel": "voice", "source": "voice"},

@@ -156,11 +156,9 @@ class _Origin:
 
     def __enter__(self):
         self._o = agent_mod.origin_var.set(self.origin)
-        self._e = tools_mod.engagement_var.set(None)
 
     def __exit__(self, *exc):
         agent_mod.origin_var.reset(self._o)
-        tools_mod.engagement_var.reset(self._e)
 
 
 @pytest.fixture
@@ -418,7 +416,7 @@ async def test_casas_own_question_records_its_agent_and_where_it_was_delivered(
 @pytest.mark.asyncio
 async def test_run_admission_with_no_delivery_posts_nothing(world):
     ident = GrantIdentity(operator_id=OPERATOR, bot_id=CASA_BOT, chat_id=OPERATOR,
-                          enforcement_role="finance", artifact_id=ARTIFACT, engagement_id="",
+                          enforcement_role="finance", artifact_id=ARTIFACT,
                           delivery=None)
     call = operator_calls.CALLS.open(client_id="c1", tool_use_id="tu", tool_name=RUNS,
                                      role="finance", plugin=PLUGIN, identity=ident,

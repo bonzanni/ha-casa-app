@@ -34,7 +34,7 @@ def test_switches_are_applied_after_the_stores_and_tools_and_before_any_bot_or_w
     assert len(calls["_apply_own_chat_switches"]) == 1
     (switch,) = calls["_apply_own_chat_switches"]
 
-    for earlier in ("engagement_registry.load", "init_tools"):
+    for earlier in ("init_tools",):
         assert calls.get(earlier), f"{earlier} not found in main()"
         assert switch > max(calls[earlier]), f"switch applied before {earlier}"
 

@@ -40,19 +40,10 @@ class Source(str, enum.Enum):
     DELEGATED_REQUEST = "delegated_request"
     #: A delegated run's answer, captured when the run completes.
     DELEGATED_ANSWER = "delegated_answer"
-    #: An operator message handed to a job.
-    ENGAGEMENT_TURN = "engagement_turn"
-    #: One text-bearing message a specialist writes in its job.
-    ENGAGEMENT_ANSWER = "engagement_answer"
     #: Casa's own line that a specialist posted to the operator's chat, kept
     #: only for a specialist that keeps no memory (INV-MEM-040): its post is
     #: kept out, so the line is all memory learns of it.
     SPECIALIST_POST = "specialist_post"
-    #: The operator's own words replying to a job's post, when the job is a
-    #: specialist's that keeps no memory (INV-MEM-044): his message, never the
-    #: specialist's. The value is stored as the item's admitting rule, so it
-    #: keeps the name it was first stored under.
-    JOB_REPLY = "topic_message"
     #: Casa's own line for how a change of an agent's own chat that the
     #: resident started turned out (set up, moved, or held back): the cards
     #: and taps that finish it are not the resident's turns.
@@ -88,9 +79,7 @@ def admit(
         if not role_writes_memory or stored_call or answer_incomplete:
             return None
         return "delegated_answer"
-    if source in (Source.ENGAGEMENT_TURN, Source.ENGAGEMENT_ANSWER):
-        return source.value if role_writes_memory else None
-    if source in (Source.SPECIALIST_POST, Source.JOB_REPLY):
+    if source is Source.SPECIALIST_POST:
         return None if role_writes_memory else source.value
     if source is Source.OWN_CHAT_LINE:
         return source.value

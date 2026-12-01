@@ -58,10 +58,8 @@ class TestInteractiveModeRetired:
     what to do instead, and nothing is launched."""
 
     def _wire(self, tmp_path):
-        from engagement_registry import EngagementRegistry
         from tools import init_tools
 
-        reg = EngagementRegistry(tombstone_path=str(tmp_path / "e.json"))
         tch = MagicMock()
         cm = MagicMock(); cm.get.return_value = tch
         specialist_reg = MagicMock()
@@ -69,11 +67,10 @@ class TestInteractiveModeRetired:
         init_tools(
             channel_manager=cm, bus=MagicMock(),
             specialist_registry=specialist_reg, mcp_registry=MagicMock(),
-            trigger_registry=MagicMock(), engagement_registry=reg,
+            trigger_registry=MagicMock(),
             agent_role_map={"assistant": _make_assistant_cfg(),
                             "finance": _make_alex_cfg()},
         )
-        return reg
 
     @pytest.mark.parametrize("channel", ["telegram", "voice"])
     async def test_an_interactive_delegation_is_refused_and_names_the_alternative(
@@ -83,7 +80,7 @@ class TestInteractiveModeRetired:
         import agent as agent_mod
         import tools
 
-        reg = self._wire(tmp_path)
+        self._wire(tmp_path)
         token = agent_mod.origin_var.set({
             "role": "assistant", "channel": channel,
             "chat_id": "c1", "cid": "x", "user_text": "let me talk to Alex",
@@ -105,8 +102,7 @@ class TestInteractiveModeRetired:
         assert "mode='sync'" in payload["message"]
         assert "in your own words" in payload["message"]
         assert "writing to you" in payload["message"]
-        # nothing launched, nothing silently coerced into another mode
-        assert reg.active_and_idle() == []
+        # nothing silently coerced into another mode
         assert not [r for r in caplog.records if "unrecognised mode" in r.getMessage()]
 
     async def test_the_schema_lets_a_stale_call_reach_the_refusal(self):

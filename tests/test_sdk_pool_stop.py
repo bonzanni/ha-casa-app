@@ -21,7 +21,6 @@ from sdk_messages import _mk_assistant
 # Contextvars for testing
 test_origin: ContextVar = ContextVar("test_origin", default=None)
 test_cid: ContextVar = ContextVar("test_cid", default="-")
-test_engagement: ContextVar = ContextVar("test_engagement", default=None)
 
 
 def _mk_result(sid, *, is_error=False, result="", subtype="success"):
@@ -102,7 +101,6 @@ def _entry():
     return ManagedSdkClient(
         object(),
         origin_ctxvar=test_origin, cid_ctxvar=test_cid,
-        engagement_ctxvar=test_engagement,
         make_client=StoppableClient,
     )
 
@@ -144,7 +142,6 @@ async def mk_pool():
         pool = SdkClientPool(
             FakeRegistry(), decide=_decide_new,
             origin_ctxvar=test_origin, cid_ctxvar=test_cid,
-            engagement_ctxvar=test_engagement,
             make_client=lambda _options: queue.pop(0),
         )
         pools.append(pool)

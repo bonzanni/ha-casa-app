@@ -80,7 +80,7 @@ from sensitivity import clearance_for_origin
 from personality_types import SpeakerProvenance
 from speaker_provenance import UserProvenance, provenance_from_mapping
 from provenance import (
-    ANSWERED_BY_OPERATOR, ROUTING_KEYS, carry_route, route_context,
+    ROUTING_KEYS, carry_route, route_context,
     strict_positive_id,
 )
 from session_gate import session_write_gate
@@ -189,7 +189,6 @@ origin_var: ContextVar[dict | None] = ContextVar("origin_var", default=None)
 #                                plugin-erase dispatch, the artifact the tap
 #                                named, and the erase run it belongs to
 #   _webhook_deliver           — #1142 the webhook route's `deliver` enum
-#   _answered_by_operator      — #1277 the operator answered this scheduled ask
 #: The origin key holding the occurrence key of the operator message a turn
 #: opened with (set in code once its capture is durable, never copied from a
 #: message's context); ``correct_memory`` marks that message.
@@ -208,8 +207,6 @@ COPIED_CONTEXT_MARKERS = (
     # #1142: the route's `deliver` enum, stamped at /webhook/{name} ingress.
     # Gates read it through ``TurnScope.delivers_to_operator``.
     "_webhook_deliver",
-    # #1277: stamped by the scheduled-ask continuation for the operator's answer.
-    ANSWERED_BY_OPERATOR,
     # Browser executor §5.5: the operator's own typed words (Telegram
     # ingress); read by handoff.operator_words, and by
     # TelegramChannel._reply_parameters to check a reply's quote.
@@ -1543,13 +1540,8 @@ class Agent:
         # conversation per channel_key, reconciled against the SessionRegistry
         # (the registry stays authoritative — the pool derives the resume
         # decision from a fresh read INSIDE turn() via ``_resume_decision``).
-        # ``engagement_var`` is imported LAZILY here to avoid the tools↔agent
-        # circular import (tools imports agent only inside functions); resident
-        # turns never run inside an engagement binding, so open() asserts it is
-        # None. The reset listener gives the pool a chance to close (flush) a
+        # The reset listener gives the pool a chance to close (flush) a
         # key's warm subprocess when the registry is explicitly reset (AR-4).
-        from tools import engagement_var as _engagement_var
-        self._engagement_var = _engagement_var
         self._pool = SdkClientPool(
             session_registry,
             # A2: bind THIS agent's role into the resume decision — a role
@@ -1566,7 +1558,6 @@ class Agent:
                 prompt_surface_digest=_armed_surface_digest(),
             ),
             origin_ctxvar=origin_var, cid_ctxvar=cid_var,
-            engagement_ctxvar=_engagement_var,
         )
         self._unsub_reset = session_registry.add_reset_listener(
             lambda key: self._pool.close_key(key, reset=True),
@@ -2301,26 +2292,18 @@ class Agent:
             # branch. A replayed DELEGATION whose row retained its answer now
             # carries it and takes the ordinary success branch below; what
             # still arrives here is a delegation row that retained none (a
-            # legacy row, an orphan conversion) and every replayed ENGAGEMENT
-            # outcome, whose producer carries no answer at all. So the branch
-            # stays, and only its delegation-specific promise had to go.
+            # legacy row, an orphan conversion). So the branch stays, and only
+            # its delegation-specific promise had to go.
             #
-            # #766: the wording is timing- and storage-NEUTRAL because there is
-            # now a second producer. A delegation row is converted at boot and
-            # really did finish during the restart; an ENGAGEMENT outcome may
-            # have finished long before it, and its summary may well still
-            # stand where it was told — so "completed during a Casa restart" and
-            # "the answer itself is gone" were both false on that arm, and told
-            # the operator something untrue about durable state. What is true of
-            # both producers is only that this NOTICE does not carry the answer.
+            # #766: the wording is timing- and storage-NEUTRAL: it says only
+            # that this NOTICE does not carry the answer.
             #
-            # #1084/#1087: the replay statement is added only on a flagged
-            # notice, which only the two BOOT replays build — the delegation
-            # replay and the engagement replay, each of an outcome still owed
-            # when the boot began. It says the outcome was reached before a
-            # Casa restart, never that it finished DURING one, and makes no
-            # claim about what was stored, so the neutrality above holds on
-            # both. A live notice is never flagged.
+            # #1084: the replay statement is added only on a flagged notice,
+            # which only the BOOT replay of a delegation builds, of an outcome
+            # still owed when the boot began. It says the outcome was reached
+            # before a Casa restart, never that it finished DURING one, and
+            # makes no claim about what was stored. A live notice is never
+            # flagged.
             body = (
                 f"[System notification: your delegation to {complete.agent} "
                 f"(id {short_id}) finished, and this recovery notice does not "
@@ -2489,8 +2472,7 @@ class Agent:
             # no provenance to read at all. Stored as a LIVE object (never a
             # mapping) because origin_var is an in-process ContextVar — exactly
             # like the _voice_handoff_reservation object carried below. It is
-            # NEVER persisted: engagement tombstones strip it (see
-            # engagement_registry._persistable_origin).
+            # NEVER persisted.
             "speaker_provenance": self.config.speaker_provenance,
             # #1038: the turn's output scope, a LIVE object exactly like
             # ``speaker_provenance`` above — read by tool handlers (via
@@ -3006,7 +2988,7 @@ class Agent:
                         **(options.env or {}), **brief_cache_env()})
                 client = ManagedSdkClient(
                     options, origin_ctxvar=origin_var,
-                    cid_ctxvar=cid_var, engagement_ctxvar=self._engagement_var,
+                    cid_ctxvar=cid_var,
                 )
                 try:
                     await client.open()
@@ -3520,7 +3502,7 @@ class Agent:
             turn_state.setdefault("states", []).append(state)
             client = ManagedSdkClient(
                 options, origin_ctxvar=origin_var,
-                cid_ctxvar=cid_var, engagement_ctxvar=self._engagement_var)
+                cid_ctxvar=cid_var)
             try:
                 await client.open()
                 async with client.lock:

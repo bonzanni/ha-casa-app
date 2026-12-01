@@ -86,8 +86,7 @@ def _init_tools_for_voice():
     tm.init_tools(
         channel_manager=MagicMock(), bus=MagicMock(),
         specialist_registry=reg, mcp_registry=MagicMock(),
-        trigger_registry=MagicMock(), engagement_registry=MagicMock(),
-        agent_role_map={
+        trigger_registry=MagicMock(),        agent_role_map={
             "assistant": _cfg("assistant", delegates=("finance",)),
             "finance": _cfg("finance"),
         },
@@ -326,8 +325,7 @@ class TestConciergeVoiceHandoffPolicy:
         tm.init_tools(
             channel_manager=MagicMock(), bus=MagicMock(),
             specialist_registry=reg, mcp_registry=MagicMock(),
-            trigger_registry=MagicMock(), engagement_registry=MagicMock(),
-            agent_role_map={
+            trigger_registry=MagicMock(),            agent_role_map={
                 "concierge": _cfg("concierge", delegates=("finance",)),
                 "finance": _cfg("finance"),
             },
@@ -373,8 +371,7 @@ class TestConciergeVoiceHandoffPolicy:
         tm.init_tools(
             channel_manager=MagicMock(), bus=MagicMock(),
             specialist_registry=reg, mcp_registry=MagicMock(),
-            trigger_registry=MagicMock(), engagement_registry=MagicMock(),
-            agent_role_map={
+            trigger_registry=MagicMock(),            agent_role_map={
                 "concierge": _cfg("concierge", delegates=("finance",)),
                 "finance": _cfg("finance"),
             },
@@ -443,8 +440,7 @@ class TestConciergeVoiceHandoffPolicy:
         tm.init_tools(
             channel_manager=MagicMock(), bus=MagicMock(),
             specialist_registry=reg, mcp_registry=MagicMock(),
-            trigger_registry=MagicMock(), engagement_registry=MagicMock(),
-            agent_role_map={"concierge": concierge, "finance": finance},
+            trigger_registry=MagicMock(),            agent_role_map={"concierge": concierge, "finance": finance},
         )
         reservation = _Reservation()
         prelaunch_modes: list[str] = []
@@ -501,8 +497,7 @@ class TestConciergeVoiceHandoffPolicy:
         tm.init_tools(
             channel_manager=MagicMock(), bus=MagicMock(),
             specialist_registry=reg, mcp_registry=MagicMock(),
-            trigger_registry=MagicMock(), engagement_registry=MagicMock(),
-            agent_role_map={
+            trigger_registry=MagicMock(),            agent_role_map={
                 "concierge": _cfg("concierge", delegates=("finance",)),
                 "finance": _cfg("finance"),
             },
@@ -543,8 +538,7 @@ class TestConciergeVoiceHandoffPolicy:
         tm.init_tools(
             channel_manager=MagicMock(), bus=MagicMock(),
             specialist_registry=reg, mcp_registry=MagicMock(),
-            trigger_registry=MagicMock(), engagement_registry=MagicMock(),
-            agent_role_map={
+            trigger_registry=MagicMock(),            agent_role_map={
                 "concierge": _cfg("concierge", delegates=("finance",)),
                 "finance": _cfg("finance"),
             },
@@ -595,8 +589,7 @@ class TestConciergeVoiceHandoffPolicy:
         tm.init_tools(
             channel_manager=MagicMock(), bus=MagicMock(),
             specialist_registry=reg, mcp_registry=MagicMock(),
-            trigger_registry=MagicMock(), engagement_registry=MagicMock(),
-            agent_role_map={
+            trigger_registry=MagicMock(),            agent_role_map={
                 "concierge": _cfg("concierge", delegates=("finance",)),
                 "finance": _cfg("finance"),
             },
@@ -643,8 +636,7 @@ class TestConciergeVoiceHandoffPolicy:
         tm.init_tools(
             channel_manager=MagicMock(), bus=MagicMock(),
             specialist_registry=reg, mcp_registry=MagicMock(),
-            trigger_registry=MagicMock(), engagement_registry=MagicMock(),
-            agent_role_map={
+            trigger_registry=MagicMock(),            agent_role_map={
                 role: _cfg(role, delegates=("finance",)), "finance": _cfg("finance"),
             },
         )
@@ -687,8 +679,7 @@ class TestConciergeVoiceHandoffPolicy:
         tm.init_tools(
             channel_manager=MagicMock(), bus=MagicMock(),
             specialist_registry=reg, mcp_registry=MagicMock(),
-            trigger_registry=MagicMock(), engagement_registry=MagicMock(),
-            agent_role_map={
+            trigger_registry=MagicMock(),            agent_role_map={
                 "concierge": _cfg("concierge", delegates=("finance",)),
                 "finance": _cfg("finance"),
             },

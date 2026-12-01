@@ -1219,7 +1219,6 @@ SPLIT_LEADS = {
 AB_CD_SPLIT_LEADS = {
     "doctrine/invariants.md": [
         "| `INV-AGENT-001` | A role claimed by both a resident and a specialist is refused",
-        "| `INV-BGJOB-013` | A specialist job's question is a filed post",
         "| `INV-BRW-001` | Root bootstrap removes the Supervisor token",
     ],
     "doctrine/invariants-c-d.md": [
@@ -1878,8 +1877,7 @@ def test_engagement_finalization_is_named_when_job_registry_changes():
 # (source file, owning document, the enforcement points that document claims IN it)
 _DECLARED_OWNERSHIP = [
     ("casa/rootfs/opt/casa/delegated_memory.py", "architecture/memory-capture.md",
-     ["role_writes_memory", "notice_from_excluded_role", "capture_post_line",
-      "capture_job_reply"]),
+     ["role_writes_memory", "notice_from_excluded_role", "capture_post_line"]),
     ("casa/rootfs/opt/casa/config.py", "architecture/configuration.md",
      ["AgentConfig"]),
     ("casa/rootfs/opt/casa/config.py", "architecture/config-reconciliation.md",

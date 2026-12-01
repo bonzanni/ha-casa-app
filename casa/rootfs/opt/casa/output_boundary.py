@@ -349,25 +349,9 @@ class UnadmittedText(RuntimeError):
 
 def resolve_scope(origin: "dict | None" = None) -> "TurnScope | None":
     """The scope an emission commits under (design §3.4), for every caller —
-    the tool handlers and the authorization challenge alike: a bound
-    engagement's scope first, minted from its persisted record (a resumed
-    engagement, or a specialist engagement whose brief carried a note, has no
-    ambient turn); else the turn scope on *origin* — a handler's ENTRY
-    snapshot when it has one, the current holder otherwise; else ``None``.
-    ``tools`` is imported lazily because it imports this module."""
-    try:
-        import tools as tools_mod
-        eng = tools_mod.engagement_var.get(None)
-    except Exception:  # noqa: BLE001 — no tools module (a bare unit test): no engagement
-        eng, tools_mod = None, None
-    if eng is not None:
-        eng_origin = dict(getattr(eng, "origin", None) or {})
-        role = str(eng_origin.get("role") or "")
-        try:
-            name = tools_mod._display_name_for_role(role)
-        except Exception:  # noqa: BLE001 — an unknown role keeps its id as its name
-            name = role or "Casa"
-        return TurnScope.for_engagement(eng, display_name=name)
+    the tool handlers and the authorization challenge alike: the turn scope
+    on *origin* — a handler's ENTRY snapshot when it has one, the current
+    holder otherwise; else ``None``."""
     if origin is None:
         import agent as agent_mod
         origin = agent_mod.origin_var.get(None) or {}
@@ -636,26 +620,6 @@ class TurnScope:
             message_type=str(ctx.get("message_type") or ""),
             markers={k: ctx[k] for k in RESERVED_CONTEXT_KEYS if k in ctx},
         )
-
-    @classmethod
-    def for_engagement(cls, eng: Any, *, display_name: str) -> "TurnScope":
-        """An engagement's scope, minted on demand from its record (the origin
-        persisted with live objects stripped): the persisted note, if any, and
-        nothing else — launch, resume and boot recovery all see the same."""
-        origin = dict(getattr(eng, "origin", None) or {})
-        scope = cls(
-            id=str(getattr(eng, "id", "") or ""),
-            cid=str(origin.get("cid") or "-"),
-            role=str(origin.get("role") or ""),
-            display_name=display_name,
-            channel=str(origin.get("channel") or ""),
-            message_type="engagement",
-            markers={},
-        )
-        note = origin.get("_inherited_note")
-        if isinstance(note, str) and note.strip():
-            scope.arm(InheritedNote(note))
-        return scope
 
     # -- obligations and evidence -------------------------------------------
 

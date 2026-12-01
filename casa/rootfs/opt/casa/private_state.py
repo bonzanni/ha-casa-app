@@ -147,12 +147,6 @@ DIRS: tuple[Entry, ...] = (
     Entry("/data/agent-inbox", 0o700, PRIVATE,
           "Files the operator sent the assistant in Telegram — invoices, "
           "letters, screenshots — kept up to seven days."),
-    Entry("/data/job-inbox", 0o700, PRIVATE,
-          "Operator messages handed to a background job, kept until its "
-          "session has read them or they were told as lost."),
-    Entry("/data/job-pads", 0o700, PRIVATE,
-          "A background job's scratchpad: the notes its session keeps, which "
-          "can hold page text, kept until the job ends."),
     Entry("/data/agent-voices/held", 0o700, PRIVATE,
           "The operator's messages to an agent's bot held until the bot "
           "is bound to its agent, verbatim."),

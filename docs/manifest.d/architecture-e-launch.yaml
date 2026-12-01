@@ -2,12 +2,7 @@
 - doc: architecture/engagement-terminal-telling.md
   summary: What a terminal engagement's engager is told — the durable obligation to notify the party that asked, armed in the terminal write, cleared only by delivery and replayed at boot.
   when_changing: what a terminal engagement's engager is told, or the durable obligation to notify
-  covers:
-    - casa/rootfs/opt/casa/engagement_registry.py::EngagementRegistry.try_transition_terminal
-    - casa/rootfs/opt/casa/engagement_registry.py::EngagementRegistry.records_owing_terminal_notification
-    - casa/rootfs/opt/casa/engagement_registry.py::EngagementRegistry.records_owed_at_load
-    - casa/rootfs/opt/casa/engagement_registry.py::_usable_time
-    - casa/rootfs/opt/casa/engagement_registry.py::EngagementRegistry.ack_terminal_notification
+  covers: []
   tests: []
   related: [architecture/engagement-finalization.md, architecture/engagement-completion-gate.md, architecture/engagement-inbound-disclosure.md, architecture/engagement-failure-and-restart.md, architecture/engagements.md]
   defines_invariants: []
@@ -15,10 +10,7 @@
 - doc: architecture/engagement-launch-detach.md
   summary: How a background job's launch is separated from the tool call that launched it — the session opened and the brief queued before `pending`, the launch-death reporter for a launch that ends before its answer, what the engager is told, the stop's drains, and the one engagement-outcome envelope.
   when_changing: the job launch handoff, a launch cancelled or stopped before it answered, the launch-death reporter, what the engager is told about a launch outcome, the graceful stop's launch drains, or the engagement-outcome envelope
-  covers:
-    - casa/rootfs/opt/casa/engagement_registry.py::EngagementRegistry.launch_shutdown_active
-    - casa/rootfs/opt/casa/engagement_registry.py::EngagementRegistry.launch_in_flight
-    - casa/rootfs/opt/casa/engagement_registry.py::EngagementRegistry.mark_launch_drains_complete
+  covers: []
   tests: []
   related: [architecture/engagements.md, architecture/background-job-session.md, architecture/engagement-failure-and-restart.md, architecture/engagement-terminal-telling.md, architecture/engagement-finalization.md, architecture/sdk-client-pool.md]
   defines_invariants: []

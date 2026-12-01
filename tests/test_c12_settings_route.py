@@ -135,8 +135,7 @@ def test_upgrade_recipe_settings_section_tells_the_costs_before_step_1():
     assert text.count(SECTION) == 1
     start = text.index(SECTION)
     step1 = text.index("\n1. `specialist_install_inspect(")
-    relay = text.index('kind: "open_conversations_unconfirmed"')
-    assert start < step1 < relay
+    assert start < step1
     section = re.sub(r"\s+", " ", text[start:step1])
     assert "`specialist_upgrade`" in section
     assert "to the version it already has" in section
@@ -190,8 +189,6 @@ def test_specialist_upgrade_description_admits_the_installed_version():
     import tools
     desc = tools.specialist_upgrade.description
     assert "or to the version it already has, passing new config, to change its settings" in desc
-    assert desc.count(tools.SPECIALIST_OPEN_CONVERSATION_NOTICE) == 1
-    assert desc.endswith(tools._ORDINARY_CHANGE_TOOL_NOTE)
 
 
 def test_upgrade_recipe_states_the_upgrade_worded_continuation():

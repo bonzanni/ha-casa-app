@@ -9,7 +9,6 @@ from unittest.mock import Mock
 import pytest
 
 import agent as agent_mod
-import tools as tools_mod
 import provenance
 from provenance import (
     RESERVED_CONTEXT_KEYS,
@@ -98,9 +97,6 @@ def test_reserved_context_keys_are_exactly_the_spec_set():
         # caller who could set either would hand a turn a scope it did not
         # earn, or a note it does not owe.
         "_turn_scope", "_inherited_note",
-        # #1277: the operator answered this scheduled ask — a caller who could
-        # set it would have a job its turn starts say the operator asked.
-        "_answered_by_operator",
         # The turn's Telegram route: a caller who could set it would choose
         # which bot an untrusted turn speaks through.
         "_tg_bot",
@@ -294,22 +290,18 @@ def _origin(**overrides) -> dict:
 
 
 class _OriginCtx:
-    """Sets agent.origin_var (and optionally tools.engagement_var) for the
-    duration of the `with` block, restoring both on exit."""
+    """Sets agent.origin_var for the duration of the `with` block, restoring
+    it on exit."""
 
-    def __init__(self, origin: dict | None, *, engaged: bool = False):
+    def __init__(self, origin: dict | None):
         self._origin = origin
-        self._engaged = engaged
 
     def __enter__(self):
         self._origin_token = agent_mod.origin_var.set(self._origin)
-        eng = Mock(name="EngagementRecord") if self._engaged else None
-        self._eng_token = tools_mod.engagement_var.set(eng)
         return self
 
     def __exit__(self, *exc):
         agent_mod.origin_var.reset(self._origin_token)
-        tools_mod.engagement_var.reset(self._eng_token)
 
 
 # ---------------------------------------------------------------------------
@@ -351,16 +343,6 @@ class TestTransportClassification:
             p = turn_provenance()
         assert p == Provenance(transport="button", execution="delegated")
 
-    async def test_dm_engagement(self):
-        with _OriginCtx(_origin(), engaged=True):
-            p = turn_provenance()
-        assert p == Provenance(transport="dm", execution="engagement")
-
-    async def test_button_engagement(self):
-        with _OriginCtx(_origin(synthetic="button"), engaged=True):
-            p = turn_provenance()
-        assert p == Provenance(transport="button", execution="engagement")
-
     async def test_other_direct_voice_channel(self):
         origin = _origin(channel="voice", source="voice", message_type="request")
         with _OriginCtx(origin):
@@ -375,12 +357,6 @@ class TestTransportClassification:
         with _OriginCtx(origin):
             p = turn_provenance()
         assert p == Provenance(transport="other", execution="delegated")
-
-    async def test_other_engagement(self):
-        origin = _origin(channel="voice", source="voice", message_type="request")
-        with _OriginCtx(origin, engaged=True):
-            p = turn_provenance()
-        assert p == Provenance(transport="other", execution="engagement")
 
     async def test_wrong_source_is_other(self):
         """channel=='telegram' but source spoofed/mismatched -> other."""
@@ -428,14 +404,12 @@ class TestTransportClassification:
 
     async def test_plugin_setup_marker_is_setup_transport(self):
         # #1015: the marker Casa's setup dispatch stamps classifies as its
-        # own transport — direct, delegated and (still) engagement.
+        # own transport — direct and delegated.
         with _OriginCtx(_origin(synthetic="plugin_setup")):
             assert turn_provenance() == Provenance("setup", "direct")
         with _OriginCtx(_origin(synthetic="plugin_setup",
                                 execution_role="finance")):
             assert turn_provenance() == Provenance("setup", "delegated")
-        with _OriginCtx(_origin(synthetic="plugin_setup"), engaged=True):
-            assert turn_provenance() == Provenance("setup", "engagement")
         # the marker on a non-Telegram-shaped origin stays "other"
         with _OriginCtx(_origin(synthetic="plugin_setup", source="voice")):
             assert turn_provenance() == Provenance("other", "direct")
@@ -447,11 +421,3 @@ class TestTransportClassification:
         with _OriginCtx(origin):
             p = turn_provenance()
         assert p.transport == "other"
-
-    async def test_engagement_takes_priority_over_delegated(self):
-        """Both engagement_var set AND execution_role != role — engagement
-        wins per spec ordering."""
-        origin = _origin(execution_role="butler")
-        with _OriginCtx(origin, engaged=True):
-            p = turn_provenance()
-        assert p.execution == "engagement"

@@ -109,8 +109,8 @@ launcher's own list of what was committed to the operator, so its unconfirmed se
 narrating launcher's announcement owed (#1079, INV-JOB-010) — around `create_task`, the same pattern as
 the delegation quota key, so the pooled holder's next-turn rewrite cannot reach it and a
 parent `Read` after launch cannot un-annotate a brief written unread (INV-OUT-004). An
-engagement's own DM sends mint their scope from its persisted record
-(`TurnScope.for_engagement`), which carries the persisted note and nothing else; the
+engagement's own DM sends mint their scope from its persisted record,
+which carries the persisted note and nothing else; the
 synthesized completion turn copies `_inherited_note` from the completion origin, so the
 narration carries the line whatever the resident writes
 ([`output-boundary.md`](output-boundary.md)).
@@ -142,8 +142,6 @@ delegation exactly as an ephemeral delegate is.
 
 What it does not cover: agent-created work in general. The guarantee is "delegated work
 cannot chain the delegation tool", not "agent-created work cannot exist".
-
-**INV-ENG-008**: Engagements created from agent context never exceed a fixed global live count, and refusal is side-effect-free.
 
 Agent context is anything that is not a positively-marked live operator turn: a bound
 engagement turn, a delegated turn, or any turn without the reserved `_operator_turn`
@@ -327,19 +325,15 @@ the agent-spawn cap. Never copy the marker into a synthesized or scheduled turn'
 - `casa/rootfs/opt/casa/tools.py::_prelaunch`
 - `casa/rootfs/opt/casa/tools.py::_effective_delegation_depth`
 - `casa/rootfs/opt/casa/tools.py::_is_agent_context`
-- `casa/rootfs/opt/casa/specialist_limits.py::AgentSpawnLimiter`
-- `casa/rootfs/opt/casa/specialist_limits.py::SpawnToken`
 - `casa/rootfs/opt/casa/tools.py::_reap_bounded_tree`
 - `casa/rootfs/opt/casa/pinned_run.py::ProcessTree`
+- `casa/rootfs/opt/casa/specialist_limits.py::SpecialistLimiter`
 
 **Tests**
 - `tests/test_delegate_to_agent.py::test_no_handoff_line_and_no_note`
 - `tests/test_bounded_run_processes.py`
 - `tests/test_delegation_acl.py`
 - `tests/test_delegates_block_live_names.py`
-- `tests/test_agent_spawn_limiter.py`
-- `tests/test_agent_spawn_cap_registry.py`
-- `tests/test_agent_spawn_cap_tools.py`
 
 **Related**
 - [`architecture/engagements.md`](../architecture/engagements.md)

@@ -206,8 +206,7 @@ def _key(args=None) -> GrantKey:
     return GrantKey(operator_id=42, bot_id=CASA_BOT, chat_id=42,
                     enforcement_role=SPECIALIST,
                     artifact_id="artifact-1", tool_name=TOOL,
-                    args_hash=canonical_args_hash(dict(ARGS if args is None else args)),
-                    engagement_id="")
+                    args_hash=canonical_args_hash(dict(ARGS if args is None else args)))
 
 
 class _Turn:

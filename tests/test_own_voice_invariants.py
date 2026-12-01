@@ -51,7 +51,6 @@ from channels.telegram import TelegramChannel
 from channels.tg_address import TgAddress
 from channels.tg_rich import credited_quote
 from config import CharacterConfig
-from engagement_registry import EngagementRegistry
 from mcp_registry import McpServerRegistry
 from own_voice_world import World, created, make_lifecycle, specialist
 from plugin_grants import PluginContract, ResultContractMap, ToolContract
@@ -227,8 +226,6 @@ async def world(tmp_path, monkeypatch):
     monkeypatch.setattr(host, "endpoint", lambda bot_id: {ALEX_BOT: alex}.get(bot_id))
 
     # -- Casa's registries and agents ----------------------------------------------
-    registry = EngagementRegistry(tombstone_path=str(tmp_path / "eng.json"))
-    casa._engagement_registry = alex._engagement_registry = registry
     specialists = SpecialistRegistry(str(tmp_path / "specialists"),
                                      tombstone_path=str(tmp_path / "jobs.json"))
     ellen = _caller_cfg(delegates=("finance", "browser", "butler"))
@@ -240,7 +237,6 @@ async def world(tmp_path, monkeypatch):
         roles[role].cwd = str(tmp_path / "home" / role)
         specialists._configs[role] = roles[role]
     tools.init_tools(manager, bus, specialists, McpServerRegistry(),
-                     engagement_registry=registry,
                      specialist_limiter=SpecialistLimiter(max_global=4),
                      agent_role_map=roles)
 
@@ -264,7 +260,7 @@ async def world(tmp_path, monkeypatch):
     _FakeSpecialistClient.reset(response=ANSWER)
 
     yield SimpleNamespace(lc=lc, host=host, w=w, bus=bus, casa=casa, alex=alex,
-                          transport=transport, registry=registry, specialists=specialists,
+                          transport=transport, specialists=specialists,
                           roles=roles, tmp=tmp_path)
 
     # nothing any scenario sent through Ellen's bot was filed as another agent's
@@ -365,11 +361,9 @@ class _Origin:
 
     def __enter__(self):
         self._o = agent_mod.origin_var.set(self.origin)
-        self._e = tools.engagement_var.set(None)
 
     def __exit__(self, *exc):
         agent_mod.origin_var.reset(self._o)
-        tools.engagement_var.reset(self._e)
 
 
 async def call_tool(role: str, tool: str, origin: "dict | None" = None, *, client="c1",

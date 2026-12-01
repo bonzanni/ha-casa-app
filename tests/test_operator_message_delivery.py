@@ -39,7 +39,7 @@ LABEL = "Finance"
 
 def _identity(**over) -> GrantIdentity:
     base = dict(operator_id=42, chat_id=42, enforcement_role="finance",
-                artifact_id=ARTIFACT, engagement_id="", bot_id=BOT)
+                artifact_id=ARTIFACT, bot_id=BOT)
     base.update(over)
     return with_delivery(GrantIdentity(**base))
 

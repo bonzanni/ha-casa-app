@@ -208,7 +208,7 @@ def env(monkeypatch, tmp_path):
     def admit(*, status="admitted", card=True, request_key="k1", cid=CID, plugin="browser",
               operator=OPERATOR):
         ident = GrantIdentity(operator_id=operator, chat_id=OPERATOR, enforcement_role="browser",
-                              artifact_id=ARTIFACT, engagement_id="", bot_id=BOT,
+                              artifact_id=ARTIFACT, bot_id=BOT,
                           delivery=TgAddress(BOT, OPERATOR))
         b = plugin_bindings.BINDINGS.for_turn(plugin=plugin, turn_key="d-" + cid, identity=ident,
                                               chain=("assistant", "browser"), origin=ORIGIN)
@@ -527,7 +527,7 @@ async def test_stop_work_does_not_wait_for_the_running_lane_use(env, held_lane):
 
 def _binding():
     ident = GrantIdentity(operator_id=OPERATOR, chat_id=OPERATOR, enforcement_role="browser",
-                          artifact_id=ARTIFACT, engagement_id="", bot_id=BOT,
+                          artifact_id=ARTIFACT, bot_id=BOT,
                           delivery=TgAddress(BOT, OPERATOR))
     return plugin_bindings.BINDINGS.for_turn(plugin="browser", turn_key="d-x", identity=ident,
                                              chain=("assistant", "browser"), origin=ORIGIN)
@@ -723,18 +723,10 @@ async def _stop_work(env, args, origin=None):
 @pytest.mark.parametrize("origin", [
     {k: v for k, v in ORIGIN.items() if k != "_operator_turn"},       # not his live turn
     {**ORIGIN, "delegation_depth": 1},                                  # a delegated turn
-    "engagement",
 ])
 async def test_stop_work_is_refused_off_his_own_live_turn(env, monkeypatch, origin):
     rp = env.use(_plugin(env.tmp / "p"))
-    if origin == "engagement":
-        token = tools_mod.engagement_var.set(types.SimpleNamespace(kind="executor", origin={}))
-        try:
-            text = await _stop_work(env, {"ref": "request:k1"})
-        finally:
-            tools_mod.engagement_var.reset(token)
-    else:
-        text = await _stop_work(env, {"ref": "request:k1"}, origin)
+    text = await _stop_work(env, {"ref": "request:k1"}, origin)
     assert "Only the person's own message can stop work." in text and _calls(rp) == []
 
 
@@ -786,7 +778,7 @@ def _admit_on(bot, *, chain, request_key, cid):
     """A request admitted on *bot* (an agent's own chat), for work *chain*'s
     root asked for. No card, so a stop marks nothing."""
     ident = GrantIdentity(operator_id=OPERATOR, chat_id=OPERATOR, enforcement_role="browser",
-                          artifact_id=ARTIFACT, engagement_id="", bot_id=bot,
+                          artifact_id=ARTIFACT, bot_id=bot,
                           delivery=TgAddress(bot, OPERATOR))
     b = plugin_bindings.BINDINGS.for_turn(plugin="browser", turn_key="d-" + cid, identity=ident,
                                           chain=chain, origin={**ORIGIN, "_tg_bot": bot})
@@ -1054,7 +1046,6 @@ async def test_a_stop_line_after_a_restart_is_filed_under_the_cards_task(env, tm
     path = tmp_path / "jobs.json"
     jobs = JobRegistry(path)
     await jobs.load()
-    monkeypatch.setattr(tools_mod, "_engagement_registry", None, raising=False)
     monkeypatch.setattr(tools_mod, "_specialist_registry",
                         types.SimpleNamespace(job_registry=jobs), raising=False)
     await jobs.create(dataclasses.replace(_delegation("d-1"), specialist_role="browser",

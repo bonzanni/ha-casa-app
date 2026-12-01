@@ -17,7 +17,6 @@ import pytest
 import agent as agent_mod
 import plugin_outbox
 import tools
-from channels.tg_address import TgAddress
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.unit]
 
@@ -38,7 +37,6 @@ def wired(tmp_path):
     tools.init_tools(
         channel_manager=cm, bus=MagicMock(), specialist_registry=MagicMock(),
         mcp_registry=MagicMock(), trigger_registry=MagicMock(),
-        engagement_registry=MagicMock(),
     )
     tools._MEDIA_SEND_DEBITS.clear()
     try:
@@ -109,28 +107,6 @@ async def test_failed_attempts_are_not_refunded(wired):
     assert body["kind_error"] == "media_send_budget_exhausted"
 
 
-async def test_specialist_engagement_keys_on_record_id(wired):
-    ob, ch = wired
-    eng = MagicMock()
-    eng.kind = "specialist"
-    eng.id = "abc123"
-    eng.status = "active"
-    eng.allocated_uid = None
-    eng.origin = {"role": "finance", "channel": "telegram",
-                  "chat_id": 1197017861}
-    eng.delivery = TgAddress(222, 1197017861)
-    eng.context_rebuild_pending = False
-    tok = tools.engagement_var.set(eng)
-    try:
-        for i in range(tools._SPECIALIST_MEDIA_SEND_BUDGET):
-            body = await _send(ob, f"f{i}.pdf")
-            assert body["status"] == "ok"
-        body = await _send(ob, "over.pdf")
-    finally:
-        tools.engagement_var.reset(tok)
-    assert body["kind_error"] == "media_send_budget_exhausted"
-
-
 async def test_delegated_resident_is_unmetered(wired):
     # Terra diff r1: a delegated RESIDENT's grants are the operator's own
     # role.yaml — depth alone must not classify it as specialist context.
@@ -172,23 +148,3 @@ async def test_resident_turn_is_unmetered(wired):
             assert body["status"] == "ok"
     finally:
         agent_mod.origin_var.reset(token)
-
-
-async def test_executor_engagement_is_unmetered(wired):
-    ob, ch = wired
-    eng = MagicMock()
-    eng.kind = "executor"
-    eng.id = "exec1"
-    eng.status = "active"
-    eng.allocated_uid = None
-    eng.origin = {"role": "assistant", "channel": "telegram",
-                  "chat_id": 1197017861}
-    eng.delivery = TgAddress(111, 1197017861)
-    eng.context_rebuild_pending = False
-    tok = tools.engagement_var.set(eng)
-    try:
-        for i in range(tools._SPECIALIST_MEDIA_SEND_BUDGET + 2):
-            body = await _send(ob, f"f{i}.pdf")
-            assert body["status"] == "ok"
-    finally:
-        tools.engagement_var.reset(tok)

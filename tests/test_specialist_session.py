@@ -94,7 +94,7 @@ def test_cleanup_lets_an_unheld_pad_go(pads, bindings):  # noqa: F811
     held = specialist_session.session_env_and_pad(_cfg(False), {}, run_id="S2")
     held.apply(ClaudeAgentOptions(system_prompt="x"), task="t")
     ident = GrantIdentity(operator_id=100, bot_id=111, chat_id=42, enforcement_role="browser",
-                          artifact_id="1" * 64, engagement_id="")
+                          artifact_id="1" * 64)
     ref = bindings.for_turn(plugin="browser", turn_key="d-1", identity=ident,
                             chain=("assistant", "browser"), origin={"_delegated_session_id": "S2"})
     bindings.adopt(ref.ref, "S2")

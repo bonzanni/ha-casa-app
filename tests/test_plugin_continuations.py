@@ -58,7 +58,7 @@ def roles(monkeypatch, tmp_path):
 
 def _binding(chain=("assistant", "browser"), plugin="browser", origin=ORIGIN, turn_key="d-1"):
     ident = GrantIdentity(operator_id=100, chat_id=42, enforcement_role=chain[-1],
-                          artifact_id="1" * 64, engagement_id="", bot_id=BOT)
+                          artifact_id="1" * 64, bot_id=BOT)
     return plugin_bindings.BINDINGS.for_turn(plugin=plugin, turn_key=turn_key, identity=ident,
                                              chain=chain, origin=origin)
 
@@ -239,7 +239,7 @@ async def test_a_run_started_in_an_engagement_is_continued_as_its_specialist(
     engagement_turn = {**ORIGIN, "cid": "ellen-turn", "delegation_depth": 1,
                        "_operator_words": "order the pizza"}
     ident = GrantIdentity(operator_id=100, chat_id=42, enforcement_role="browser",
-                          artifact_id="1" * 64, engagement_id="", bot_id=BOT)
+                          artifact_id="1" * 64, bot_id=BOT)
     call = operator_calls.CALLS.open(
         client_id="c1", tool_use_id="tu", tool_name="mcp__plugin_browser_api__start_runs",
         role="browser", plugin="browser", identity=ident, origin=engagement_turn)
@@ -488,7 +488,7 @@ async def test_the_sweep_calls_the_declared_tool_and_queues_its_runs(roles, monk
     former = plugin_bindings.BINDINGS.for_turn(
         plugin="browser", turn_key="old", chain=("assistant", "browser"), origin=ORIGIN,
         identity=GrantIdentity(operator_id=999, chat_id=42, enforcement_role="browser",
-                               artifact_id="1" * 64, engagement_id="", bot_id=BOT))
+                               artifact_id="1" * 64, bot_id=BOT))
     rp = _plugin(tmp_path, [{"run_ref": "r-1", "binding_ref": mine.ref},
                             {"run_ref": "r-2", "binding_ref": other.ref},
                             {"run_ref": "r-4", "binding_ref": former.ref},
@@ -1096,7 +1096,7 @@ async def test_the_first_turn_gives_the_binding_its_session(conv):
 
     async def _ask():
         ident = GrantIdentity(operator_id=100, chat_id=42, enforcement_role="browser",
-                              artifact_id="1" * 64, engagement_id="", bot_id=BOT)
+                              artifact_id="1" * 64, bot_id=BOT)
         call = operator_calls.OperatorCalls().open(
             client_id="c", tool_use_id="t", tool_name="x", role="browser", plugin="browser",
             identity=ident, origin=agent_mod.origin_var.get())
@@ -1224,7 +1224,7 @@ def test_a_binding_keeps_its_conversation_across_a_restart(tmp_path, monkeypatch
     path = tmp_path / "b.json"
     store = plugin_bindings.BindingStore(str(path))
     ident = GrantIdentity(operator_id=100, chat_id=42, enforcement_role="browser",
-                          artifact_id="1" * 64, engagement_id="", bot_id=BOT)
+                          artifact_id="1" * 64, bot_id=BOT)
     b = store.for_turn(plugin="browser", turn_key="d-1", identity=ident,
                        chain=("assistant", "browser"), origin={"_delegated_session_id": SID})
     assert b.session_id == SID

@@ -50,12 +50,9 @@ def _wire(monkeypatch):
     reg.register_delegation = AsyncMock()
     reg.complete_delegation = AsyncMock()
     reg.cancel_delegation = AsyncMock()
-    eng_reg = MagicMock()
-    eng_reg.create = AsyncMock()
     tm.init_tools(
         channel_manager=cm, bus=MagicMock(), specialist_registry=reg,
         mcp_registry=MagicMock(), trigger_registry=MagicMock(),
-        engagement_registry=eng_reg,
         agent_role_map={"assistant": _cfg("assistant", delegates=("finance",)),
                         "finance": _cfg("finance")},
     )
@@ -65,7 +62,7 @@ def _wire(monkeypatch):
         return tm.DelegatedOutput(text="ok", structured_output=None)
 
     monkeypatch.setattr(tm, "_run_delegated_agent", _fake_run)
-    return tm, tch, eng_reg
+    return tm, tch
 
 
 def _origin(setup: bool) -> dict:
@@ -92,24 +89,23 @@ async def _delegate(tm, origin, mode):
 @pytest.mark.parametrize("mode", ["async"])
 async def test_a_non_sync_delegation_on_a_setup_turn_is_an_error_before_any_side_effect(
         monkeypatch, mode):
-    tm, tch, eng_reg = _wire(monkeypatch)
+    tm, tch = _wire(monkeypatch)
     payload, is_error = await _delegate(tm, _origin(setup=True), mode)
     assert payload["status"] == "error" and is_error is True
     assert payload["kind"] == "mode_unsupported_on_setup_turn"
     assert "sync" in payload["message"]
-    assert eng_reg.create.await_count == 0                       # zero records
     assert tm._specialist_registry.register_delegation.await_count == 0
 
 
 async def test_a_sync_delegation_on_a_setup_turn_proceeds(monkeypatch):
-    tm, _tch, _eng_reg = _wire(monkeypatch)
+    tm, _tch = _wire(monkeypatch)
     payload, is_error = await _delegate(tm, _origin(setup=True), "sync")
     assert payload["status"] == "ok" and not is_error
 
 
 @pytest.mark.parametrize("mode", ["sync", "async"])
 async def test_an_ordinary_dm_turn_is_unaffected(monkeypatch, mode):
-    tm, tch, _eng_reg = _wire(monkeypatch)
+    tm, tch = _wire(monkeypatch)
     payload, _ = await _delegate(tm, _origin(setup=False), mode)
     assert payload.get("kind") != "mode_unsupported_on_setup_turn"
     if mode == "sync":
