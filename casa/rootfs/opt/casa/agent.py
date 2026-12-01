@@ -4741,12 +4741,14 @@ class Agent:
         memory view, nothing of the chat, nothing only the main is told; and
         the hook that checks whom the session writes to and what
         a helper calls; and the hook that, after a compaction, tells the
-        session which of its helpers are still running.
+        session which of its helpers are still running; and the long-session
+        compaction window every main is started with.
 
         Last of all, every hook of the session is wrapped so that a helper's
         call runs under the helper's own record (``role_tree.wrap_hooks``):
         nothing the builders add comes after this."""
         import tools as tools_mod
+        from claude_runtime import long_session_env
         from hooks import main_compaction_matcher, tree_matcher
 
         hooks = dict(options.hooks or {})
@@ -4762,6 +4764,7 @@ class Agent:
         return dataclasses.replace(
             options,
             hooks=hooks,
+            env={**(options.env or {}), **long_session_env()},
             extra_args={**(options.extra_args or {}),
                         **main_extra_args(main.name)},
             agents={f"{self.config.role}-worker": AgentDefinition(
