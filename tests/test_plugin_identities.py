@@ -130,7 +130,7 @@ def _identity(bot):
     """Fido's call on *bot*: its posts go to the operator's chat on that bot."""
     return with_delivery(GrantIdentity(
         operator_id=OPERATOR, chat_id=OPERATOR, enforcement_role="browser",
-        artifact_id=ARTIFACT, engagement_id="", bot_id=bot))
+        artifact_id=ARTIFACT, bot_id=bot))
 
 
 def _call(route, *, client, words=None, bot=None):

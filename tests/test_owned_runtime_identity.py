@@ -10,7 +10,7 @@ import json
 
 import pytest
 
-from plugin_registry import ResolvedPlugin, ResolutionResult, runtime_name
+from plugin_registry import ResolvedPlugin, ResolutionResult
 
 pytestmark = pytest.mark.unit
 
@@ -115,73 +115,3 @@ def test_missing_required_plugins_unowned_matches_registry_name():
 
 # --- resume path: recorded manifest_name round-trips the runtime name ------
 
-
-def test_recorded_owned_artifact_round_trips_runtime_name(tmp_path):
-    """Terra plan-r1 follow-up (Task 3 review): a resumed session rebuilds
-    ResolvedPlugin from the RECORDED plugin_artifacts dict
-    (tools._resolution_from_recorded). If manifest_name isn't threaded
-    through the recording, a resumed grant/namespace string would disagree
-    with the original launch's. Round-trip: build the recorded dict the
-    SAME way the write sites do (name/artifact_id/path/manifest_name), feed
-    it back through the read side, and assert the SAME runtime name comes
-    out."""
-    import tools
-    import plugin_store
-
-    root = tmp_path / "art"
-    (root / ".claude-plugin").mkdir(parents=True)
-    (root / ".claude-plugin" / "plugin.json").write_text(
-        json.dumps({"name": "mtg", "version": "1.0.0"}))
-
-    original = _rp(path=str(root))
-    recorded = {
-        "name": original.name, "artifact_id": original.artifact_id,
-        "path": original.path, "manifest_name": original.manifest_name,
-    }
-
-    def _fake_validate(_path):
-        return True
-
-    def _fake_read_metadata(_path):
-        return {"artifact_id": original.artifact_id}
-
-    orig_validate = plugin_store.validate_artifact
-    orig_read = plugin_store.read_metadata
-    plugin_store.validate_artifact = _fake_validate
-    plugin_store.read_metadata = _fake_read_metadata
-    try:
-        rebuilt = tools._resolution_from_recorded([recorded])
-    finally:
-        plugin_store.validate_artifact = orig_validate
-        plugin_store.read_metadata = orig_read
-
-    assert len(rebuilt.plugins) == 1
-    assert runtime_name(rebuilt.plugins[0]) == runtime_name(original) == "mtg"
-
-
-def test_recorded_artifact_missing_manifest_name_key_tolerated(tmp_path):
-    """An engagement recorded BEFORE this field existed has no
-    "manifest_name" key at all — the read side must tolerate that (falls
-    back to the registry name via runtime_name(), not raise KeyError)."""
-    import tools
-    import plugin_store
-
-    root = tmp_path / "art"
-    (root / ".claude-plugin").mkdir(parents=True)
-    (root / ".claude-plugin" / "plugin.json").write_text(
-        json.dumps({"name": "old", "version": "1.0.0"}))
-    recorded = {"name": "old", "artifact_id": "d" * 64, "path": str(root)}
-
-    orig_validate = plugin_store.validate_artifact
-    orig_read = plugin_store.read_metadata
-    plugin_store.validate_artifact = lambda _p: True
-    plugin_store.read_metadata = lambda _p: {"artifact_id": "d" * 64}
-    try:
-        rebuilt = tools._resolution_from_recorded([recorded])
-    finally:
-        plugin_store.validate_artifact = orig_validate
-        plugin_store.read_metadata = orig_read
-
-    assert len(rebuilt.plugins) == 1
-    assert rebuilt.plugins[0].manifest_name == ""
-    assert runtime_name(rebuilt.plugins[0]) == "old"

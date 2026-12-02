@@ -85,33 +85,17 @@ OPEN_MEMORY_SCHEMA = {
 
 def _memory_reader(origin: dict) -> str:
     """The clearance a memory read runs at: the same gate the turn path
-    uses. A bound engagement's own record is the authority, read live (its
-    markers and its channel): an in_casa engagement's call inherits the
-    launching turn's ambient origin, but the clamp lowers only the record
-    (#336, #369). Otherwise the origin's markers."""
+    uses, on the origin's markers."""
     from sensitivity import clearance_for_origin
     import tools
-    eng = tools.engagement_var.get(None)
-    eng_origin = getattr(eng, "origin", None) if eng is not None else None
-    if isinstance(eng_origin, dict):
-        origin = eng_origin
     route, stamped = tools._origin_clearance_markers(origin)
     return clearance_for_origin(route, stamped, origin.get("channel", "telegram"))
 
 
 async def _read_memory(origin: dict, read: Callable[[str], Any]) -> Any:
-    """Run the blocking *read* at the reader's clearance, off the event loop.
-    A clearance lowered while it ran (an engagement clamp, #369) reads again
-    at the new one: the clamp is one-way over a few tiers."""
-    from sensitivity import TIERS
-    clearance = _memory_reader(origin)
-    for _ in range(len(TIERS)):
-        out = await asyncio.to_thread(read, clearance)
-        now = _memory_reader(origin)
-        if now == clearance:
-            return out
-        clearance = now
-    return await asyncio.to_thread(read, clearance)
+    """Run the blocking *read* at the reader's clearance, off the event
+    loop."""
+    return await asyncio.to_thread(read, _memory_reader(origin))
 
 
 def _memory_store():
@@ -304,8 +288,7 @@ async def open_memory(args: dict) -> dict:
         return _result({"status": "unavailable",
                         "message": _MEMORY_UNAVAILABLE})
     session_key = sdk_session_id = None
-    if tools.engagement_var.get(None) is None and origin.get("channel") \
-            and origin.get("role"):
+    if origin.get("channel") and origin.get("role"):
         import agent as agent_mod
         from session_registry import build_scoped_session_key
         session_key = build_scoped_session_key(
@@ -357,7 +340,7 @@ async def correct_memory(args: dict) -> dict:
 
     origin = tools._snapshot_origin()
     key = origin.get(agent_mod.MEMORY_OPENING_KEY)
-    if tools.engagement_var.get(None) is not None or not key:
+    if not key:
         return _result({"status": "error", "kind": "no_message_of_his",
                         "message": (
                             "correct_memory marks his own message in this "

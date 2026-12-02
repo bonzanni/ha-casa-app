@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-04
+last_reviewed: 2026-12-01
 ---
 
 # The Stop: a specialist's own work stopped at once
@@ -9,13 +9,12 @@ last_reviewed: 2026-11-04
 ## Scope
 
 How the operator stops work that runs by itself — a browsing request a specialist's plugin
-carries on, or a background job he started — with no model turn and no place on its lane:
+carries on — with no model turn and no place on its lane:
 the `casa.stopTool` declaration, Casa's direct call of it, the three paths that reach it
-(the `stop_work` tool, which stops his background jobs too, a proposal button whose stored
+(the `stop_work` tool, a proposal button whose stored
 call is the stop tool, the Stop on a card that still shows one), the one flight per request,
 the card mark and the line, and the continuations a stop drops. Casa's own cards carry no
-Stop: he stops work by asking the agent. A job's cancel funnel, and what its end posts, are
-[`background-job-direct-chat.md`](background-job-direct-chat.md). The card and the admission
+Stop: he stops work by asking the agent. The card and the admission
 a stop acts on are [`plugin-operator-calls.md`](plugin-operator-calls.md);
 the continuation queue and the driver sweep whose direct call the stop shares are
 [`plugin-continuations.md`](plugin-continuations.md); the proposal tap every other stored
@@ -120,37 +119,25 @@ the agent's lane as before.
 **`stop_work`** (`tools.stop_work`): the operator stops work by asking the agent he is
 talking to. The resident has it from its role files; every specialist's own-chat, delegated
 or pinned build is granted it in code (`tools._stop_work_grants`, the condition of
-`_guest_grants`), and no engagement or job build is. Refused unless the turn is the
-operator's own live message — the spawn cap's `_is_agent_context` is false (the
-server-stamped operator marker, no engagement, no delegation) and the sender is the
+`_guest_grants`). Refused unless the turn is the
+operator's own live message — `_is_agent_context` is false (the
+server-stamped operator marker, no delegation) and the sender is the
 configured operator in his own chat — so voice, narration, scheduled, delegated and group
 turns cannot stop anything. It reaches only his own work: a request whose admission
-(`plugin_stop.visible_confirmation`) is not this operator's, and a job whose origin does not
-name him, are neither listed nor stopped. An admission asked on the agent's own bot is found there; one
+(`plugin_stop.visible_confirmation`) is not this operator's is neither listed nor stopped. An admission asked on the agent's own bot is found there; one
 asked on another bot is found when this agent asked for that work — the root of its
 binding's chain — as a delegation to an agent with its own chat runs in that agent's chat
 ([`own-voice.md`](own-voice.md)).
 
 With no `ref` it lists every stop plugin's running requests, each with its ref
 (`request:<key>`), its specialist's name, its tasks and its state, and says of a specialist
-whose listing `failed` that what it is doing could not be listed right now; then each live
-background job of his (`_his_live_jobs`: an active or idle job record — its origin holds a
-`job` — whose origin names him, whoever started it — he, a schedule or an agent; another
-engagement of his is no job and is neither listed nor stopped), as `- job:<engagement id>: <Agent> — <title>
-(running)`; `Nothing is running.` when there is neither. With a `request:` ref from that
+whose listing `failed` that what it is doing could not be listed right now;
+`Nothing is running.` when there is nothing. With a `request:` ref from that
 list it stops the request through the same flight and marks its card, posts nothing, adds
 no note for the agent, and returns a short instruction: the agent says in one plain line
 what stopped, and nothing about how it found it, or adds nothing when another path has
 already told him (`already_stopped`, `in_flight`). A ref no plugin knows is an error naming
-the listing. With a `job:` ref (`JOB_REF_PREFIX`) it runs the job's cancel funnel
-(`_finalize_engagement`, outcome `cancelled`, as a Cancel button does, with
-`STOP_WORK_CANCEL_TEXT`: the outcome, then a note telling the end's narration he was already
-told, so where he asked it need add nothing) and answers
-`Stopped «<title>».`; a job that is not among his live ones, or whose terminal write another
-writer won, answers `It had already ended.`, and a cancel whose write rolled back answers
-`The job could not be stopped just now — try again.` as an error, the job still live. A
-funnel that raises is logged, as the Cancel button's is, and answered by what the record then
-shows. The
+the listing. The
 resident's prompt tells it to stop such work itself, never by delegation, to ask which one
 when several run and the person's words do not say, and otherwise to write nothing to the
 person until it is stopped (the tool's description says the same: unless it must ask,
@@ -187,7 +174,7 @@ proposal reads `✖ expired`. **The plugin is no longer resolved for the role.**
 `unavailable`: no card mark, the line says so. **The card edit or the line fails.** It is logged; the stop already ran. **The stop
 task raises.** Logged; the request keeps its card, on a proposal the last line is
 `✖ failed`. **Casa restarts.** The flights are gone with
-the process; admissions and job records survive, so a card's Stop and `stop_work` still
+the process; admissions survive, so a card's Stop and `stop_work` still
 work. **A card edit fails.** It is tried once; the card is forgotten all the
 same after `stopped`, `ended` or `already_stopped` (`settle_stop`, `settle_ended`), and an
 inline Stop left on it says the request had already ended. **No card landed**
@@ -212,6 +199,7 @@ every continuation reference that names a request it keeps from being driven.
 - `casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel._spawn_run_stop`
 - `casa/rootfs/opt/casa/plugin_store.py::manifest_stop_tool`
 - `casa/rootfs/opt/casa/tools.py::stop_work`
+- `casa/rootfs/opt/casa/tools.py::_is_agent_context`
 - `casa/rootfs/opt/casa/tools.py::_stop_work_grants`
 - `casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel._on_run_stop_callback`
 - `casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel._stop_tap`
@@ -226,5 +214,4 @@ every continuation reference that names a request it keeps from being driven.
 - [`architecture/plugin-continuations.md`](../architecture/plugin-continuations.md)
 - [`architecture/stored-call-buttons.md`](../architecture/stored-call-buttons.md)
 - [`reference/casa-browser.md`](../reference/casa-browser.md)
-- [`architecture/background-job-direct-chat.md`](../architecture/background-job-direct-chat.md)
 <!-- END SOURCEMAP -->

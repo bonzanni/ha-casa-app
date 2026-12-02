@@ -7,8 +7,7 @@ the contract's no-post shape. `offer_hang` deposits a one-button proposal naming
 `hang`, the stored call that never returns (never called here).
 
 S6 additions: every `offer`/`more` page carries a `📎 Add a document` arm button,
-`ingest_document` records a handed-off file, and the manifest declares the
-`fixture-check` job a scheduled job trigger can start.
+and `ingest_document` records a handed-off file.
 """
 from __future__ import annotations
 
@@ -185,53 +184,6 @@ async def test_the_server_offers_applies_and_pages_through_the_real_deposit_rout
         except asyncio.TimeoutError:
             proc.kill()
 
-
-def test_the_manifest_declares_the_fixture_check_job_a_job_trigger_can_name():
-    manifest = validate_manifest(ROOT, NAME)
-    [job] = manifest["casa"]["jobs"]
-    assert job["name"] == "fixture-check" and job["skill"] == "fixture-check"
-    assert job["title"] == "Fixture check"
-    assert (ROOT / "skills" / "fixture-check" / "SKILL.md").is_file()
-
-
-def _sentences(text):
-    return [s for s in re.split(r"(?<=[.!?])\s+|\n\s*\n", text) if s.strip()]
-
-
-def test_the_fixture_check_job_offers_once_and_then_completes():
-    """#1219: the job ends ``ok`` only by calling emit_completion; a job that
-    stops without it is nudged and then parked, never completed for it. So the
-    skill tells the worker to call ``offer`` once and then ``emit_completion``
-    with status "ok". Static only: the live run (one proposal posted, the job
-    ending ok) is PLAY's check."""
-    manifest = validate_manifest(ROOT, NAME)
-    assert manifest["casa"]["jobs"]
-    text = (ROOT / "skills" / "fixture-check" / "SKILL.md").read_text()
-    body = text.split("---", 2)[2] if text.startswith("---") else text
-    # offer is instructed once, and before emit_completion: the ORDER, not the words
-    assert "`offer`" in body and "`emit_completion`" in body
-    assert body.index("`offer`") < body.index("`emit_completion`")
-    offer_sentences = [s for s in _sentences(body) if "`offer`" in s]
-    assert any(re.search(r"\bonce\b", s) for s in offer_sentences), offer_sentences
-    after_offer = body[body.index("`offer`"):]
-    assert re.search(r'`emit_completion`[^.]*status:\s*"ok"', after_offer), body
-    # nothing tells the worker to stop short of completing, or not to complete
-    assert "Nothing else" not in body
-    for sentence in _sentences(body):
-        if "emit_completion" in sentence:
-            assert not re.search(r"\b(do not|don't|never|avoid|without)\b", sentence, re.I), sentence
-
-
-def test_the_fixture_check_job_completes_with_status_ok():
-    """emit_completion's status decides how the job ends: anything but "ok" is not
-    a clean ending (``failed`` maps to the terminal ``error``), so the fixture's
-    completion instruction names ``status: "ok"`` and no other status."""
-    text = (ROOT / "skills" / "fixture-check" / "SKILL.md").read_text()
-    body = text.split("---", 2)[2] if text.startswith("---") else text
-    completing = [s for s in _sentences(body) if "`emit_completion`" in s]
-    assert completing, body
-    statuses = [st for s in completing for st in re.findall(r'status:\s*"([^"]*)"', s)]
-    assert statuses == ["ok"], statuses
 
 def test_the_fixture_manifest_version_matches_the_server_info_version():
     """A pinned-SHA install requires the manifest version to match the ref, and the

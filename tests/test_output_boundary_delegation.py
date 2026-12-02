@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import json
 from dataclasses import replace
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -231,23 +230,6 @@ async def test_a_launch_owing_nothing_stores_no_note(tmp_path, monkeypatch):
     payload = json.loads(res["content"][0]["text"])
     assert payload["status"] == "pending" and "casa_note" not in payload
     assert reg.job_registry.get(payload["delegation_id"]).output_note == ""
-
-
-# ---------------------------------------------------------------------------
-# Engagement-origin sends resolve the engagement's own scope
-# ---------------------------------------------------------------------------
-
-def test_current_scope_prefers_a_bound_engagement_and_carries_its_note():
-    eng = SimpleNamespace(id="eng-1", status="active",
-                          origin={"role": "assistant", "channel": "telegram", "_tg_bot": 111, "chat_id": 500,
-                                  "_inherited_note": WROTE})
-    token = tools.engagement_var.set(eng)
-    try:
-        s = tools._current_scope()
-    finally:
-        tools.engagement_var.reset(token)
-    assert s.id == "eng-1"
-    assert s.admit(K.CAPTION, "the report") == WROTE + "\n\nthe report"
 
 
 def test_launch_note_helper_resolves_the_note_and_leaves_the_origin_clean_when_nothing_is_owed():

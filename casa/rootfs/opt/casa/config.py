@@ -32,8 +32,7 @@ MODEL_MAP: dict[str, str] = {
 # #1353: the reasoning effort Casa passes with every call, keyed by the full
 # model id the call runs. Under the shipped option defaults this is the
 # per-role decision: the assistant (Opus 5.5) at medium; the butler, the
-# concierge, the tier classifier and query_engager's synthesis
-# (Haiku 5.5) at low; the finance specialist (Sonnet 5.5) at medium; the
+# concierge and the tier classifier (Haiku 5.5) at low; the finance specialist (Sonnet 5.5) at medium; the
 # configurator (pinned to Sonnet 5) at high. Casa
 # passes it explicitly because the CLI's own default differs by model and
 # moves between CLI versions. An id not listed here gets no effort, and the
@@ -44,25 +43,6 @@ MODEL_EFFORT: dict[str, str] = {
     "claude-sonnet-5-5": "medium",
     "claude-sonnet-5": "high",
 }
-
-
-# #1353: a resident-hosted plugin job records its host's model at launch
-# (``origin.plugin_job.model``) and is rebuilt from that record when it
-# resumes, so a job launched before the 5.5 move carries an id the residents
-# no longer run. A resident only ever resolves one of MODEL_MAP's values, so a
-# recorded pre-5.5 id is always one of these three and resumes on its
-# successor. Applied to that record only: ``claude-sonnet-5`` is still a model
-# Casa runs, for the configurator.
-_RESIDENT_MODEL_SUCCESSOR: dict[str, str] = {
-    "claude-opus-5": MODEL_MAP["opus"],
-    "claude-sonnet-5": MODEL_MAP["sonnet"],
-    "claude-haiku-4-5": MODEL_MAP["haiku"],
-}
-
-
-def current_resident_model(recorded: str) -> str:
-    """The model a resident-hosted job recorded as *recorded* runs on now."""
-    return _RESIDENT_MODEL_SUCCESSOR.get(recorded, recorded)
 
 
 def effort_for(model: str | None) -> str | None:
@@ -570,11 +550,6 @@ class TriggerSpec:
     # where the turn's scope registers it and prepends it to whatever the
     # model sends. Empty for every other trigger.
     output_note: str = ""
-    # S6 (INV-TRIG-022): a scheduled entry whose target is a plugin job — the fire
-    # starts the job directly, no resident turn; empty for every other trigger
-    job: str = ""
-    task: str = ""
-    context: str = ""
     # A scheduled entry whose request goes into another agent's own chat
     # session (its main): the role named here. The fire writes one line of
     # Casa's there instead of a scheduled turn; empty for every other trigger.

@@ -10,7 +10,6 @@ import pytest
 import agent as agent_mod
 import plugin_outbox
 import tools
-from channels.tg_address import TgAddress
 from output_boundary_testing import with_scope
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.unit]
@@ -35,7 +34,6 @@ def wired(tmp_path):
     tools.init_tools(
         channel_manager=cm, bus=MagicMock(), specialist_registry=MagicMock(),
         mcp_registry=MagicMock(), trigger_registry=MagicMock(),
-        engagement_registry=MagicMock(),
     )
     token = agent_mod.origin_var.set(with_scope({"role": "assistant", "channel": "telegram",
                                       "chat_id": 1197017861}))
@@ -116,25 +114,6 @@ async def test_origin_refusals(wired, origin, expected):
     ch.send_media.assert_not_awaited()
 
 
-async def test_engagement_origin_preferred(wired):
-    ob, ch = wired
-    path = _drop(ob, "b.pdf", PDF)
-    # origin_var and the job's origin say chat 1197017861, but the job's
-    # delivery says chat 42.
-    eng = MagicMock()
-    eng.origin = {"channel": "telegram", "chat_id": 1197017861}
-    # the job's delivery, decided at its birth, is where its file goes
-    eng.delivery = TgAddress(111, 42)
-    eng.status = "active"
-    eng.context_rebuild_pending = False
-    etok = tools.engagement_var.set(eng)
-    try:
-        await tools.send_media.handler({"path": path, "kind": "document"})
-    finally:
-        tools.engagement_var.reset(etok)
-    assert ch.send_media.await_args.kwargs["context"]["chat_id"] == 42
-
-
 @pytest.mark.parametrize("args,expected", [
     ({"kind": "document"}, "invalid_arguments"),            # missing path
     ({"path": "/x", "kind": "movie"}, "invalid_arguments"),  # unknown kind
@@ -200,7 +179,7 @@ async def test_channel_unavailable_when_manager_missing(tmp_path):
     ob = plugin_outbox.init_outbox(str(tmp_path / "ob2"))
     tools.init_tools(channel_manager=None, bus=MagicMock(),
                      specialist_registry=MagicMock(), mcp_registry=MagicMock(),
-                     trigger_registry=MagicMock(), engagement_registry=MagicMock())
+                     trigger_registry=MagicMock())
     token = agent_mod.origin_var.set(with_scope({"channel": "telegram", "chat_id": 5}))
     try:
         res = await tools.send_media.handler({"path": "/x", "kind": "document"})
@@ -294,11 +273,10 @@ async def test_capture_runs_off_loop(wired, monkeypatch):
 
 async def test_delegated_finance_origin_numeric_string_chat(wired):
     ob, ch = wired
-    # A delegated finance turn carries its origin via origin_var (NOT engagement_var)
+    # A delegated finance turn carries its origin via origin_var
     # with a numeric-STRING chat_id. The tool must coerce to int and target it.
     token = agent_mod.origin_var.set(with_scope({"role": "finance", "channel": "telegram", "chat_id": "1197017861"}))
     try:
-        assert tools.engagement_var.get(None) is None
         path = _drop(ob, "fin.pdf", PDF)
         res = await tools.send_media.handler({"path": path, "kind": "document"})
     finally:

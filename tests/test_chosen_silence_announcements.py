@@ -1,7 +1,7 @@
 """#1079 — a clean chosen silence discharges the announcement it answers.
 
 A durable announcement (a delegation terminal notice, live or replayed at boot,
-a replayed ORPHAN notice, or a replayed engagement outcome) reaches the resident
+or a replayed ORPHAN notice) reaches the resident
 through ``Agent._synthesize_delegation_turn``. When the resident's answer is a
 deliberate ``<silent/>`` — no error, no consumed SDK retry, a channel present,
 and every piece of model-authored content Casa committed to the operator on the
@@ -479,72 +479,3 @@ async def test_replayed_failure_chosen_silence_clears_marker_once(
     fresh = await _jobs(tmp_path, 400.0)
     assert await fresh.recover_after_restart() == []
 
-
-def _driver_double():
-    d = MagicMock()
-    d.cancel = AsyncMock()
-    for hook in ("finalize_completion_post", "finalize_summary",
-                 "settle_all_open_questions", "drain_inbound_spool"):
-        delattr(d, hook)
-    return d
-
-
-async def test_replayed_engagement_chosen_silence_clears_durable_obligation(
-    resident, tmp_path, monkeypatch,
-):
-    import casa_core
-    import tools
-    from engagement_registry import EngagementRegistry
-
-    agent, stub = resident
-    tombstone = tmp_path / "engagements.json"
-    reg = EngagementRegistry(tombstone_path=str(tombstone))
-    topic = MagicMock()
-    topic_cm = MagicMock()
-    topic_cm.get.return_value = topic
-    tools.init_tools(
-        channel_manager=topic_cm, bus=_BusProbe(),
-        specialist_registry=MagicMock(), mcp_registry=MagicMock(),
-        engagement_registry=reg,
-    )
-    rec = await reg.create(
-        kind="specialist", role_or_type="finance", driver="in_casa",
-        task="reconcile the ledger",
-        origin={"role": ROLE, "channel": "telegram", "_tg_bot": 111, "chat_id": "123",
-                "cid": "route-1", "user_text": QUESTION})
-    await tools._finalize_engagement(
-        rec, outcome="completed", text="reconciled",
-        next_steps=[], driver=_driver_double())
-    # The resident's own channel manager for the narration turn.
-    tools.init_tools(
-        channel_manager=agent._channel_manager, bus=MagicMock(),
-        specialist_registry=MagicMock(), mcp_registry=MagicMock(),
-    )
-
-    registry = EngagementRegistry(tombstone_path=str(tombstone))
-    await registry.load()
-    assert [r.id for r in registry.records_owing_terminal_notification()] == [
-        rec.id]
-    bus = _BusProbe()
-    await casa_core._replay_one_engagement_outcome(
-        registry, bus, registry.get(rec.id), assistant_role=ROLE)
-    assert len(bus.sent) == 1
-    notice = bus.sent[0]
-    assert (notice.target, notice.channel, notice.context["chat_id"]) == (
-        ROLE, "telegram", "123")
-    assert notice.content.status == "ok"
-    assert notice.content.result_available is False
-    assert [r.id for r in registry.records_owing_terminal_notification()] == [
-        rec.id]
-
-    counted = _Counted(notice.on_delivery)      # the REAL _engagement_delivery_ack
-    notice.on_delivery = counted
-    factory = _Factory([[_mk_assistant("<silent/>")]])
-    response, seen = await _handle(agent, notice, factory, monkeypatch)
-
-    _assert_one_silent_discharge(stub, response, seen, counted)
-    assert registry.records_owing_terminal_notification() == []
-    fresh = EngagementRegistry(tombstone_path=str(tombstone))
-    await fresh.load()
-    assert fresh.records_owing_terminal_notification() == []
-    assert fresh.get(rec.id).terminal_notification_pending is False

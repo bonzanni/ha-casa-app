@@ -50,7 +50,7 @@ builder follows on its own resolution ([`guest-summons.md`](guest-summons.md)) �
 plugin set before anything derives from it, so SDK plugins, grants, the protected map and
 (for residents) the recorded binding all reflect what the session actually loads; the
 setup-episode worker holds a settled episode until the secrets resolve, because a
-trigger-consent round can settle while the installing engagement is still wiring them; and
+trigger-consent round can settle while the installing run is still wiring them; and
 for a *resident* execution target the worker additionally holds until that agent's next
 session build will carry the episode's exact artifact — a binding published while the
 plugin was withheld keeps excluding it until an agent reload, and a dispatch into that
@@ -71,21 +71,7 @@ on the old value even though the binding passes the gate. Both heal through the 
 seams, and neither is something verification can fully see: a plain-value rotation shows
 as reload-pending only until the plugin-env reload lands, and an unchanged `op://`
 reference cannot be compared at all — a warm session on a rotated credential reports
-ready. A specialist job's engagement records the plugin set *admitted just before its
-record is created* (one filter feeding the record and the launch), and every later build —
-including resume — re-applies current-environment admission control; an environment
-change after that admission point — even one that RESOLVES a variable moments later — is
-not re-admitted into this engagement, and a change during the engagement can still make a
-build differ from the record. For a specialist that declares `requires:`, the set that
-filter receives is the one its requires gate admitted before the launch's earlier awaits plus
-each plugin a resolve taken just before the record is created returns beyond it (by registry
-name and by runtime name), so a plugin assigned while the launch awaits joins the
-engagement, and nothing the gate admitted is re-checked against `requires:` or dropped
-for having been unassigned meanwhile — only that environment filter can still withhold
-one (#1179); a plugin assigned after that resolve joins the next engagement, as for every
-specialist. Wiring a
-secret mid-engagement does not make the plugin appear on resume when it was withheld at
-creation — a new engagement picks it up.
+ready.
 
 **INV-PLUG-009**: An environment variable a plugin's manifest declares in `casa.setupProvides` does not withhold that plugin, and while it is unresolved the session build passes it to the CLI as an explicit empty string rather than letting the reference expand to a literal placeholder.
 

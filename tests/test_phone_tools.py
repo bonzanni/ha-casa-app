@@ -11,7 +11,6 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 import pytest
 import yaml
@@ -91,11 +90,10 @@ def channel(monkeypatch: pytest.MonkeyPatch) -> Channel:
 
 
 @contextmanager
-def _turn(clearance: str = "private", *, engagement=None,
+def _turn(clearance: str = "private", *,
           drop: tuple[str, ...] = (), **overrides):
     """A turn in the operator's direct Telegram chat, stamped *clearance*."""
     import agent as agent_mod
-    import tools as tools_mod
     origin = {
         "role": "assistant", "execution_role": "assistant",
         "channel": "telegram", "source": "telegram",
@@ -107,11 +105,9 @@ def _turn(clearance: str = "private", *, engagement=None,
     for key in drop:
         del origin[key]
     tok = agent_mod.origin_var.set(origin)
-    eng_tok = tools_mod.engagement_var.set(engagement)
     try:
         yield
     finally:
-        tools_mod.engagement_var.reset(eng_tok)
         agent_mod.origin_var.reset(tok)
 
 
@@ -176,14 +172,9 @@ async def test_both_tools_refuse_below_private_clearance(
 async def test_changes_and_transcript_refused_outside_direct_chat(
         opened: PhoneStore, channel: Channel) -> None:
     _add_call(opened, "c1", time.time() - 60, transcript=WORDS)
-    engagement = MagicMock()
-    engagement.context_rebuild_pending = False
-    engagement.kind = "executor"
-    engagement.origin = None
     for overrides in ({"execution_role": "butler"},
                       {"synthetic": "scheduled"},
-                      {"message_type": "scheduled"},
-                      {"engagement": engagement}):
+                      {"message_type": "scheduled"}):
         with _turn(**overrides):
             for name, args in [
                     ("read_call", {"part": "transcript"}),

@@ -2,8 +2,8 @@
 
 A rich message arrives with ``text`` and ``caption`` both ``None``; its content
 is in ``api_kwargs["rich_message"]``. Every place that reads a quoted message's
-text (the reply note, a guest summons' note, a reply to a task's post, a file
-sent as a reply to a task's post) reads it through ``quoted_text``.
+text (the reply note, a guest summons' note, a reply to a task's post) reads
+it through ``quoted_text``.
 """
 from __future__ import annotations
 
@@ -14,10 +14,9 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-import agent_inbox as ai
 from channels.telegram import quoted_text
 from telegram_reply_harness import BOT, OPERATOR, _channel
-from test_file_handoff_route import FIN, _reply_msg, routed  # noqa: F401
+from test_file_handoff_route import FIN
 from test_inbound_files import _clean_module_state, wired  # noqa: F401
 
 HEADING = "Invoice 913"
@@ -101,21 +100,3 @@ async def test_task_reply_carries_the_rich_text(monkeypatch):
         == "taken"
     assert submitted == [f"[replying to «{HEADING}»]\npay it"]
 
-
-@pytest.mark.asyncio
-async def test_task_file_carries_the_rich_text(routed, monkeypatch):  # noqa: F811
-    ch = routed.ch
-    monkeypatch.setattr(ai, "grant_task_file", lambda task_id, path: None)
-    ch._engagement_registry = NS(get=lambda task_id: NS(id=task_id))
-    delivered = []
-
-    async def deliver(rec, text, **kw):
-        delivered.append(kw)
-    ch.deliver_operator_reply = deliver
-    msg = _reply_msg()
-    msg.reply_to_message = _received_rich(RICH, message_id=11)
-    ref = NS(kind="job", task_id="j-1", executor=FIN)
-    user = NS(id=msg.from_user.id, first_name="Op")
-    await ch._route_task_file(msg.chat.id, user, msg, ("task", ref, "reply"))
-    assert len(delivered) == 1
-    assert delivered[0]["quoted_text"].splitlines()[0] == HEADING

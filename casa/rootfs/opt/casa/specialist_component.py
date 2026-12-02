@@ -31,14 +31,16 @@ MAX_SCOPED_NAME_BYTES = 72
 #     both reviewers); surfaced on the install consent DM.
 #   - send_media kept: the shipped finance specialist's reporting flow needs
 #     it; bounded by a code-owned per-context quota at dispatch (tools.py).
-# Enforced at three layers: HERE (install/upgrade/rollback restage, before
-# consent), agent_loader's load-time clamp (pre-existing installs), and the
-# dispatch-time ceiling in tools.py (already-live engagement records).
+# Enforced at two layers: HERE (install/upgrade/rollback restage, before
+# consent) and agent_loader's load-time clamp at start (pre-existing installs).
 SPECIALIST_CASA_TOOL_ALLOWLIST: frozenset[str] = frozenset({
-    "query_engager", "emit_completion", "ask_user",
+    "ask_user",
     "search_memory", "browse_memory_day", "open_memory", "ack_event",
     "get_schedule", "send_media",
 })
+# Casa tools that are gone but that a published component may still declare:
+# accepted by the ceiling, never granted.
+RETIRED_SPECIALIST_CASA_TOOLS: frozenset[str] = frozenset({"query_engager", "emit_completion"})
 
 _CASA_SERVER_GRANT = "mcp__casa-framework"
 _CASA_TOOL_PREFIX = "mcp__casa-framework__"
@@ -62,7 +64,7 @@ def specialist_casa_tool_violations(allowed: object) -> list[str]:
             out.append(entry)
         elif (entry.startswith(_CASA_TOOL_PREFIX)
                 and entry[len(_CASA_TOOL_PREFIX):]
-                not in SPECIALIST_CASA_TOOL_ALLOWLIST):
+                not in SPECIALIST_CASA_TOOL_ALLOWLIST | RETIRED_SPECIALIST_CASA_TOOLS):
             out.append(entry)
     return out
 

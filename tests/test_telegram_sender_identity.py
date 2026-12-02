@@ -223,48 +223,23 @@ class TestButtonTapIdentity:
         assert prov.user_peer == "telegram:999"
 
 
-class TestEngagementInheritsItsOriginClearance:
-    """Terra r2: an engagement's tool calls bind ``engagement_var`` but no
-    ambient origin, so a clearance keyed off the ambient origin fell through
-    to the telegram channel default (private) — letting an engagement started
-    by a non-operator recall the operator's private memory."""
+class TestOriginClearanceMarkers:
+    """The clearance an access-control decision uses is keyed off the markers
+    the turn's own origin carries."""
 
-    def _clearance(self, eng_origin, ambient=None):
+    def _clearance(self, ambient=None):
         import tools as tools_mod
         from sensitivity import clearance_for_origin
 
-        class _Rec:
-            def __init__(self, origin):
-                self.origin = origin
-
-        token = tools_mod.engagement_var.set(
-            _Rec(eng_origin) if eng_origin is not None else None)
-        try:
-            route, clearance = tools_mod._origin_clearance_markers(ambient or {})
-        finally:
-            tools_mod.engagement_var.reset(token)
+        route, clearance = tools_mod._origin_clearance_markers(ambient or {})
         return clearance_for_origin(route, clearance, "telegram")
 
-    def test_engagement_started_by_a_non_operator_reads_public(self):
-        assert self._clearance(
-            {"_origin_route": "telegram", "_origin_clearance": "public"}
-        ) == "public"
-
-    def test_engagement_started_by_the_operator_still_reads_private(self):
-        assert self._clearance(
-            {"_origin_route": "telegram", "_origin_clearance": "private"}
-        ) == "private"
-
-    def test_record_without_markers_keeps_channel_behaviour(self):
-        # Non-regressive: engagements created before this release, and origins
-        # that stamp no route, resolve exactly as they did.
-        assert self._clearance({}) == "private"
+    def test_an_origin_without_markers_keeps_channel_behaviour(self):
+        # Origins that stamp no route resolve exactly as they did.
         assert self._clearance(None) == "private"
 
-    def test_an_ambient_origin_is_never_overridden_by_the_record(self):
-        # A delegated IN-PROCESS turn carries its own origin; the engagement
-        # record must not displace it.
+    def test_an_ambient_origins_markers_decide(self):
+        # A delegated IN-PROCESS turn carries its own origin.
         assert self._clearance(
-            {"_origin_route": "telegram", "_origin_clearance": "public"},
-            ambient={"_origin_route": "telegram", "_origin_clearance": "private"},
-        ) == "private"
+            ambient={"_origin_route": "telegram", "_origin_clearance": "public"},
+        ) == "public"

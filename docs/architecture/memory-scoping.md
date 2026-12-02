@@ -11,8 +11,7 @@ last_reviewed: 2026-11-09
 Which stored facts a given reader gets back: the read-clearance model — per channel, per
 Telegram sender via the stamped origin, failing closed — the ledgers Casa maintains, one per
 clearance it serves, each written only from what that clearance can read, the check every
-read path makes on each object it returns, the clearance an engagement
-inherits from its creating turn, and who may steer a job. How a
+read path makes on each object it returns. How a
 ledger is served, what a
 caller is told when the store cannot answer, and what a caller may claim from what comes
 back are [`architecture/memory-serving.md`](memory-serving.md) and
@@ -74,34 +73,6 @@ the reader's ledger does not hold gets
 the same answer as an id that does not exist, whether it names an object of another ledger
 or nothing at all.
 
-**An engagement reads at the clearance of the turn that created it.** This needs stating
-because the mechanism is not the obvious one: an engagement's own tool calls run bound to the
-engagement record, and where the ambient turn origin they run under carries no route of its
-own, a clearance resolved from that origin alone would find nothing and fall through to the
-channel default, handing an engagement started by a low-clearance sender the operator's
-private tier. The engagement's recorded origin carries the markers its creating turn was
-stamped with, and that is what its reads resolve against: its own recall and the engager-side
-context it can query. No engagement starts another: an engagement is created only by
-starting a job, through the `start_job` tool or a scheduled job's fire
-(`tools.py::start_scheduled_job`), and no engagement session can call `start_job` — a
-specialist engagement's casa-framework tools stay inside the consumer-safe ceiling
-(`specialist_component.SPECIALIST_CASA_TOOL_ALLOWLIST`, checked again at dispatch), and a
-resident-hosted plugin job holds only `report_job_progress` and `emit_completion`. Every
-engagement is therefore created by a resident's turn, a specialist's delegated turn (whose
-origin copies its caller's route and clearance), or a scheduled fire (which stamps them as the DM ingress does), and its record
-carries that turn's markers. An engagement
-whose record predates this (or came from an origin that stamps no
-route) keeps the channel-keyed behaviour.
-
-Inheritance at creation is only half the rule, because a job is *steerable*. It is steered
-only in the direct chat: a reply quoting one of its posts goes into it when the sender is the
-authenticated operator who started it, in that chat (INV-BGJOB-012,
-[`background-job-direct-chat.md`](background-job-direct-chat.md)), and a tap on its buttons is
-resolved for that operator alone. So the job keeps reading at the clearance of
-the turn that started it, and its session, which holds what it read there, takes direction
-only from the operator who started it.
-
-
 ## Contracts & invariants
 
 **INV-MEM-003**: An unrecognised channel reads at the least-sensitive tier.
@@ -155,23 +126,12 @@ or event is withdrawn whole, with whatever else it held.
 
 **INV-MEM-034**: Every memory read path checks each object it returns against the reader's clearance — the served view and `open_memory` by ledger, the correction note by ledger and each correction's own tier, search hits, their window neighbours and date browse by event tier before paging and counts — and an id the reader's ledger does not hold gets the same answer as an id that does not exist.
 
-Enforced in each read function rather than by its callers, so a tool, the engager query, a
+Enforced in each read function rather than by its callers, so a tool, a
 delegated run and a resident turn all inherit it. Pinned by a matrix of every path against
 every reader clearance over one store holding a canary at every tier.
 
 What it does not cover: the meter, which reports counts per ledger to the operator, and the
 whole-store export, which is the operator's own copy.
-
-**INV-MEM-045**: An engagement's reads resolve clearance from the origin markers its own record carries.
-
-Enforced where the markers are resolved for an access-control decision: the ambient origin
-wins when it has a route of its own (an in-process delegated turn), otherwise the bound
-engagement record supplies them. Every read an engagement can perform resolves through it:
-its own recall and the engager-side context.
-
-What it does not cover: a record carrying no markers falls back to channel-keyed clearance,
-which on Telegram is private — so this tightens what a *newly* stamped origin can reach, and
-does not reach engagements created before the markers existed.
 
 ## Failure behavior
 
@@ -214,7 +174,6 @@ by default. Write access is a separate, deliberate addition
 **Related**
 - [`architecture/memory.md`](../architecture/memory.md)
 - [`architecture/memory-lifecycle.md`](../architecture/memory-lifecycle.md)
-- [`architecture/engagements.md`](../architecture/engagements.md)
 - [`architecture/memory-writer.md`](../architecture/memory-writer.md)
 - [`architecture/memory-serving.md`](../architecture/memory-serving.md)
 - [`architecture/memory-tools.md`](../architecture/memory-tools.md)

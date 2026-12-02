@@ -13,16 +13,13 @@ child process this test started, by its own pid.
 from __future__ import annotations
 
 import asyncio
-import json
 import os
-import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
 
-import tools
 from memory import transcript_runs
 from session_registry import SessionRegistry
 from session_sweeper import SessionSweeper
@@ -32,9 +29,6 @@ from transcript_runs_support import kill_child, rows, write_transcript
 pytestmark = [pytest.mark.asyncio]
 
 AGENT_HOME = "/config/agent-home/assistant"
-ORIGIN = {"role": "assistant", "channel": "telegram", "chat_id": "4242",
-          "_origin_route": "telegram", "_origin_clearance": "private",
-          "_tg_bot": 111}
 
 
 @pytest.fixture
@@ -173,126 +167,6 @@ async def test_a_failed_naming_keeps_the_resident_transcript(home):
     assert path.exists()
 
 
-FAILED_NAMING_ENGAGEMENT_CHILD = r"""
-import sqlite3
-from types import SimpleNamespace
-from claude_agent_sdk import AssistantMessage, SystemMessage, TextBlock, ResultMessage
-from memory import capture as cap, transcript_runs
-import tools
-from drivers.in_casa_driver import InCasaDriver
-from engagement_registry import EngagementRegistry
-from channels.tg_address import TgAddress
-from test_agent_process import _mk_result
-from transcript_runs_support import write_transcript
-import job_inbox
-from pathlib import Path
-sid, tombstone, cwd = sys.argv[5:8]
-job_inbox.INBOX_ROOT = Path(os.path.dirname(tombstone)) / "job-inbox"
-
-class Reg:
-    def get(self, role):
-        return SimpleNamespace(role=role, cwd=cwd)
-tools._specialist_registry = Reg()
-
-def locked(*a, **k):
-    raise sqlite3.OperationalError("database is locked")
-transcript_runs.name_session = locked
-real_record = cap.record
-
-async def record(item):
-    receipt = await real_record(item)
-    if getattr(item, "speaker_kind", "") == "specialist":
-        stop()      # captured, result not yet confirmed
-    return receipt
-cap.record = record
-
-class Stream:
-    async def emit(self, text): return None
-    async def finalize(self, text): return None
-
-from turn_scripted_session import TurnScriptedSession, attach_session
-
-class Client(TurnScriptedSession):
-    async def receive_response(self):
-        yield SystemMessage(subtype="init", data={"session_id": sid})
-        write_transcript(cwd, sid)
-        yield AssistantMessage(content=[TextBlock(text="answer")], model="m",
-                               session_id=sid)
-        yield _mk_result(sid)
-
-async def main():
-    reg = EngagementRegistry(tombstone_path=tombstone)
-    rec = await reg.create(kind="specialist", role_or_type="finance",
-                           driver="in_casa", task="t",
-                           origin=json.loads(sys.argv[8]))
-    open(os.path.join(os.path.dirname(marker), "engagement-id"), "w").write(rec.id)
-    drv = InCasaDriver(persist_session_id=reg.persist_session_id)
-    attach_session(drv, rec, Client())
-    drv.submit_operator(rec, "topic message", tg_message=TgAddress(111, 4242, 55))
-    await asyncio.Event().wait()    # the turn runs on the driver's tasks
-import json
-asyncio.run(main())
-"""
-
-
-async def test_a_failed_naming_keeps_the_engagement_transcript(home, monkeypatch):
-    """An in_casa engagement turn whose naming write fails: the record names
-    the session, the run is killed after its capture and before its
-    confirmation, the engagement later ends; the real reaper keeps the
-    transcript. Red case: the unnamed row ignored per session."""
-    from engagement_registry import EngagementRegistry
-    from engagement_transcript_reaper import reap_engagement_transcripts
-    from test_engagement_transcript_reaper import _specialists
-
-    sid, cwd = str(uuid.uuid4()), str(home.tmp / "agent-home" / "finance")
-    tombstone = home.tmp / "engagements.json"
-    kill_child(FAILED_NAMING_ENGAGEMENT_CHILD, home.store, home.tmp, sid,
-               str(tombstone), cwd, json.dumps(ORIGIN), env=_env())
-    (row,) = rows(home.store)
-    assert (row["kind"], row["directory"], row["session_id"],
-            row["confirmed_at"]) == ("engagement", cwd, None, None)
-    eid = (home.tmp / "engagement-id").read_text()
-    _specialists(monkeypatch, finance=SimpleNamespace(role="finance", cwd=cwd))
-    reg = EngagementRegistry(tombstone_path=str(tombstone))
-    await reg.load()
-    assert reg.get(eid).sdk_session_id == sid
-    await reg.mark_completed(eid, time.time())
-    path = write_transcript(cwd, sid)
-    await reap_engagement_transcripts(reg, now=time.time() + 400 * 86400)
-    assert path.exists()
-
-
-# --- an unnamed row in a shared folder ---------------------------------------------
-
-async def test_an_unnamed_row_holds_a_shared_folder_until_it_is_confirmed(
-        home, monkeypatch):
-    """An unconfirmed, unnamed row in a specialist's shared folder keeps a
-    sibling engagement's transcript there; once it is confirmed, the
-    sibling's goes."""
-    from engagement_registry import EngagementRegistry
-    from engagement_transcript_reaper import reap_engagement_transcripts
-    from test_engagement_transcript_reaper import _specialists
-
-    cwd = str(home.tmp / "agent-home" / "finance")
-    _specialists(monkeypatch, finance=SimpleNamespace(role="finance", cwd=cwd))
-    run = transcript_runs.register(home.store, kind="engagement",
-                                   role="finance", directory=cwd)
-    reg = EngagementRegistry(tombstone_path=str(home.tmp / "e.json"))
-    sibling = await reg.create(kind="specialist", role_or_type="finance",
-                               driver="in_casa", task="t", origin={})
-    other = str(uuid.uuid4())
-    await reg.persist_session_id(sibling.id, other)
-    await reg.mark_completed(sibling.id, time.time())
-    path = write_transcript(cwd, other)
-    later = time.time() + 400 * 86400
-
-    await reap_engagement_transcripts(reg, now=later)
-    assert path.exists()
-    transcript_runs.confirm(home.store, run)
-    await reap_engagement_transcripts(reg, now=later)
-    assert not path.exists()
-
-
 RETRY_FAILED_NAMING_CHILD = r"""
 import sqlite3
 from pathlib import Path
@@ -358,57 +232,6 @@ async def test_a_run_that_moved_to_a_session_it_could_not_name_keeps_it(home):
     assert path_b.exists()
 
 
-async def test_a_cwd_reload_never_moves_where_an_engagement_is_held(
-        home, monkeypatch):
-    """A specialist engagement opens in folder A; a configuration reload
-    then points the specialist at B before its next turn. That turn's run
-    registers A (the cwd persisted at the first open), and with the
-    configuration back at A the real reaper keeps A's transcript while that
-    run is unconfirmed. Red case: the folder read from the configuration at
-    registration (B)."""
-    from claude_agent_sdk import ClaudeAgentOptions
-
-    import drivers.in_casa_driver as drv_mod
-    from drivers.in_casa_driver import InCasaDriver, _EngagementCapture
-    from engagement_registry import LAUNCH_CWD_KEY, EngagementRegistry
-    from engagement_transcript_reaper import reap_engagement_transcripts
-    from test_engagement_transcript_reaper import _specialists
-
-    a = str(home.tmp / "agent-home" / "finance-a")
-    b = str(home.tmp / "agent-home" / "finance-b")
-
-    class _Client:
-        def __init__(self, options):
-            self.options = options
-
-        async def __aenter__(self):
-            return self
-
-    monkeypatch.setattr(drv_mod, "ClaudeSDKClient", _Client)
-    _specialists(monkeypatch, finance=SimpleNamespace(role="finance", cwd=a))
-    reg = EngagementRegistry(tombstone_path=str(home.tmp / "e.json"))
-    rec = await reg.create(kind="specialist", role_or_type="finance",
-                           driver="in_casa", task="t", origin=dict(ORIGIN))
-    await InCasaDriver().open(
-        rec, ClaudeAgentOptions(cwd=a))
-    sid = str(uuid.uuid4())
-    await reg.persist_session_id(rec.id, sid)          # persists the origin
-    assert rec.origin[LAUNCH_CWD_KEY] == a
-
-    _specialists(monkeypatch, finance=SimpleNamespace(role="finance", cwd=b))
-    turn = _EngagementCapture(rec)
-    await turn.register(sid)
-    assert [r["directory"] for r in rows(home.store)] == [a]
-    await reg.mark_completed(rec.id, time.time())
-    _specialists(monkeypatch, finance=SimpleNamespace(role="finance", cwd=a))
-    reloaded = EngagementRegistry(tombstone_path=str(home.tmp / "e.json"))
-    await reloaded.load()
-    path = write_transcript(a, sid)
-    await reap_engagement_transcripts(reloaded, now=time.time() + 400 * 86400)
-    assert path.exists()
-    turn.run.close()
-
-
 async def test_a_held_session_keeps_its_pointer_and_goes_on_a_later_sweep(home):
     """An expired, confirmed resident session is due while another turn in
     the same folder is unconfirmed: the sweep keeps its pointer and its
@@ -434,65 +257,6 @@ async def test_a_held_session_keeps_its_pointer_and_goes_on_a_later_sweep(home):
     transcript_runs.confirm(home.store, other)
     await sweeper._sweep_once()
     assert reg.get("telegram-held") is None and not path.exists()
-
-
-async def test_a_rebuilt_or_resumed_engagement_stays_in_its_launch_folder(
-        home, monkeypatch):
-    """An engagement opened in A is resumed, twice, after a reload pointed
-    its specialist at B: every client still launches in A, so at day 31 the
-    reaper deletes its session there. Red case: a resume taking the
-    configured cwd, leaving the session it continues in B where nothing
-    reaps it."""
-    from claude_agent_sdk import ClaudeAgentOptions
-
-    import drivers.in_casa_driver as drv_mod
-    from drivers.in_casa_driver import InCasaDriver
-    from engagement_registry import EngagementRegistry
-    from engagement_transcript_reaper import reap_engagement_transcripts
-    from test_engagement_transcript_reaper import _specialists
-
-    a = str(home.tmp / "agent-home" / "finance-a")
-    b = str(home.tmp / "agent-home" / "finance-b")
-    launched = []
-
-    class _Client:
-        def __init__(self, options):
-            launched.append(options.cwd)
-            self._closed = asyncio.Event()
-
-        async def __aenter__(self):
-            return self
-
-        async def receive_messages(self):
-            await self._closed.wait()
-            return
-            yield
-
-        async def disconnect(self):
-            self._closed.set()
-
-    monkeypatch.setattr(drv_mod, "ClaudeSDKClient", _Client)
-    monkeypatch.setattr(tools, "build_engagement_resume_options",
-                        lambda engagement, sid: ClaudeAgentOptions(cwd=b, resume=sid))
-    _specialists(monkeypatch, finance=SimpleNamespace(role="finance", cwd=a))
-    reg = EngagementRegistry(tombstone_path=str(home.tmp / "e.json"))
-    rec = await reg.create(kind="specialist", role_or_type="finance",
-                           driver="in_casa", task="t", origin=dict(ORIGIN))
-    drv = InCasaDriver(record_lookup=reg.get)
-    drv._persist_applied_profiles = lambda engagement: asyncio.sleep(0)
-    await drv.open(rec, ClaudeAgentOptions(cwd=a))
-    sid = str(uuid.uuid4())
-    await reg.persist_session_id(rec.id, sid)
-    _specialists(monkeypatch, finance=SimpleNamespace(role="finance", cwd=b))
-    for _ in range(2):
-        await drv.cancel(rec)                    # suspended, then resumed
-        await drv.resume(rec, sid)
-    assert launched == [a, a, a]
-    await reg.mark_completed(rec.id, time.time())
-    await drv.cancel(rec)
-    path = write_transcript(a, sid)
-    await reap_engagement_transcripts(reg, now=time.time() + 31 * 86400)
-    assert not path.exists()
 
 
 async def test_no_run_of_the_session_starts_between_the_sweeps_check_and_delete(

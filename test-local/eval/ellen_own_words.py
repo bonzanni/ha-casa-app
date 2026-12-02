@@ -5,9 +5,9 @@ and question the delegate gave kept exactly.
 
 Live-model gate. It drives the resident's REAL compiled text projection
 (``prompt_compiler.projection_for``, loaded with ``binding_commit=False`` so
-nothing under /config or /data is written) plus a ``<delegates>``/``<jobs>``
-block of the shape ``agent._render_prompt_surface`` renders. ``delegate_to_agent``,
-``ask_user`` and ``start_job`` are side-effect-free FAKES carrying the
+nothing under /config or /data is written) plus a ``<delegates>``
+block of the shape ``agent._render_prompt_surface`` renders. ``delegate_to_agent``
+and ``ask_user`` are side-effect-free FAKES carrying the
 PRODUCTION descriptions and input schemas from ``tools.py``; the fake
 ``delegate_to_agent`` answers in the production result shapes. A late answer
 runs TWO turns in one session, as production does: the person's ask (answered
@@ -143,12 +143,7 @@ SURFACE = (
     f"  Delegate when: {CONFIGURATOR_WHEN}\n"
     "- finance (Alex) — household financial records — bank transactions, balances, categorization\n"
     "  Delegate when: user asks about spending, balances, transactions, or budgeting\n"
-    "</delegates>\n"
-    "\n<jobs>\n"
-    "- quarterly-accounting:work — Accounting check: Checks the bank and Gmail, "
-    "matches invoices, keeps the bank ledger's notes current (Alex's own job: in "
-    "text, ask Alex with a sync delegation; Alex starts it itself and runs it)\n"
-    "</jobs>"
+    "</delegates>"
 )
 
 # The production result shapes (tools.py): the degraded sync wait, and an
@@ -453,7 +448,6 @@ async def _one(case: dict, system_prompt: str, model: str, variant: str,
         _fake(casa_tools.ask_user, captured, lambda _a: json.dumps({
             "status": "awaiting_user", "request_id": "5d1e0c7aeval",
             "note": casa_tools.ASK_USER_SILENCE_NOTE})),
-        _fake(casa_tools.start_job, captured, lambda _a: '{"status": "pending"}'),
     ]
     server = create_sdk_mcp_server(name="casa-framework", tools=fakes)
     kw = _sdk_kw(model, cli)

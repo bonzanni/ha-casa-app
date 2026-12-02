@@ -19,7 +19,6 @@ from contextvars import ContextVar
 
 sweep_origin: ContextVar = ContextVar("sweep_origin", default=None)
 sweep_cid: ContextVar = ContextVar("sweep_cid", default="-")
-sweep_engagement: ContextVar = ContextVar("sweep_engagement", default=None)
 
 
 class SweepClient:
@@ -99,7 +98,6 @@ def _mk_pool(client):
     return SdkClientPool(
         _Registry(), decide=_Decide(),
         origin_ctxvar=sweep_origin, cid_ctxvar=sweep_cid,
-        engagement_ctxvar=sweep_engagement,
         make_client=lambda _options: client,
     )
 

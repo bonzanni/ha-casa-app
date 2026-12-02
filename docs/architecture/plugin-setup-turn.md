@@ -35,8 +35,7 @@ from that evidence, so the next reload does not ask again.
 The dispatch is composed with the configured operator's chat and user, and the dispatch
 worker stamps the role the obligation is for beside the setup marker. The grant identity
 derivation reads that stamp before either of its returns: the executing role must equal
-it, the ids must still be the operator's as configured at that moment, and an engagement
-never inherits it. That identity is what lets a setup tool declared as a capability
+it, and the ids must still be the operator's as configured at that moment. That identity is what lets a setup tool declared as a capability
 deposit a sign-in link and have Casa deliver it to the operator's chat, and what lets a
 protected tool the target calls be approved through the operator's keyboard.
 
@@ -52,20 +51,17 @@ protected tool the target calls be approved through the operator's keyboard.
 
 **INV-PLUG-048**: A `dispatched` setup obligation whose dispatched turn's report consumed it carries which evidence did — a non-error setup-tool result for a resident row, a non-error delegation to the row's own specialist for a courier row — and the status tool then describes it as having run, or as handed to that specialist, never as still running, and never claims for a courier row that the setup tool ran; a `dispatched` row with no such report still reads "setup is running"; a report that returns the row to `pending` or fails it leaves no such mark on it; the mark is read by nothing but the status tool, so it neither settles the row nor changes whether a dispatched turn still owes it, and a row settled by turn evidence reads as that settlement.
 
-**INV-PLUG-027**: An origin carrying one of Casa's plugin-turn markers — `plugin_setup`, or the `plugin_erase` marker of an erase turn — yields a grant identity only when it is Telegram-shaped, addressed to the operator as configured at the time of the call, read on a direct or delegated turn, and its Casa-stamped target for that marker (`plugin_setup_target`, `plugin_erase_target`) equals the executing role; the same origin read from an engagement record yields none, at launch and on resume; every other synthetic marker yields none; the markers and the targets cannot be supplied from outside Casa; and a turn carrying either marker can delegate only in `sync` mode, so no engagement is ever created from it.
+**INV-PLUG-027**: An origin carrying one of Casa's plugin-turn markers — `plugin_setup`, or the `plugin_erase` marker of an erase turn — yields a grant identity only when it is Telegram-shaped, addressed to the operator as configured at the time of the call, read on a direct or delegated turn, and its Casa-stamped target for that marker (`plugin_setup_target`, `plugin_erase_target`) equals the executing role; every other synthetic marker yields none; the markers and the targets cannot be supplied from outside Casa; and a turn carrying either marker can delegate only in `sync` mode.
 
 The dispatched turn is addressed to the configured operator's own chat, and it now has
 the identity that lets a setup tool declared as a capability deposit a link and have it
 delivered there (INV-PLUG-025). The dispatch worker stamps, beside the marker, the plain
 role id the obligation is for — the resident for a resident-target row, the specialist
 for a courier row. The stamp is a reserved context key, copied by the agent onto the
-turn's origin, inherited by every delegated child and copied into any engagement record,
-and the identity derivation reads it first, before either of its returns: a
+turn's origin, inherited by every delegated child, and the identity derivation reads it first, before either of its returns: a
 resident-target row gives the resident's own turn an identity; a courier row gives the
 resident's turn none (it only delegates), the named specialist's sync-delegated turn
-one, and a delegation to any other role none. An engagement whose stored origin carries
-the marker has none, whatever its ambient origin says, because an engagement outlives the
-turn that could have created it. The ids are compared to the operator as configured at
+one, and a delegation to any other role none. The ids are compared to the operator as configured at
 the moment of the call, read from the live Telegram channel, so a snapshot is never
 trusted where a live authority exists; no channel up means no identity. The one widening
 this brings is deliberate: a protected tool the dispatched target calls on a setup turn
@@ -73,7 +69,7 @@ becomes approvable through the operator's keyboard, where it was refused for lac
 identity — the operator approved the plugin's consent, the turn is addressed to their
 chat, and the challenge still goes to them. The `sync`-only rule is enforced in the
 delegation tool's mode gate, before target resolution or any record: an `async` delegation
-or a job launch would return a non-error pending result that the courier report counts as a
+would return a non-error pending result that the courier report counts as a
 delegation that went through, while a later turn's setup tool is refused for identity.
 
 The two markers are one rule, not two: `provenance.CASA_PLUGIN_TURN_TARGETS` pairs each
@@ -214,7 +210,7 @@ tool's own outcome to the operator. Casa makes no claim of its own about whether
 integration works — it cannot see the external side (INV-TOOL-005).
 
 **The courier delegates in a mode other than `sync`.** The delegation tool returns an error
-before any engagement exists (`mode_unsupported_on_setup_turn`); an error result
+before any task exists (`mode_unsupported_on_setup_turn`); an error result
 is not a non-error delegation, so the row returns to `pending` under the courier's bounded
 budget (INV-PLUG-024) rather than resting consumed with the setup never run.
 

@@ -58,8 +58,8 @@ message carries the bare reference and the transcript records that message, not 
 rewritten input, so a parallel tool cannot present the ticket.
 
 **A call that posts runs only where its agent may post.** The grant identity carries the
-call's **delivery**: a task's turn copies the delivery its task was born with (from the
-engagement record, or the origin's reserved `_task_delivery`), `None` included, and never
+call's **delivery**: a task's turn copies the delivery its task was born with (the origin's
+reserved `_task_delivery`), `None` included, and never
 recomputes it; any other turn (the resident's own, an agent's conversation) delivers in its
 own chat only when that chat's endpoint is the executing agent's own, and otherwise has none
 (`resolve_grant_identity`). Admission, before the authorization decision and before anything is recorded,
@@ -96,10 +96,7 @@ tracking, and not a defence against a producer that lies in its own declaration 
 tool that returns a credential, or a `capability` tool that copies the value into a field
 it did not declare, is the plugin-author trust boundary the protected-tool ruling already
 accepts. No executor session loads a plugin (an `executor:` target is dormant), and the
-configurator's runs are built by the same builder as a delegated specialist's. A resident-hosted
-background-job worker is inside it: it loads exactly its declaring plugin, and its calls
-derive an identity bound to the host resident and that pinned artifact
-([`background-jobs.md`](background-jobs.md)).
+configurator's runs are built by the same builder as a delegated specialist's.
 
 **The broker also serves an erase episode.** On a turn carrying Casa's `plugin_erase`
 marker, the admission callback refuses every plugin tool unless the turn's own erase run
@@ -136,7 +133,7 @@ before a stored call's pin, the fault check or any record; on every other turn
 
 ## Contracts & invariants
 
-**INV-PLUG-017**: In a resident, delegated-specialist, specialist-engagement or plugin-job-worker session that loads a plugin, a call to a non-setup MCP tool of a plugin that has not adopted the result contract is refused before it runs by a code-registered PreToolUse hook whose reason quotes none of the call's arguments, and a result arriving for such a tool is replaced before the model sees it by a code-registered PostToolUse hook whose replacement quotes none of the result's bytes; the plugin's exact setup tool is exempt from both, and no hooks document can shed either hook.
+**INV-PLUG-017**: In a resident or delegated-specialist session that loads a plugin, a call to a non-setup MCP tool of a plugin that has not adopted the result contract is refused before it runs by a code-registered PreToolUse hook whose reason quotes none of the call's arguments, and a result arriving for such a tool is replaced before the model sees it by a code-registered PostToolUse hook whose replacement quotes none of the result's bytes; the plugin's exact setup tool is exempt from both, and no hooks document can shed either hook.
 
 The two hooks and the failure-event housekeeping matcher are appended in code, beside the
 guards the same builders already append, whenever the session's plugin resolution is
@@ -156,7 +153,7 @@ hooks (INV-PLUG-025), which is what lets a sign-in link produced at setup reach 
 operator the same way a link produced by any other tool does.
 
 
-**INV-PLUG-018**: A capability reference is bound to the grant identity of the call that minted it — operator, chat, enforcement role, artifact and engagement, derived by the same code the authorization hook uses — is single-use, expires after one approval-keyboard window plus one grant window, is redeemable only by a parameter a tool of the same plugin declared as consuming that slot, in a session with the same identity, through a per-call ticket the consumer receives in its rewritten input, and is purged with the artifact or role it was minted under and lost on restart.
+**INV-PLUG-018**: A capability reference is bound to the grant identity of the call that minted it — operator, chat, enforcement role and artifact, derived by the same code the authorization hook uses — is single-use, expires after one approval-keyboard window plus one grant window, is redeemable only by a parameter a tool of the same plugin declared as consuming that slot, in a session with the same identity, through a per-call ticket the consumer receives in its rewritten input, and is purged with the artifact or role it was minted under and lost on restart.
 
 The identity is deliberately not a subset: round after round of review found a client-bound
 reference too tight (an approved continuation lands in a fresh client) and a role-and-artifact
@@ -222,8 +219,7 @@ runs, telling the model to fetch a fresh reference; a refused call leaves no in-
 record behind, so the retry deposits and returns like any other call.
 
 **A capability tool is called on a turn that has no grant identity** — a scheduled or
-webhook turn, or an engagement whose record is not an active specialist or plugin job with
-an operator origin. The call is refused before it runs, exactly as a protected tool is denied
+webhook turn. The call is refused before it runs, exactly as a protected tool is denied
 on an unsupported origin; nothing is deposited.
 
 **A tool errors.** The failure event fires; the error text reaches the model and the
@@ -234,8 +230,8 @@ presented to a consumer.** Each is in [`plugin-delivered-slots.md`](plugin-deliv
 
 **A plugin is updated, removed or unassigned.** The references minted under the old
 artifact, or for the unassigned role, are purged in the same lifecycle step that purges
-authorization grants — after the registry mutation commits and before any reload — so an
-engagement resuming from its recorded artifact path cannot redeem them.
+authorization grants — after the registry mutation commits and before any reload — so a
+session still on the old artifact cannot redeem them.
 
 **Casa restarts.** The store is memory-only; every reference and every in-flight call is
 gone. A model holding a reference from before the restart is told it is not redeemable and

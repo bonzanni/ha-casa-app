@@ -13,9 +13,7 @@ from memory.eligibility import Source, admit
 
 T, R = Source.TURN, Source.RESIDENT_MESSAGE
 DQ, DA = Source.DELEGATED_REQUEST, Source.DELEGATED_ANSWER
-ET, EA = Source.ENGAGEMENT_TURN, Source.ENGAGEMENT_ANSWER
 SP = Source.SPECIALIST_POST
-TM = Source.JOB_REPLY
 OC = Source.OWN_CHAT_LINE
 
 MATRIX = [
@@ -51,25 +49,11 @@ MATRIX = [
     ("answer of a role that writes no memory", DA, "telegram",
      {"role_writes_memory": False}, None),
     ("answer to voice", DA, "voice", {}, None),
-    ("engagement topic turn", ET, "telegram", {}, "engagement_turn"),
-    ("engagement turn, no-memory role", ET, "telegram",
-     {"role_writes_memory": False}, None),
-    ("engagement answer", EA, "telegram", {}, "engagement_answer"),
-    ("engagement answer, no-memory role", EA, "telegram",
-     {"role_writes_memory": False}, None),
     ("post line of a no-memory specialist", SP, "telegram",
      {"role_writes_memory": False}, "specialist_post"),
     ("post line of a specialist that keeps memory", SP, "telegram", {},
      None),
     ("post line on voice", SP, "voice", {"role_writes_memory": False}, None),
-    ("job reply to a no-memory specialist", TM, "telegram",
-     {"role_writes_memory": False}, "topic_message"),
-    ("job reply to a specialist that keeps memory", TM, "telegram", {},
-     None),
-    ("blank job reply", TM, "telegram",
-     {"role_writes_memory": False, "text": " "}, None),
-    ("job reply on voice", TM, "voice", {"role_writes_memory": False},
-     None),
     ("own-chat line", OC, "telegram", {}, "own_chat_line"),
     ("blank own-chat line", OC, "telegram", {"text": " "}, None),
 ]

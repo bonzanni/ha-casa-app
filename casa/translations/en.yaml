@@ -66,11 +66,6 @@ configuration:
       IANA timezone for schedules and agent clocks (e.g. Europe/Amsterdam).
       Leave empty to use Home Assistant's own timezone, which is almost always
       what you want. Unknown values fall back to UTC with a warning.
-  engagement_reap_days:
-    name: Engagement Auto-Close Days
-    description: >-
-      Engagements with no activity for this many days are automatically
-      cancelled (daily sweep). Set 0 to disable. Defaults to 7.
   contacts_default_region:
     name: Contacts Country
     description: >-

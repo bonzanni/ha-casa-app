@@ -66,7 +66,6 @@ WARM = [
     "How long should I let a cast-iron pan cool before washing it?",
 ]
 CASA_TOOLS = [
-    "cancel_engagement", "start_job",
     "delegate_to_agent", "ask_user", "get_schedule",
     "list_inbound_files", "share_inbound_file", "vault_drop_off",
     "plugin_status", "set_reminder", "cancel_reminder", "ack_event",

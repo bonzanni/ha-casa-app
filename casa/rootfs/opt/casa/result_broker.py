@@ -581,8 +581,8 @@ class PostEvent:
 
 
 class PostLedger:
-    """Append-only events keyed by the call's OWNER — the engagement id the
-    identity carries, or a sync delegation's id — drained atomically by
+    """Append-only events keyed by the call's OWNER — a sync delegation's
+    id — drained atomically by
     the vehicle that echoes them, so a post is echoed once and never
     twice. A list, never a set: two tools of one plugin may each deliver
     the same slot name, and two proven posts are two lines. In memory and
@@ -701,11 +701,10 @@ def echo_lines(events: list[PostEvent], *, where: str = "to your chat") -> list[
 
 
 def _post_owner(identity: Any) -> str:
-    """The ledger key: the engagement id the identity carries, else the sync
-    delegation's id threaded onto it as advisory metadata, else nothing (a
-    direct resident turn has the post in front of the operator already)."""
-    return (getattr(identity, "engagement_id", "") or ""
-            or getattr(identity, "delegation_id", "") or "")
+    """The ledger key: the sync delegation's id threaded onto the identity
+    as advisory metadata, else nothing (a direct resident turn has the post in
+    front of the operator already)."""
+    return getattr(identity, "delegation_id", "") or ""
 
 
 class ReferenceStore:
@@ -1134,8 +1133,8 @@ _DENY_UNKNOWN_PLUGIN = (
 # rule. It is Casa's, and the sentence says so, with what he can do.
 _DENY_NO_IDENTITY = (
     "not executed: Casa runs a tool that returns a capability only on a turn "
-    "the operator started himself (his own message, a button he tapped, or an "
-    "active engagement), and this turn was not started by him. This is Casa's "
+    "the operator started himself (his own message or a button he tapped), "
+    "and this turn was not started by him. This is Casa's "
     "rule, not the plugin's or its app's. Do not retry on this turn; if the "
     "work is still wanted, he can send the request again himself.")
 # The operator's own turn, on a bot whose id Casa has not verified yet (a first

@@ -179,11 +179,10 @@ faults are gone; a tap on an older keyboard answers "expired".
 
 ## Extension points
 
-**A tap never starts a job.** The pinned turn's session is a specialist's delegated build, so it
-is offered `start_job` when the specialist's plugins declare a job, but the pin refuses every
-call except the stored one, and a stored call is a plugin tool. A plugin that wants a tap to
-lead to work posts a proposal or a line, and the operator's next typed ask starts
-it ([`specialist-job-start.md`](specialist-job-start.md)).
+**A tap runs only its stored call.** The pinned turn's session is a specialist's delegated
+build, but the pin refuses every call except the stored one, and a stored call is a plugin
+tool. A plugin that wants a tap to lead to further work posts a proposal or a line, and the
+operator's next typed ask starts it.
 
 ## Source & test map
 

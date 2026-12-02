@@ -15,7 +15,7 @@ document, and that document owns its rules; this one states none of its own.
 ## Mental model
 
 **What was said is captured as it happens.** Each turn's words — the operator's message, the
-resident's replies, a delegation's request and its answer, an engagement's summary — are
+resident's replies, a delegation's request and its answer — are
 written to the memory store (`/data/memory/memory.db`) while the turn runs, on write-trusted
 channels only, with a spool when the store is busy. Nothing is read back from an SDK
 transcript: [`architecture/memory-capture.md`](memory-capture.md). The store, its schema and

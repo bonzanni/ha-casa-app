@@ -39,8 +39,7 @@ turn stopped at once: the memory wipe runs at container start, before any turn e
 **The lock inventory is small, and each lock guards one thing.** The pool has two layers —
 a pool-wide bookkeeping lock (entries, invalidation barriers, closing state) that is
 deliberately released before any entry lock is awaited, and a per-entry lock for the
-client itself. The engagement registry mutates and persists under one registry lock
-(reads take nothing). Reload holds a per-scope lock plus a global read-write lock in which
+client itself. Reload holds a per-scope lock plus a global read-write lock in which
 a full reload is the writer excluding every other scope (INV-CFG-002); admission is FIFO,
 so a stream of shared-scope reloads cannot starve a pending full reload, nor the reverse. Plugin mutations
 share one tool-level lock (INV-TOOL-003), and it is ordered BEFORE the reload read-write
@@ -149,8 +148,7 @@ Ordering is part of the invariant. The global order is
 a permanent deadlock.
 
 What it does not cover: a process-wide stop of every turn — no operation needs one, since
-the memory wipe runs at container start. Nor engagement turns, which run their
-own clients and persist engagement session ids rather than `SessionRegistry` pointers.
+the memory wipe runs at container start.
 
 ## Failure behavior
 
@@ -256,6 +254,5 @@ critical section and belongs to the owning subsystem's contract.
 - [`architecture/turn-faults.md`](../architecture/turn-faults.md)
 - [`architecture/sdk-client-pool.md`](../architecture/sdk-client-pool.md)
 - [`architecture/configuration.md`](../architecture/configuration.md)
-- [`architecture/engagements.md`](../architecture/engagements.md)
 - [`architecture/jobs-and-delivery.md`](../architecture/jobs-and-delivery.md)
 <!-- END SOURCEMAP -->

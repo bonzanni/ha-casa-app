@@ -10,8 +10,7 @@ last_reviewed: 2026-11-13
 
 How an assignment can give an agent a SUBSET of a plugin's tools: the registry's `profiles`
 map beside `targets`, the manifest's `casa.profiles` and `casa.requires` declarations, the
-plan every options build computes and the PreToolUse barrier that enforces it, what the
-engagement record keeps, and what the configurator is told about a plugin's
+plan every options build computes and the PreToolUse barrier that enforces it, and what the configurator is told about a plugin's
 recommendations. It does not cover the grant merge itself or artifact identity
 ([`plugins.md`](plugins.md)), the mutation envelope's other fields
 ([`plugin-mutation-tools.md`](plugin-mutation-tools.md)), or per-call authorization of a
@@ -38,8 +37,7 @@ a target that holds the required plugin full, or with a profile whose expanded t
 covers the requirement's, is `satisfied`, and nothing is written.
 
 **Enforcement is deny-unless-allowed inside the loaded artifact's namespaces.** Every options
-builder — the resident's, the specialist's (which also serves sync delegations,
-specialist-hosted jobs and every resume), and the resident-hosted plugin worker's — computes
+builder — the resident's and the specialist's (which also serves every delegation) — computes
 a plan at construction: for each profiled plugin, the namespaces `mcp__plugin_<p>_<s>__` of
 every server the LOADED artifact declares, and the profile's bare tools expanded over those
 same servers. A code-side PreToolUse matcher over those namespaces denies any call whose
@@ -54,35 +52,20 @@ run's builder (`tools._build_guest_options`, [`guest-summons.md`](guest-summons.
 the same plan and guard over its guest-flagged tools and intersects the result with them last,
 so a profile narrows a guest run and never widens it.
 
-**The plan is read live, at construction, and the record stores what was built.** The
+**The plan is read live, at construction.** The
 profile NAME comes from the live registry entry for the build's own `tier:role`; the bare
 list from that entry's live artifact manifest; the namespaces and the expansion from the
-artifact actually loaded, which on a resume is the recorded one. Nothing is read from a
+artifact actually loaded. Nothing is read from a
 resolution captured before an await, except the fallback's prior binding below. When the
 live registry no longer assigns the plugin to
-the target, the plan falls back to the build's prior binding — the recorded effective
-profile on a resume, the captured one on a fresh launch — and a prior profile denies the
-whole namespace rather than widening. Every builder hands the plan it applied back to its
-caller, and the caller persists exactly that: a job's engagement launch writes the plan's
-effective profile onto the record's `plugin_artifacts` rows after the build and before the
-client starts, and a resume or fresh reopen does the same through the driver's persister
-before the client opens — never from a second read a mutation could slip between. The
-write is strict: a record that cannot say what its build enforces does not start — the
-launch aborts with `profile_persist_failed`, a resume fails closed and is retried on the
-next turn. A plugin the build LOADED is written with what the build enforced. A plugin the
-specialist builder WITHHELD for an unresolved secret is written with the profile name the
-same plan would give it — the live assignment's, or, with no live assignment, its prior
-binding's — and only when that is a name; an unprofiled live assignment or a prior of none
-leaves the row as it is. So a profiled plugin withheld at its engagement's first build is
-not left recorded as full, and a withheld build never widens the next one's fallback. An update that shrinks a profile's list applies to
+the target, the plan falls back to the build's prior binding — the profile its resolution
+captured — and a prior profile denies the whole namespace rather than widening. An update that shrinks a profile's list applies to
 sessions built after it, and its result names what the new list dropped: the old list
 expanded over the live artifact's servers minus the new list expanded over the new
 artifact's, so a server the update removes counts too.
 
-**A running session keeps what it was built with.** A resident's pool client until the
-reload reconstructs the role, a job's session until it is next resumed — after an idle
-suspension, a session death or a restart — when its options are rebuilt and the record's rows
-persisted before the client opens. No flag, no teardown and no quiesce is
+**A running session keeps what it was built with.** A resident's pool client keeps it until
+the reload reconstructs the role. No flag, no teardown and no quiesce is
 added for a profile; the confirmations say "from its next session".
 
 **Operator config denies are never removed.** A `tools.disallowed` entry naming a tool
@@ -92,17 +75,15 @@ manifest must never widen an operator's explicit deny. The overlap is disclosed 
 
 ## Contracts & invariants
 
-**INV-PLUG-043**: A session built after an assignment that names a profile permits exactly that profile's tools inside the plugin's loaded namespaces — in every options builder, resume included — while an assignment without a profile builds exactly as before.
+**INV-PLUG-043**: A session built after an assignment that names a profile permits exactly that profile's tools inside the plugin's loaded namespaces — in every options builder — while an assignment without a profile builds exactly as before.
 
 Enforced by `profile_plan`, which every builder calls at construction, and by the guard
 matcher it injects: a call under a guarded namespace is denied unless its exact name is in
 the plan, so an undeclared tool, a renamed server's tool and a config-level allow are all
-denied before permission rules are evaluated. Pinned over the three builders, the recorded
-resume, a launch whose assignment is created during its awaits, an unprofiled build
-whose option fields are compared with today's, and a profiled plugin withheld at a build —
-a fresh launch or a resume — then unassigned and loaded from the record by a later resume,
-which gets the guarded fallback rather than full access. A build from that fallback permits
-none of the plugin's tools — narrower than the profile, by S8's design.
+denied before permission rules are evaluated. Pinned over the resident's, the specialist's
+and the guest run's builders, the namespaces of the loaded artifact, and a plugin no longer
+assigned live, which gets the guarded fallback of its prior binding rather than full access.
+A build from that fallback permits none of the plugin's tools — narrower than the profile.
 
 What it does not cover: a session built BEFORE the assignment or before an update — by
 ruling it keeps its tools until it is next built — and the CLI's own precedence between a
@@ -139,7 +120,7 @@ blocks anything.
 `owned_invariant`: a bundle's own plugins are full by construction.
 
 **A malformed `casa.profiles` or `casa.requires`.** The install or update is refused with
-`profiles_invalid` or `requires_invalid`, strict like `casa.jobs`: a reserved or malformed
+`profiles_invalid` or `requires_invalid`: a reserved or malformed
 name, an empty, duplicated or non-bare tool entry, a missing `provides_tools`, a plugin with
 no MCP server, or a bare name whose expansion `provides_tools` does not declare.
 
@@ -178,8 +159,6 @@ INV-MCP-016).
 - `casa/rootfs/opt/casa/plugin_store.py::manifest_profiles`
 - `casa/rootfs/opt/casa/plugin_store.py::manifest_requires`
 - `casa/rootfs/opt/casa/plugin_store.py::expand_tool_names`
-- `casa/rootfs/opt/casa/engagement_registry.py::EngagementRegistry.update_plugin_profiles`
-- `casa/rootfs/opt/casa/drivers/in_casa_driver.py::InCasaDriver._persist_applied_profiles`
 - `casa/rootfs/opt/casa/tools.py::_requirement_candidates_for`
 - `casa/rootfs/opt/casa/tools.py::_dependents_for`
 - `casa/rootfs/opt/casa/tools.py::_profile_tools_denied_by_config`
@@ -189,9 +168,7 @@ INV-MCP-016).
 - `tests/test_plugin_profiles_manifest.py`
 - `tests/test_plugin_profiles_plan.py`
 - `tests/test_plugin_profiles_builders.py`
-- `tests/test_plugin_profiles_record.py`
 - `tests/test_plugin_profiles_tools.py`
-- `tests/test_plugin_profiles_withheld.py`
 
 **Related**
 - [`architecture/plugins.md`](../architecture/plugins.md)
@@ -199,5 +176,4 @@ INV-MCP-016).
 - [`architecture/plugin-health.md`](../architecture/plugin-health.md)
 - [`architecture/plugin-authorization.md`](../architecture/plugin-authorization.md)
 - [`architecture/mcp-and-tools.md`](../architecture/mcp-and-tools.md)
-- [`architecture/background-jobs.md`](../architecture/background-jobs.md)
 <!-- END SOURCEMAP -->

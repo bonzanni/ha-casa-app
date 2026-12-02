@@ -99,8 +99,7 @@ card after them. When such a card is never shown, the record stands, the words a
 call stay withheld, and Casa's own notice tells the operator. The scope carries what that
 hold reads — the chat the turn's reply goes to and an event set once the reply is out or the
 turn has ended (`TurnScope.reply_chat`, `TurnScope.reply_out`), given only by
-`Agent.handle_message`. Like the record, they are scope fields `for_child` does not pass on,
-and under an engagement the hook resolves a freshly minted scope that nothing reads. The record is read
+`Agent.handle_message`. Like the record, they are scope fields `for_child` does not pass on. The record is read
 only when the call's result reaches the turn's consumer, in stream order (`ApprovalCut`):
 the SDK runs a hook in a task of its own, possibly before the consumer has folded the text
 written before the call, and the CLI writes a call's result only after its hooks returned,

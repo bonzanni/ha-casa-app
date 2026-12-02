@@ -45,7 +45,7 @@ def _casa_bot(monkeypatch):
 
 def _identity(**over) -> GrantIdentity:
     base = dict(operator_id=100, bot_id=111, chat_id=42, enforcement_role="finance",
-                artifact_id=ARTIFACT, engagement_id="")
+                artifact_id=ARTIFACT)
     base.update(over)
     return GrantIdentity(**base)
 
@@ -269,8 +269,6 @@ def test_arm_requires_same_identity_and_slot():
                      client_id="c9", tool_use_id="d") is None
     assert store.arm(reference=ref, identity=_identity(artifact_id=OTHER_ARTIFACT), slot="link",
                      client_id="c9", tool_use_id="d") is None
-    assert store.arm(reference=ref, identity=_identity(engagement_id="eng"), slot="link",
-                     client_id="c9", tool_use_id="d") is None
     assert store.arm(reference=ref, identity=_identity(), slot="code",
                      client_id="c9", tool_use_id="d") is None
     assert store.arm(reference="casa-cap-" + "f" * 32, identity=_identity(), slot="link",
@@ -421,16 +419,14 @@ def test_purge_by_artifact_and_by_role_and_fresh_store_is_empty():
 class _Origin:
     """A dm/direct finance origin (role == execution_role), or none."""
 
-    def __init__(self, origin, engagement=None):
-        self._origin, self._eng = origin, engagement
+    def __init__(self, origin):
+        self._origin = origin
 
     def __enter__(self):
         self._o = agent_mod.origin_var.set(self._origin)
-        self._e = tools_mod.engagement_var.set(self._eng)
 
     def __exit__(self, *exc):
         agent_mod.origin_var.reset(self._o)
-        tools_mod.engagement_var.reset(self._e)
 
 
 DM = {"role": "finance", "channel": "telegram", "chat_id": "42", "user_id": 100,

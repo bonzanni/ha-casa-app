@@ -6,13 +6,11 @@ session's frozen view does not reflect, read in that turn's own snapshot:
 pending), and (b) every correction committed after the session's
 ``base_commit_no``. It rides on every turn — a fresh session, a warm turn, a
 cold reconnect to a resumed session, any channel — so no compaction, reconnect
-or resume can drop it; a delegated specialist and an in-casa engagement turn
-carry it too. Real store and real writer commits; the resident turn runs the
+or resume can drop it; a delegated specialist carries it too. Real store and real writer commits; the resident turn runs the
 real ``Agent._process`` with the CLI client stubbed.
 """
 from __future__ import annotations
 
-import asyncio
 import threading
 from unittest.mock import patch
 
@@ -21,7 +19,6 @@ import pytest
 import agent as agent_mod
 import tools
 from bus import BusMessage, MessageType
-from channels.tg_address import TgAddress
 from memory import capture, corrections, note, view, writer
 from memory_serving_support import fact, ledger_store, wire
 from memory_writer_support import (
@@ -178,115 +175,6 @@ async def test_a_delegated_specialist_gets_its_view_then_the_note(
         'his words: "the code is 4417"') < prompt.index("Task:")
 
 
-class _EngagementClient:
-    prompts: list = []
-
-    async def query(self, prompt):
-        type(self).prompts.append(prompt)
-
-    async def receive_response(self):
-        from test_specialist_limits import _mk_result_message
-        yield _mk_result_message()
-
-
-class _JobRig:
-    """A real in_casa driver holding one live job session whose every written
-    message runs as one turn; ``_EngagementClient.prompts`` records each text
-    the driver wrote, in order."""
-
-    def __init__(self, rec):
-        from drivers.in_casa_driver import InCasaDriver
-        from turn_scripted_session import TurnScriptedSession, attach_session
-
-        class _Session(TurnScriptedSession, _EngagementClient):
-            pass
-
-        self.rec = rec
-        self.ended: list = []
-        self.drv = InCasaDriver(
-            on_turn_end=lambda r, result, api_error: self.ended.append(r))
-        _EngagementClient.prompts = []
-        attach_session(self.drv, rec, _Session())
-
-    async def _ended(self, count: int) -> None:
-        async with asyncio.timeout(5):
-            while len(self.ended) < count:
-                await asyncio.sleep(0.001)
-
-    async def turn(self, text, message_id) -> None:
-        """The operator's message, written and its turn ended."""
-        count = len(self.ended) + 1
-        self.drv.submit_operator(self.rec, text,
-                                 tg_message=TgAddress(111, 4242, message_id))
-        await self._ended(count)
-
-    async def brief(self, text) -> None:
-        """The job's brief, written and its turn ended."""
-        count = len(self.ended) + 1
-        self.drv.enqueue_brief(self.rec, text)
-        await self._ended(count)
-
-    async def close(self) -> None:
-        await self.drv.cancel(self.rec)
-
-
-async def test_an_in_casa_engagement_turn_carries_the_note(
-        tmp_path, monkeypatch):
-    from engagement_registry import EngagementRecord
-    store = ledger_store(tmp_path)
-    wire(monkeypatch, store)
-    _correction(store, "the code is 4417")
-    monkeypatch.setattr(tools, "_agent_role_map", {}, raising=False)
-    rec = EngagementRecord(
-        id="e" * 32, kind="specialist", role_or_type="finance",
-        driver="in_casa", status="active", started_at=0.0,
-        last_user_turn_ts=0.0, completed_at=None,
-        sdk_session_id=None, task="t",
-        origin={"channel": "telegram", "_origin_route": "telegram",
-                "_origin_clearance": "private"})
-    rig = _JobRig(rec)
-    try:
-        await rig.turn("topic message", 55)
-    finally:
-        await rig.close()
-    [prompt] = _EngagementClient.prompts
-    assert prompt.startswith("<pending_corrections>")
-    assert 'his words: "the code is 4417"' in prompt
-    assert prompt.endswith("topic message")
-
-
-async def test_an_engagement_sees_corrections_filed_between_its_turns(
-        tmp_path, monkeypatch):
-    """An engagement session has a recorded base from its first turn, so a
-    correction the writer files between two of its turns is still owed to
-    every later turn. Red case: an engagement note of pending corrections
-    only loses it once filed."""
-    from engagement_registry import EngagementRecord
-    store = ledger_store(tmp_path)
-    wire(monkeypatch, store)
-    monkeypatch.setattr(tools, "_agent_role_map", {}, raising=False)
-    rec = EngagementRecord(
-        id="f" * 32, kind="specialist", role_or_type="finance",
-        driver="in_casa", status="active", started_at=0.0,
-        last_user_turn_ts=0.0, completed_at=None,
-        sdk_session_id=None, task="t",
-        origin={"channel": "telegram", "_origin_route": "telegram",
-                "_origin_clearance": "private"})
-    rig = _JobRig(rec)
-    try:
-        await rig.turn("first", 1)
-        _correction(store, "the code is 4417")
-        await _run_jobs(store, no_change_all)      # filed, no longer pending
-        await rig.turn("second", 2)
-        await rig.turn("third", 3)
-    finally:
-        await rig.close()
-    first, second, third = _EngagementClient.prompts
-    assert "4417" not in first
-    for prompt in (second, third):
-        assert 'his words: "the code is 4417"' in prompt
-
-
 async def test_a_correction_filed_while_a_session_starts_is_never_lost(
         tmp_path, monkeypatch):
     """The view a session starts on is read as of the same snapshot as its
@@ -409,100 +297,9 @@ async def test_a_session_kept_while_the_store_cannot_be_read(
     assert len(_QueryClient.options) == 1
 
 
-def _backdate_commits(store, seconds: float) -> None:
-    """Move every commit so far *seconds* into the past."""
-    from datetime import datetime, timedelta, timezone
-    at = (datetime.now(timezone.utc) - timedelta(seconds=seconds)).isoformat(
-        timespec="microseconds")
-    with store.transaction(write=True) as conn:
-        for table in ("dispositions", "revisions"):
-            conn.execute(f"UPDATE {table} SET committed_at = ? "
-                         "WHERE committed_at IS NOT NULL", (at,))
-
-
-async def test_an_engagement_owes_a_correction_committed_as_it_started(
-        tmp_path, monkeypatch):
-    """A commit can be stamped before an engagement starts and land after it
-    (the stamp is taken inside the commit's transaction). The engagement's
-    base is therefore conservative: commits within ENGAGEMENT_BASE_MARGIN_S
-    of its start count as after it, and their corrections are noted, at
-    worst once more than needed. Red case: a base taken at the start itself
-    includes that commit, and no turn ever notes its correction."""
-    import time as _time
-    from engagement_registry import EngagementRecord
-    store = ledger_store(tmp_path)
-    wire(monkeypatch, store)
-    monkeypatch.setattr(tools, "_agent_role_map", {}, raising=False)
-    _correction(store, "the city is Milan")
-    await _run_jobs(store, no_change_all)          # stamped just before the start
-    rec = EngagementRecord(
-        id="b" * 32, kind="specialist", role_or_type="finance",
-        driver="in_casa", status="active",
-        started_at=_time.time(), last_user_turn_ts=0.0,
-        completed_at=None, sdk_session_id=None,
-        task="t", origin={"channel": "telegram", "_origin_route": "telegram",
-                          "_origin_clearance": "private"})
-    rig = _JobRig(rec)
-    try:
-        await rig.brief("launch")
-        await rig.turn("second", 1)
-    finally:
-        await rig.close()
-    assert len(_EngagementClient.prompts) == 2
-    for prompt in _EngagementClient.prompts:
-        assert 'his words: "the city is Milan"' in prompt
-
-
-async def test_an_engagement_owes_every_correction_filed_since_it_started(
-        tmp_path, monkeypatch):
-    """An engagement's base is the newest commit at or before its own start,
-    derived, never recorded, so no store failure at its launch can move it:
-    a correction filed after the engagement started is owed to every later
-    turn, and one filed well before it is not. Red case: a base recorded at the
-    first turn whose write succeeds (here the launch's write is locked out)
-    lands after the correction, and no turn ever notes it."""
-    import sqlite3
-    import time as _time
-    from engagement_registry import EngagementRecord
-    store = ledger_store(tmp_path)
-    wire(monkeypatch, store)
-    monkeypatch.setattr(tools, "_agent_role_map", {}, raising=False)
-    _correction(store, "the code is 4417")
-    await _run_jobs(store, no_change_all)
-    _backdate_commits(store, 3600)                 # filed long before the start
-    rec = EngagementRecord(
-        id="a" * 32, kind="specialist", role_or_type="finance",
-        driver="in_casa", status="active",
-        started_at=_time.time(), last_user_turn_ts=0.0,
-        completed_at=None, sdk_session_id=None,
-        task="t", origin={"channel": "telegram", "_origin_route": "telegram",
-                          "_origin_clearance": "private"})
-    rig = _JobRig(rec)
-    try:
-        lock = sqlite3.connect(store.path, isolation_level=None)
-        lock.execute("BEGIN IMMEDIATE")
-        try:
-            await rig.brief("launch")
-        finally:
-            lock.execute("ROLLBACK")
-            lock.close()
-        capture.drain_spool(store)  # what the lock spooled, stored now
-        _correction(store, "the city is Milan")
-        await _run_jobs(store, no_change_all)      # filed after the start
-        await rig.turn("second", 2)
-        await rig.turn("third", 3)
-    finally:
-        await rig.close()
-    assert len(_EngagementClient.prompts) == 3
-    for prompt in _EngagementClient.prompts[1:]:
-        assert 'his words: "the city is Milan"' in prompt
-        assert "4417" not in prompt
-
-
 def test_seed_waits_out_a_write_that_holds_the_lock(tmp_path):
     """seed() stores even when a turn's own write still holds the write lock
-    for longer than the turn-path bound (the job rig returns while those
-    writes run), instead of spooling."""
+    for longer than the turn-path bound, instead of spooling."""
     from memory_writer_support import new_store, rows
     store = new_store(tmp_path)
     held, release = threading.Event(), threading.Event()

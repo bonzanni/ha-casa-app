@@ -258,8 +258,7 @@ async def test_a_paused_send_media_commits_under_the_scope_captured_at_entry(tmp
     cm = MagicMock()
     cm.get.return_value = ch
     tools.init_tools(channel_manager=cm, bus=MagicMock(), specialist_registry=MagicMock(),
-                     mcp_registry=MagicMock(), trigger_registry=MagicMock(),
-                     engagement_registry=MagicMock())
+                     mcp_registry=MagicMock(), trigger_registry=MagicMock())
     a_scope = _scope()
     a_scope.arm(ob.ReadBeforeDescribe(files=(INVOICE,)))
     holder = {"role": "assistant", "channel": "telegram", "chat_id": 1197017861,

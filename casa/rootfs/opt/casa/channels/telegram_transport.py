@@ -174,22 +174,6 @@ def _operator_id(raw: object) -> int | None:
     return cid if cid > 0 else None
 
 
-def _post_parts(post: Any) -> tuple[TgAddress, str] | None:
-    """A job keyboard post as ``(address, kind)``, or ``None`` for an entry
-    that names no address. Accepts the in-memory ``(TgAddress, kind)`` pair
-    and the stored ``[bot, chat, message, kind]`` row."""
-    if not isinstance(post, (list, tuple)):
-        return None
-    try:
-        if len(post) == 2 and isinstance(post[0], TgAddress):
-            return post[0], post[1]
-        if len(post) == 4:
-            return TgAddress.from_json(list(post[:3])), post[3]
-    except AddressError:
-        return None
-    return None
-
-
 class TelegramTransport(Channel):
     """Every Telegram endpoint, registered as the one ``"telegram"`` channel.
 
@@ -209,8 +193,6 @@ class TelegramTransport(Channel):
         self._casa: TelegramChannel | None = None
         # Readiness before any Casa endpoint is added: never set.
         self._no_casa_ready = asyncio.Event()
-        # Strong references to the tasks retiring ended jobs' keyboards.
-        self._job_ui_tasks: set[asyncio.Task] = set()
 
     # ------------------------------------------------------------------
     # Endpoints
@@ -428,110 +410,6 @@ class TelegramTransport(Channel):
     def create_on_token(self, context: dict[str, Any]) -> Any:
         ep = self.endpoint_for_route(context, site="create_on_token")
         return ep.create_on_token(context)
-
-    # ------------------------------------------------------------------
-    # Job records: a new post goes through the job's delivery, an edit
-    # through the bot that posted the message being edited
-    # ------------------------------------------------------------------
-
-    def _job_endpoint(self, rec: Any) -> "TelegramChannel | None":
-        """The endpoint of the job's delivery (decided at its birth), or
-        ``None`` when the job posts nothing. A delivery whose bot has no
-        endpoint raises :class:`EndpointUnavailable`: no other bot is
-        tried."""
-        delivery = getattr(rec, "delivery", None)
-        return None if delivery is None else self.endpoint(delivery)
-
-    async def react_job_request(self, rec: Any) -> bool:
-        """Put 👍 on the operator's message that asked for the job (its
-        origin's ``_tg_request``), through the bot that message came to: only
-        that bot can react to it, wherever the job's own posts go. ``False``
-        when the origin holds no such message or no endpoint serves its bot."""
-        try:
-            request = TgAddress.from_json((getattr(rec, "origin", None) or {}).get("_tg_request"))
-            ep = self.endpoint(request)
-        except (AddressError, EndpointUnavailable):
-            return False
-        if request.message_id is None:
-            return False
-        return await ep.react(request.chat_id, request.message_id)
-
-    async def post_job_start_line(self, rec: Any) -> "int | None":
-        ep = self._job_endpoint(rec)
-        return None if ep is None else await ep.post_job_start_line(rec)
-
-    async def post_job_parked(self, rec: Any, text: str) -> "int | None":
-        ep = self._job_endpoint(rec)
-        return None if ep is None else await ep.post_job_parked(rec, text)
-
-    async def post_job_question(self, rec: Any, qid: str, body: Any,
-                                options: list, captions: list) -> "int | None":
-        ep = self._job_endpoint(rec)
-        if ep is None:
-            return None
-        return await ep.post_job_question(rec, qid, body, options, captions)
-
-    def _engagement_registry(self) -> Any:
-        return getattr(self._casa, "_engagement_registry", None) if self._casa else None
-
-    def retire_job_keyboards(self, rec: Any) -> None:
-        """Take a terminal job's keyboard posts off the record, synchronously
-        so each is retired by one owner, and edit them away on tasks of their
-        own, each through the bot that posted it. Never awaits: the registry's
-        terminal observer calls it.
-
-        Posts whose bot has no endpoint keep their keyboards (a tap on one
-        reads the terminal record); once every other post is scheduled, the
-        first such bot is raised as :class:`EndpointUnavailable`."""
-        reg = self._engagement_registry()
-        if reg is None:
-            return
-        posts = reg.take_ui_posts(rec.id)
-        if not posts:
-            return
-        by_endpoint: dict[int, tuple[Any, list]] = {}
-        missing: int | None = None
-        for post in posts:
-            parts = _post_parts(post)
-            if parts is None:
-                logger.warning("job %s keyboard post without an address: %r",
-                               str(rec.id)[:8], post)
-                continue
-            addr, kind = parts
-            try:
-                ep = self.endpoint(addr)
-            except EndpointUnavailable:
-                if missing is None:
-                    missing = addr.bot_id
-                continue
-            by_endpoint.setdefault(id(ep), (ep, []))[1].append((addr, kind))
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:  # no loop: nothing can be edited now
-            loop = None
-        if loop is not None:
-            for ep, ep_posts in by_endpoint.values():
-                task = loop.create_task(ep._retire_job_posts(rec, ep_posts))
-                self._job_ui_tasks.add(task)
-                task.add_done_callback(self._job_ui_tasks.discard)
-        if missing is not None:
-            raise EndpointUnavailable(missing)
-
-    def retire_ended_job_keyboards(self) -> int:
-        """Boot: retire the keyboards of every terminal job that still
-        carries some. Returns how many records it scheduled."""
-        reg = self._engagement_registry()
-        lister = getattr(reg, "records_with_ui_posts", None) if reg is not None else None
-        if lister is None:
-            return 0
-        records = list(lister())
-        for rec in records:
-            try:
-                self.retire_job_keyboards(rec)
-            except EndpointUnavailable as exc:
-                logger.warning("job %s keyboards on bot %s left as they are: "
-                               "no endpoint", str(rec.id)[:8], exc.bot_id)
-        return len(records)
 
     # ------------------------------------------------------------------
     # Lifecycle: every endpoint

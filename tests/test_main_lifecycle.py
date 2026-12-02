@@ -28,7 +28,6 @@ from sdk_stream import (
 
 test_origin: ContextVar = ContextVar("test_origin", default=None)
 test_cid: ContextVar = ContextVar("test_cid", default="-")
-test_engagement: ContextVar = ContextVar("test_engagement", default=None)
 
 WAIT = 5.0
 MINUTE = 60.0
@@ -98,7 +97,7 @@ class Household:
         """One agent's pool, bounded as by default."""
         pool = SdkClientPool(
             _Registry(), decide=_decide, origin_ctxvar=test_origin, cid_ctxvar=test_cid,
-            engagement_ctxvar=test_engagement, make_client=self._make,
+            make_client=self._make,
             monotonic=lambda: self.now, freshness=lambda channel: timedelta(days=1))
         pool.idle_seconds = 30 * MINUTE
         pool.max_age_seconds = 12 * HOUR

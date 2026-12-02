@@ -27,7 +27,6 @@ import verdict_broker
 from authz_grants import GrantIdentity
 from bus import BusMessage, MessageBus, MessageType
 from channels.tg_address import TgAddress, scope as tg_scope
-from engagement_registry import JOB_POST_QUESTION, EngagementRegistry
 from job_registry import DeliveryState, ExecutionState, JobRegistry, VoiceJob
 from own_voice_lifecycle import HeldJournal
 from personality_types import SpeakerProvenance
@@ -42,8 +41,6 @@ OPERATOR = 100
 NOW = 200.0
 
 DELEGATED = "a delegated task"
-JOB = "a background job"
-JOB_CARD = "a job's card"
 SCHEDULED = "a scheduled question"
 RUN_CARD = "a run card with Stop"
 HELD = "a message held for it"
@@ -59,11 +56,8 @@ async def world(tmp_path, monkeypatch):
     jobs = JobRegistry(tmp_path / "jobs.json", clock=lambda: NOW)
     await jobs.load()
     specialists = SpecialistRegistry(str(tmp_path / "specialists"), job_registry=jobs)
-    engagements = EngagementRegistry(tombstone_path=str(tmp_path / "engagements.json"))
-    await engagements.load()
     bus = MessageBus()
     monkeypatch.setattr(tools, "_specialist_registry", specialists, raising=False)
-    monkeypatch.setattr(tools, "_engagement_registry", engagements, raising=False)
     monkeypatch.setattr(tools, "_bus", bus, raising=False)
     monkeypatch.setattr(scheduled_asks, "STORE",
                         scheduled_asks.ScheduledAskStore(str(tmp_path / "asks.json")))
@@ -76,8 +70,7 @@ async def world(tmp_path, monkeypatch):
                         plugin_continuations.Continuations())
     journal = HeldJournal(tmp_path / "held")
     own_voice_lifecycle.install(SimpleNamespace(journal=journal))
-    w = SimpleNamespace(jobs=jobs, engagements=engagements, bus=bus, journal=journal,
-                        tmp=tmp_path)
+    w = SimpleNamespace(jobs=jobs, bus=bus, journal=journal, tmp=tmp_path)
     yield w
     own_voice_lifecycle.install(None)
     verdict_broker.BROKER.cancel_all(reason="test over")
@@ -113,30 +106,6 @@ async def _delegation(w, bot: int, job_id: str = "d" * 32, **changes) -> None:
     await w.jobs.create(_voice_job(job_id, bot, **changes))
 
 
-def _job_state() -> dict:
-    import background_jobs
-    decl = background_jobs.JobDecl("ledger:work", "ledger", "work", "ledger:work",
-                                   "Check the ledger", None)
-    return background_jobs.initial_job_state(decl, started_by="operator")
-
-
-async def _engagement(w, bot: int):
-    return await w.engagements.create(
-        "specialist", ROLE, "in_casa", "check the ledger",
-        {"role": ROLE, "channel": "telegram", "chat_id": str(OPERATOR),
-         "user_id": OPERATOR, "job": _job_state(), "_tg_bot": bot},
-        executor=ROLE, requester=Requester(ROLE, {"_tg_bot": bot}),
-        delivery=TgAddress(bot, OPERATOR))
-
-
-async def _job_card(w, bot: int) -> None:
-    """A job that ended with its keyboard post on *bot* not yet retired."""
-    rec = await _engagement(w, bot)
-    assert w.engagements.record_job_post(rec.id, TgAddress(bot, OPERATOR, 5),
-                                         keyboard=JOB_POST_QUESTION)
-    await w.engagements.mark_completed(rec.id, time.time())
-
-
 async def _scheduled_ask(bot: int, rid: str = "ask-1") -> None:
     await scheduled_asks.STORE.put({
         "rid": rid, "state": scheduled_asks.STATE_LIVE, "role": ROLE,
@@ -148,7 +117,7 @@ def _run_card(bot: int, cid: str = "c-1", *, card: bool = True,
               status: str = "admitted") -> str:
     """A browsing request asked on *bot*, admitted, with its Stop card there."""
     ident = GrantIdentity(operator_id=OPERATOR, chat_id=OPERATOR, enforcement_role="browser",
-                          artifact_id="1" * 64, engagement_id="", bot_id=bot)
+                          artifact_id="1" * 64, bot_id=bot)
     binding = plugin_bindings.BINDINGS.for_turn(
         plugin="browser", turn_key=f"turn-{cid}", identity=ident,
         chain=(ROLE, "browser"),
@@ -241,18 +210,6 @@ async def test_an_ended_delegation_counts_only_while_it_owes_an_announcement(wor
     assert own_voice.open_on_bot(ROLE, BOT) == [DELEGATED]
 
 
-async def test_a_live_job_on_the_bot_is_a_background_job(world):
-    await _engagement(world, BOT)
-    assert own_voice.open_on_bot(ROLE, BOT) == [JOB]
-    assert own_voice.open_on_bot(ROLE, BOT, durable_only=True) == [JOB]
-
-
-async def test_an_ended_job_whose_card_is_still_on_the_bot_is_a_jobs_card(world):
-    await _job_card(world, BOT)
-    assert own_voice.open_on_bot(ROLE, BOT) == [JOB_CARD]
-    assert own_voice.open_on_bot(ROLE, BOT, durable_only=True) == [JOB_CARD]
-
-
 async def test_a_stored_scheduled_question_on_the_bot_counts(world):
     await _scheduled_ask(BOT)
     assert own_voice.open_on_bot(ROLE, BOT, durable_only=True) == [SCHEDULED]
@@ -298,9 +255,6 @@ async def test_a_turn_the_agent_is_answering_counts(world):
 async def test_each_kind_on_the_bot_is_named_once(world):
     await _delegation(world, BOT, "a" * 32)
     await _delegation(world, BOT, "b" * 32)
-    await _engagement(world, BOT)
-    await _engagement(world, BOT)
-    await _job_card(world, BOT)
     await _scheduled_ask(BOT, "ask-1")
     await _scheduled_ask(BOT, "ask-2")
     _run_card(BOT, "c-1")
@@ -312,14 +266,12 @@ async def test_each_kind_on_the_bot_is_named_once(world):
     _continuation(BOT, "run-2")
     async with _Answering(world.bus):
         assert own_voice.open_on_bot(ROLE, BOT) == [
-            DELEGATED, JOB, JOB_CARD, SCHEDULED, RUN_CARD, HELD,
+            DELEGATED, SCHEDULED, RUN_CARD, HELD,
             QUESTION, CONTINUATION, ANSWERING]
 
 
 async def test_items_on_another_bot_do_not_count(world):
     await _delegation(world, OTHER, delivery=TgAddress(OTHER, OPERATOR))
-    await _engagement(world, OTHER)
-    await _job_card(world, OTHER)
     await _scheduled_ask(OTHER)
     _run_card(OTHER)
     _held(world, OTHER)
@@ -327,7 +279,7 @@ async def test_items_on_another_bot_do_not_count(world):
     _broker_ask(OTHER, "q-2", by_meta=True)
     _continuation(OTHER)
     assert own_voice.open_on_bot(ROLE, BOT) == []
-    assert len(own_voice.open_on_bot(ROLE, OTHER)) == 8
+    assert len(own_voice.open_on_bot(ROLE, OTHER)) == 6
 
 
 async def test_durable_only_ignores_memory_items(world):
@@ -339,7 +291,7 @@ async def test_durable_only_ignores_memory_items(world):
 
 
 async def test_a_missing_store_means_nothing_of_that_kind(world, monkeypatch):
-    for name in ("_specialist_registry", "_engagement_registry", "_bus"):
+    for name in ("_specialist_registry", "_bus"):
         monkeypatch.setattr(tools, name, None, raising=False)
     monkeypatch.setattr(scheduled_asks, "STORE", None)
     assert own_voice.open_on_bot(ROLE, BOT) == []
@@ -348,9 +300,9 @@ async def test_a_missing_store_means_nothing_of_that_kind(world, monkeypatch):
 async def test_a_store_that_fails_to_read_holds_the_change(world, caplog):
     # the held journal's file for the bot cannot be read
     world.journal.path(BOT).mkdir(parents=True)
-    await _engagement(world, BOT)
+    await _delegation(world, BOT)
     with caplog.at_level(logging.WARNING, logger="own_voice"):
-        assert own_voice.open_on_bot(ROLE, BOT, durable_only=True) == [JOB, UNCHECKED]
+        assert own_voice.open_on_bot(ROLE, BOT, durable_only=True) == [DELEGATED, UNCHECKED]
     assert any("could not check" in r.getMessage() for r in caplog.records)
 
 

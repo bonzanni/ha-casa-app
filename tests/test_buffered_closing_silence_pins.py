@@ -22,7 +22,6 @@ delivery, and on ``TurnScope`` directly where it is a record:
 """
 from __future__ import annotations
 
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -424,9 +423,6 @@ def test_attempts_are_shared_exactly_like_the_send_record():
     assert sync_child.send_attempts is s.send_attempts
     assert async_child.send_attempts is not s.send_attempts
     async_child.open_attempt("send_message").state = "failed"
-    eng = ob.TurnScope.for_engagement(
-        SimpleNamespace(id="e1", origin={"role": "assistant"}), display_name="X")
-    eng.open_attempt("send_message").state = "failed"
     _confirmed(s)
     assert s.closing_silence_earned is True
     sync_child.open_attempt("send_message").state = "failed"

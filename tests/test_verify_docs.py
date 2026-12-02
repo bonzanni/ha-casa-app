@@ -357,7 +357,6 @@ def test_a_python_docstring_citing_an_undefined_id_in_a_defined_family_is_caught
     assert len(problems) == 1
 
 
-
 def _code(root: Path, files: dict[str, bytes]) -> list[str]:
     """Add tracked files to a miniature corpus and verify it.
 
@@ -1220,7 +1219,6 @@ SPLIT_LEADS = {
 AB_CD_SPLIT_LEADS = {
     "doctrine/invariants.md": [
         "| `INV-AGENT-001` | A role claimed by both a resident and a specialist is refused",
-        "| `INV-BGJOB-004` | A resident-hosted job's session is offered exactly its declaring",
         "| `INV-BRW-001` | Root bootstrap removes the Supervisor token",
     ],
     "doctrine/invariants-c-d.md": [
@@ -1329,7 +1327,6 @@ def test_the_real_index_keeps_a_b_apart_from_c_d_and_every_row_once():
     docs = REPO_ROOT / "docs"
     assert (docs / "doctrine/invariants.md").read_text().startswith("# Invariants (A-B)\n")
     assert (docs / "doctrine/invariants-c-d.md").read_text().startswith("# Invariants (C-D)\n")
-
 
 
 def test_the_real_index_keeps_f_j_apart_from_k_m_and_every_row_once():
@@ -1827,34 +1824,18 @@ def test_impact_accepts_an_empty_diff_piped_as_a_newline():
     assert r.stdout.strip() == ""
 
 
-
-def test_engagements_is_named_when_tools_changes():
-    """`engagements.md` already describes behaviour implemented in `tools.py` —
-    a launch whose driver fails to start is marked errored, its topic cleanup
-    attempted and its caller told — and its manifest row's `when_changing`
-    names "engagement launch". Yet that row claimed no `tools.py` symbol, so a
-    change to the launch-failure arms or to the silent topic close did not name
-    the document that rules on them, and the ruling recorded there could go
-    stale under a green corpus gate.
-    """
-    impact = sorted(verify_docs.impacted_docs(
-        REPO_ROOT, ["casa/rootfs/opt/casa/tools.py"]))
-
-    assert impact.count("architecture/engagements.md") == 1, impact
-
-
-def test_engagement_finalization_is_named_when_job_registry_changes():
-    """The terminal-authority ruling published in `engagement-finalization.md`
-    is about BOTH persisting ledgers, and the job half is the one whose home is
-    furthest from its subject. `related` links do not participate in impact
-    resolution, so without a `covers` claim a job-terminal change could update
-    or waive `jobs-and-delivery.md` alone while the ruling went stale.
+def test_the_job_ledger_documents_are_named_when_job_registry_changes():
+    """A change to the job registry names the documents whose rules it carries:
+    the ledger's own (`jobs-and-delivery.md`) and what a finished delegation
+    still owes its creator (`delegation-announcements.md`). `related` links do
+    not participate in impact resolution, so each is named only through a
+    `covers` claim.
     """
     impact = sorted(verify_docs.impacted_docs(
         REPO_ROOT, ["casa/rootfs/opt/casa/job_registry.py"]))
 
-    assert impact.count("architecture/engagement-finalization.md") == 1, impact
     assert impact.count("architecture/jobs-and-delivery.md") == 1, impact
+    assert impact.count("architecture/delegation-announcements.md") == 1, impact
 
 
 # --- #707 + #646: a document's declared ownership expressed as a `covers` claim ------
@@ -1884,8 +1865,7 @@ def test_engagement_finalization_is_named_when_job_registry_changes():
 # and read by a gate.
 #
 # Scope, stated so it is not over-read: this table claims exactly the (source file,
-# owning document) pairs listed in it, and a second table further down claims the
-# INV-MEM-046 enforcement pairs. Together they assert nothing about any other anchor
+# owning document) pairs listed in it. It asserts nothing about any other anchor
 # anywhere in the corpus. A corpus-wide "no undeclared anchor" pin was tried and cut:
 # closing that class would bind these tests to the ENTIRE `covers` list of each of the
 # five documents edited here rather than to the rows declared below, so a later
@@ -1897,8 +1877,7 @@ def test_engagement_finalization_is_named_when_job_registry_changes():
 # (source file, owning document, the enforcement points that document claims IN it)
 _DECLARED_OWNERSHIP = [
     ("casa/rootfs/opt/casa/delegated_memory.py", "architecture/memory-capture.md",
-     ["role_writes_memory", "notice_from_excluded_role", "capture_post_line",
-      "capture_job_reply"]),
+     ["role_writes_memory", "notice_from_excluded_role", "capture_post_line"]),
     ("casa/rootfs/opt/casa/config.py", "architecture/configuration.md",
      ["AgentConfig"]),
     ("casa/rootfs/opt/casa/config.py", "architecture/config-reconciliation.md",
@@ -1916,7 +1895,6 @@ _DECLARED_OWNERSHIP = [
 ]
 # (The internal_handlers.py row — the /internal/tools/call handler — went with
 # that route when the claude_code driver was removed.)
-
 
 
 def _covers_by_doc():
@@ -1969,62 +1947,3 @@ def test_an_owning_document_claims_exactly_its_enforcement_points(source, doc, s
 
     assert actual == expected, actual
 
-
-# --- #707 + #646: INV-MEM-046's own enforcement point -------------------------------
-#
-# The site `architecture/memory-wipe.md` names in its INV-MEM-046 prose: the driver's
-# refusal to resume a record the wipe marked, inside `InCasaDriver.resume`. Impact is
-# file-grained (`_claimants` matches `parse_anchor(anchor)[0]`, not the symbol), so
-# claiming it adds `memory-wipe.md` to the impact set of every edit to the driver,
-# whatever the edit touched. That cost is accepted: a guard that is silent where the
-# invariant is enforced is not a cheaper guard.
-#
-# Its own table, kept apart from `_DECLARED_OWNERSHIP`, whose rows each list every
-# symbol a document claims in a file; this one names a single enforcement point.
-
-# (source file, owning document, the one enforcement point that document claims IN it)
-_INV_MEM_046_ENFORCEMENT_OWNERSHIP = [
-    ("casa/rootfs/opt/casa/drivers/in_casa_driver.py",
-     "architecture/memory-wipe.md", "InCasaDriver.resume"),
-]
-
-_ENFORCEMENT_IDS = [s.rsplit("/", 1)[-1] for s, _, _ in _INV_MEM_046_ENFORCEMENT_OWNERSHIP]
-
-
-@pytest.mark.parametrize("source,doc,symbol", _INV_MEM_046_ENFORCEMENT_OWNERSHIP,
-                         ids=_ENFORCEMENT_IDS)
-def test_an_inv_mem_046_enforcement_point_names_memory_wipe(source, doc, symbol):
-    """The impact level — the one the shipping gate consults. Without the claim, a
-    change that weakened the driver's refusal to resume a wiped record would satisfy
-    `docs_impact.sh` without the document that asserts the invariant being named.
-
-    `count(doc) == 1` rather than an exact set, for the reason
-    `_DECLARED_OWNERSHIP`'s tests give: any other claimant of the same file is
-    outside this pin's scope, and an exact-set assertion would couple the pin to
-    those claimants and turn it into an unrelated author's blocker.
-    """
-    impact = sorted(verify_docs.impacted_docs(REPO_ROOT, [source]))
-
-    assert impact.count(doc) == 1, impact
-
-
-@pytest.mark.parametrize("source,doc,symbol", _INV_MEM_046_ENFORCEMENT_OWNERSHIP,
-                         ids=_ENFORCEMENT_IDS)
-def test_memory_wipe_claims_exactly_the_enforcement_point(source, doc, symbol):
-    """The manifest level, as a SEPARATELY COLLECTED test rather than a second
-    assertion in the one above. Substituting the anchor for another resolvable
-    symbol in the same file (`InCasaDriver.resume` ->
-    `InCasaDriver.inbound_unread_depth`) leaves the impact count at 1, so the impact
-    assertion still passes and only this `Counter` equality fails. Were the two
-    assertions in one test, the impact one would fire first on a deletion and stop
-    execution, so a deletion would never reach this check.
-
-    `Counter` equality on the file's slice of `covers` rejects an absent anchor, a
-    substituted one, an extra one and a duplicated one — a set comparison hides the
-    last.
-    """
-    covers = _covers_by_doc()[doc]
-    actual = Counter(a for a in covers if verify_docs.parse_anchor(a)[0] == source)
-    expected = Counter([f"{source}::{symbol}"])
-
-    assert actual == expected, actual

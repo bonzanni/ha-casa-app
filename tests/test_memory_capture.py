@@ -28,7 +28,6 @@ import pytest
 import agent as agent_mod
 import tools
 from bus import BusMessage, MessageType
-from channels.tg_address import TgAddress
 from log_cid import cid_var
 from memory import capture, occurrence, transcript_runs
 from memory.store import MemoryStore
@@ -797,45 +796,9 @@ async def test_delegated_request_captured_before_the_run(mem, monkeypatch):
 
 # --- the exit condition: each path, exact counts ----------------------------
 
-class _ScriptedEngagementTurn:
-    async def query(self, prompt):
-        self.prompt = prompt
 
-    async def receive_response(self):
-        from test_specialist_limits import _mk_result_message
-        yield _mk_assistant("first part")
-        yield _mk_assistant("second part")
-        yield _mk_result_message()
-
-
-def _engagement_client():
-    """A job session whose every written message runs one scripted turn: two
-    specialist messages, then the turn's result."""
-    from turn_scripted_session import TurnScriptedSession
-
-    class _Session(TurnScriptedSession, _ScriptedEngagementTurn):
-        pass
-
-    return _Session()
-
-
-async def _rows_when(store, count: int, timeout: float = 2.0) -> list[dict]:
-    """The captured rows once *count* of them are durable (the reader
-    captures on its own task), or what there is at the timeout."""
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + timeout
-    while True:
-        rows = await captured_events(store)
-        if len(rows) >= count or loop.time() > deadline:
-            return rows
-        await asyncio.sleep(0.01)
-
-
-async def test_a_turn_a_delegation_and_an_engagement_turn_each_capture(
+async def test_a_turn_and_a_delegation_each_capture(
         mem, tmp_path, monkeypatch):
-    from drivers.in_casa_driver import InCasaDriver
-    from engagement_registry import EngagementRecord
-
     # A Telegram turn through the real _process: the operator's message and
     # the resident's answer.
     agent = _make_agent(tmp_path)
@@ -859,32 +822,6 @@ async def test_a_turn_a_delegation_and_an_engagement_turn_each_capture(
         agent_mod.origin_var.reset(token)
     assert [e["eligibility"] for e in await captured_events(mem)][2:] == [
         "delegated_request", "delegated_answer"]
-
-    # An in-casa engagement turn of a memory-writing specialist: the
-    # operator's topic message and each message the specialist wrote.
-    drv = InCasaDriver()
-    rec = EngagementRecord(
-        id="e" * 32, kind="specialist", role_or_type="finance",
-        driver="in_casa", status="active", started_at=0.0,
-        last_user_turn_ts=0.0, completed_at=None,
-        sdk_session_id=None, task="t",
-        origin={"channel": "telegram", "_origin_route": "telegram",
-                "_origin_clearance": "private"})
-    from turn_scripted_session import attach_session
-    attach_session(drv, rec, _engagement_client())
-    try:
-        drv.submit_operator(rec, "topic message",
-                            tg_message=TgAddress(BOT, int(CHAT), 55))
-        await _rows_when(mem, 7)
-    finally:
-        await drv.cancel(rec)
-    rows = await captured_events(mem)
-    assert len(rows) == 7
-    assert [(e["speaker_kind"], e["text"]) for e in rows[4:]] == [
-        ("operator", "topic message"), ("specialist", "first part"),
-        ("specialist", "second part")]
-    assert rows[4]["source_key"] == occurrence.engagement_key(
-        "telegram", BOT, rec.id, "55")
 
 
 # --- the turn is never held by capture --------------------------------------
@@ -911,8 +848,6 @@ NOMINAL_TURN_S = 0.1
 #: Spool lines for the large-spool case; drained synchronously, this many
 #: took well over a second on real SQLite.
 LARGE_SPOOL = 100_000
-
-
 
 
 def _time_write_holds(store: MemoryStore, monkeypatch

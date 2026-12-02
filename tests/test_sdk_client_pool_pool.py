@@ -16,7 +16,6 @@ pytestmark = pytest.mark.asyncio
 # Contextvars for testing
 test_origin: ContextVar = ContextVar("test_origin", default=None)
 test_cid: ContextVar = ContextVar("test_cid", default="-")
-test_engagement: ContextVar = ContextVar("test_engagement", default=None)
 
 
 async def _async_result(value):
@@ -110,7 +109,6 @@ def _mk_pool(registry, *, decide=_decide_resume, **kw):
     return SdkClientPool(
         registry, decide=decide,
         origin_ctxvar=test_origin, cid_ctxvar=test_cid,
-        engagement_ctxvar=test_engagement,
         make_client=ScriptedClient, **kw,
     )
 

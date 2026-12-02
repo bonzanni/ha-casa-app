@@ -134,13 +134,6 @@ class GrantKey:
     artifact_id: str
     tool_name: str
     args_hash: str
-    # #400: the engagement this grant was minted inside, or "" for the
-    # direct/delegated DM path (which has no engagement). Binding it into the
-    # key means a grant approved inside engagement E1 can NEVER be consumed by
-    # a DIFFERENT engagement E2 whose (operator, chat, role, artifact, tool,
-    # args) happen to match — the approval is call-AND-engagement-bound. The
-    # "" default preserves the DM/direct path's key identity byte-for-byte.
-    engagement_id: str = ""
 
     def __post_init__(self) -> None:
         _require_bot_id(self.bot_id)
@@ -320,7 +313,7 @@ _CHALLENGE_MAX_CHARS = 3900
 # two minutes assumed the operator was watching the chat when the ask landed —
 # a missed keyboard forced a fresh chat turn to re-run the delegation and mint
 # a new ask. The challenge is DETACHED (no turn blocks on it; approval
-# dispatches a continuation / resumes the engagement), so a longer window
+# dispatches a continuation), so a longer window
 # holds nothing open. 600 s gives ask-class parity with trigger/callback
 # consent (trigger_consent.TRIGGER_CONSENT_TTL_S) — both are operator
 # decisions on a phone, and the asymmetry read as broken. The GRANT minted on
@@ -820,18 +813,16 @@ class ChallengeCoordinator:
         self._entries[key] = ch
 
         # #1038: the challenge interpolates the model's own tool arguments, so
-        # its body is model text — admitted under the scope of whatever raised
-        # it: a bound engagement's (a specialist engagement whose brief carried
-        # a note has no ambient turn — plan round 1, Astra) or the initiating
-        # turn's. Resolved HERE, before the poster is spawned, so the poster
+        # its body is model text — admitted under the scope of the turn that
+        # raised it. Resolved HERE, before the poster is spawned, so the poster
         # never looks it up under a context it may not share. A challenge with
         # neither bound is Casa's own status text.
         from output_boundary import IntentKind, casa_text, resolve_scope
         _scope = resolve_scope()
 
         # #1621: the event this card's post waits on, or None for a card that
-        # is posted as soon as it is written. A child run's scope and a job's
-        # carry no event, and a turn answering in another chat does not match,
+        # is posted as soon as it is written. A child run's scope
+        # carries no event, and a turn answering in another chat does not match,
         # so their cards are never held. One deadline, set here: whatever the
         # card takes to write counts against it.
         reply_out = (
@@ -956,7 +947,7 @@ class ChallengeCoordinator:
         target_role: str, tool_name: str, canonical_json: str,
         enforcement_role: str, channel: Any, grants: "GrantStore",
         summary: "str | None" = None, display_name: "str | None" = None,
-        engagement_id: str = "", plugin: str = "", declared_tool: str = "",
+        plugin: str = "", declared_tool: str = "",
     ) -> ChallengeHandle:
         existing = self._entries.get(key)
         if existing is not None:
@@ -979,19 +970,6 @@ class ChallengeCoordinator:
             display_name=display_name, plugin=plugin, declared_tool=declared_tool,
         )
 
-        # #663: an engagement-origin challenge dispatches a continuation on
-        # BOTH taps, so both open the pre-admission window and both take the
-        # ingress reservation. This is the widest instance of that window in
-        # the tree — the approval edit below is AWAITED before the dispatch, so
-        # the window is a whole Telegram round trip rather than one event-loop
-        # iteration. The remedy is ingress, not reordering: the reservation is
-        # born at the synchronous tap-commit, which leaves the observable
-        # edit-before-dispatch order exactly as it was.
-        factory = getattr(channel, "engagement_inbound_reservation", None)
-        inbound_reservation = (
-            factory(engagement_id)
-            if engagement_id and factory is not None else None)
-
         def _on_commit_sync(idx: int, meta: dict, _key: GrantKey = key) -> None:
             # Runs in the Telegram callback IMMEDIATELY after a successful
             # commit (no await between): idx 0 -> mint + record; idx 1 -> no-op.
@@ -1002,12 +980,6 @@ class ChallengeCoordinator:
             if idx == 0:
                 grants.mint(_key)
                 meta["minted"] = True
-            # #663: AFTER the mint on the approve tap, never before it (#311's
-            # caller-store write is the authoritative step and nothing may
-            # reorder around it); on the deny tap there is no record step and
-            # the reservation is the whole of the work.
-            if inbound_reservation is not None:
-                inbound_reservation.take()
 
         def _finish_factory(message_id: int, req: Any) -> Callable[[dict], Any]:
             # rid comes from the req itself (never an entry lookup — a retry
@@ -1017,8 +989,7 @@ class ChallengeCoordinator:
                 target_role=target_role, enforcement_role=enforcement_role,
                 tool_name=tool_name, canonical_json=canonical_json,
                 rid=req.request_id, message_id=message_id, req=req,
-                display_name=display_name, engagement_id=engagement_id,
-                inbound_reservation=inbound_reservation,
+                display_name=display_name,
             )
 
         return self.register_challenge(
@@ -1196,8 +1167,7 @@ class ChallengeCoordinator:
         self, *, channel: Any, chat_id: int, operator_id: int,
         target_role: str, enforcement_role: str, tool_name: str,
         canonical_json: str, rid: str, message_id: int, req: Any,
-        display_name: "str | None" = None, engagement_id: str = "",
-        inbound_reservation: Any | None = None,
+        display_name: "str | None" = None,
     ) -> Callable[[dict], Any]:
         # Same render-time guard as the challenge headline (W2): the approved
         # and denied settlements name the agent; withdrawn/expired do not.
@@ -1213,7 +1183,7 @@ class ChallengeCoordinator:
             # Who a failed continuation did not reach, by name: the agent
             # that raised the call, or for a delegated call the resident that
             # delegated it (the continuation goes back to that resident).
-            if engagement_id or target_role == enforcement_role:
+            if target_role == enforcement_role:
                 return display
             try:
                 import tools as tools_mod
@@ -1222,69 +1192,31 @@ class ChallengeCoordinator:
                 name = None
             return _resolve_display_name(name, target_role)
 
-        # #400: an engagement-origin challenge resumes the SPECIALIST ENGAGEMENT
-        # (the finish hook re-delivers a system turn into rec.id via the
-        # channel's engagement-resume seam) instead of dispatching a synthetic
-        # button turn to a resident bus role. The engagement id is bound into the
-        # GrantKey too, so the retried call consumes only THIS engagement's grant.
-        # Any other challenge continues to *target_role*: the resident that
-        # delegated, or the agent whose own chat the call was raised in.
+        # A challenge continues to *target_role*: the resident that delegated,
+        # or the agent whose own chat the call was raised in.
         async def _dispatch_continuation(text: str) -> bool:
-            if engagement_id:
-                # #663: carry the tap-commit reservation into the seam, which
-                # releases it in the same synchronous step that admits the
-                # continuation's ticket — so the completion gate never sees
-                # both populations empty.
-                # The card is the continuation's notice target: if the job
-                # never takes the turn up, the seam (or its delivery task)
-                # tells the operator in reply to it, once.
-                return await channel._dispatch_engagement_continuation(
-                    engagement_id=engagement_id, text=text,
-                    inbound_reservation=inbound_reservation,
-                    notice_target=(chat_id, message_id),
-                )
             return await channel._dispatch_button_continuation(
                 chat_id=chat_id, user_id=operator_id,
                 target_role=target_role, request_id=rid, text=text,
             )
 
-        _target_desc = (
-            f"engagement {engagement_id[:8]}" if engagement_id else target_role
-        )
-
         async def _safe_dispatch(text: str) -> bool:
-            """#663 (seam review): the engagement seam RE-RAISES a pre-hand-off
-            exception — it applies the #649 visibility law to the ticket and
-            then re-raises so the caller learns there is no task owner. Both
-            install-consent arms contain that inside their own reconcile
-            callback's ``except Exception``; this arm had no such guard, so the
-            exception left the finish hook entirely and the operator was left
-            holding the ✅ approval edit for a continuation that was never
-            spawned, with only a broker log to show for it.
-
-            A raise out of the seam is always PRE-hand-off (its except branch
-            runs only while ``handed_off`` is False), so "delivery failed —
-            say 'retry' in chat" is exactly right rather than merely tolerable:
-            nothing was spawned, the grant is already minted, and a retry is
-            idempotent. ``CancelledError`` stays control flow.
+            """A dispatch that raises never leaves the finish hook: the
+            operator would be left holding the ✅ approval edit for a
+            continuation that was never spawned, with only a broker log to
+            show for it. Nothing was spawned, the grant is already minted and
+            a retry is idempotent, so "say 'retry' in chat" is exactly right.
+            ``CancelledError`` stays control flow.
             """
             try:
                 return await _dispatch_continuation(text)
             except Exception:  # noqa: BLE001 — never raise into the tap hook
                 logger.exception(
-                    "authz continuation dispatch failed (%s)", _target_desc)
+                    "authz continuation dispatch failed (%s)", target_role)
                 return False
 
-        def _seam_tells_its_loss() -> bool:
-            # The engagement's delivery seam tells a continuation the job
-            # never took up in reply to this card, once; the card then adds
-            # no failure line. An engagement the channel does not know keeps
-            # the line.
-            owner = getattr(channel, "engagement_continuation_tells_its_loss", None)
-            return bool(engagement_id) and callable(owner) and owner(engagement_id) is True
-
         async def _deliver(text: str, fail_text: str) -> None:
-            if not await _safe_dispatch(text) and not _seam_tells_its_loss():
+            if not await _safe_dispatch(text):
                 await channel.edit_dm_message(chat_id, message_id, fail_text, literal=True)
 
         async def _hand_over(text: str, fail_text: str) -> None:
@@ -1294,28 +1226,15 @@ class ChallengeCoordinator:
             ends, so a continuation dispatched at once is refused `busy`. It is
             handed over once the slot is free (bounded under the grant's TTL;
             on timeout, as before), on a task of its own: this hook is awaited
-            by the broker's global hook drain, which engagement finalization
-            and shutdown both wait on. Everything else is delivered inline."""
-            if engagement_id or enforcement_role == target_role or self._stopping:
+            by the broker's global hook drain, which shutdown waits on.
+            Everything else is delivered inline."""
+            if enforcement_role == target_role or self._stopping:
                 await _deliver(text, fail_text)
                 return
             self._spawn_continuation(self._after_slot(
                 chat_id, enforcement_role, lambda: _deliver(text, fail_text)))
 
         async def _finish(outcome: dict) -> None:
-            # #663: release-guarantee. The whole body is wrapped because every
-            # arm that never reaches the delivery seam — expiry, an unrecorded
-            # mint, a raising edit, cancellation — is otherwise the only owner
-            # of a reservation that would make a successful completion
-            # permanently impossible under INV-ENG-003. The lease is
-            # idempotent: on the ordinary path the seam released it already.
-            try:
-                await _finish_inner(outcome)
-            finally:
-                if inbound_reservation is not None:
-                    inbound_reservation.release()
-
-        async def _finish_inner(outcome: dict) -> None:
             o = outcome.get("outcome") if isinstance(outcome, dict) else None
             if o != "answered":
                 await channel.edit_dm_message(
@@ -1355,13 +1274,8 @@ class ChallengeCoordinator:
                     "[authorization approved]: have "
                     f"{enforcement_role} call {tool_name} with EXACTLY "
                     f"these arguments:\n{canonical_json}",
-                    # #1049: an engagement-bound grant can be used only by that
-                    # engagement, so "say retry" would be false advice there;
-                    # the DM-path grant does serve an identical retry, said in
-                    # this chat (the one the card is in).
-                    f"⚠️ Approved, but {display} couldn't be reached to do "
-                    "it — ask again."
-                    if engagement_id else
+                    # The grant serves an identical retry, said in this chat
+                    # (the one the card is in).
                     f"⚠️ Approved, but {_reached()} couldn't be reached to do "
                     'it — say "retry" in this chat.',
                 )
@@ -1469,7 +1383,7 @@ class ChallengeCoordinator:
     def cancel_matching(
         self, *, role: str | None = None, artifact: str | None = None,
         chat: int | None = None, plugin: str | None = None,
-        persona: str | None = None, engagement: str | None = None,
+        persona: str | None = None,
         reason: str = "challenge_cancelled",
     ) -> int:
         """Cancel the broker records for every live challenge matching ANY of
@@ -1500,12 +1414,6 @@ class ChallengeCoordinator:
             # the authoritative guard is the ack ledger's revocation
             # generation, not this sweep.
             if persona is not None and getattr(k, "persona_id", None) == persona:
-                return True
-            # engagement filter (#1049): an engagement that went terminal
-            # retires its own unanswered challenges — a tap after the end would
-            # mint a grant bound to an engagement nothing can ever resume. A
-            # falsy filter never matches, so the DM path's "" is never swept.
-            if engagement and getattr(k, "engagement_id", None) == engagement:
                 return True
             return False
 
@@ -1581,16 +1489,6 @@ class AuthzDeps:
 
 
 # Deny reasons — one source of truth (tests assert on these exact strings).
-# #400: the blanket "not available inside engagements" deny is GONE — an
-# operator-gated plugin tool on an interactive specialist engagement now routes
-# through the DM authorization challenge (engagement-bound grant). This deny
-# remains for engagement turns that CANNOT be authorized: a non-specialist /
-# non-active / operator-less engagement record. Same
-# instruction-not-description rule as _DENY_POSTED — control flow only.
-_DENY_ENGAGEMENT_UNAVAILABLE = (
-    "not executed: this engagement cannot authorize a protected action "
-    "(no reachable operator). Do NOT retry the call."
-)
 _DENY_UNSUPPORTED_ORIGIN = (
     "protected action requires operator confirmation over the Telegram DM "
     "(unsupported origin)"
@@ -1650,19 +1548,18 @@ class GrantIdentity:
     same call.
 
     ``bot_id`` is the bot the challenge for the call is posted through, read
-    from that endpoint when the identity is formed: the turn's route (or the
-    engagement origin's) resolved to its endpoint. It is part of the
-    identity, never a route value."""
+    from that endpoint when the identity is formed: the turn's route
+    resolved to its endpoint. It is part of the identity, never a route
+    value."""
     operator_id: int
     bot_id: int
     chat_id: int
     enforcement_role: str
     artifact_id: str
-    engagement_id: str
     # Advisory routing for the challenge continuation, never identity:
     # excluded from equality so a reference minted on one turn compares equal
     # to the identity derived on a later turn of the same operator/chat/role/
-    # artifact/engagement.
+    # artifact.
     target_role: str | None = field(default=None, compare=False)
     # S3 §6: the sync delegation this delegated turn runs under (the
     # server-stamped ``_delegation_id`` the child origin carries) — the echo
@@ -1729,21 +1626,19 @@ def resolve_grant_identity(role: str, artifact_id: str = ""):
     Returns ``(identity, reason)``: ``identity`` is a :class:`GrantIdentity`
     (with ``artifact_id`` filled from the argument) and ``reason`` is
     ``None``; or ``identity`` is ``None`` and ``reason`` is one of
-    ``"engagement_unavailable"`` (engagement path: no active specialist
-    or plugin record with an operator origin), ``"unsupported_origin"``
+    ``"unsupported_origin"``
     (not a DM/button/setup turn executed directly or by delegation, or no
     operator/chat id), ``"role_mismatch"`` (the closure's role is not the
     turn's execution role); or, for an origin carrying Casa's
-    ``plugin_setup`` marker (#1015), ``"setup_engagement"`` (read from or
-    under an engagement — never an identity), ``"setup_target_mismatch"``
+    ``plugin_setup`` marker (#1015), ``"setup_target_mismatch"``
     (the Casa-stamped ``plugin_setup_target`` is not the executing role) or
     ``"setup_operator_changed"`` (the origin's ids are not the operator as
     configured NOW, or no Telegram channel is up to say who that is). Every
     branch is the hook's own, in its order; the hook maps the reason to its
     deny text.
 
-    Last, the identity's bot is read from the endpoint the route (the turn's,
-    or the engagement origin's) resolves to — never copied from the route.
+    Last, the identity's bot is read from the endpoint the turn's route
+    resolves to — never copied from the route.
     When that endpoint has no id yet the reason is ``"channel_unavailable"``:
     the challenge could not be posted, and nothing has been registered.
 
@@ -1760,10 +1655,9 @@ def resolve_grant_identity(role: str, artifact_id: str = ""):
     (:func:`_note_identity`), or ``"channel_unavailable"`` when that chat is
     not the operator's. Only a record that is exactly such a line takes
     this path: a line of Casa's, for *role* executing it, outside any
-    delegation and any engagement.
+    delegation.
     """
     import agent as agent_mod
-    import tools as tools_mod
     from provenance import strict_positive_id, turn_provenance
     from role_tree import NOTE_MARK
 
@@ -1771,75 +1665,29 @@ def resolve_grant_identity(role: str, artifact_id: str = ""):
     if (origin.get("synthetic") == NOTE_MARK
             and origin.get("source") == "casa"
             and origin.get("execution_role") == role
-            and "_delegation_id" not in origin
-            and tools_mod.engagement_var.get(None) is None):
+            and "_delegation_id" not in origin):
         return _note_identity(origin, role, artifact_id)
 
     prov = turn_provenance()
-    rec = None
-    if prov.execution == "engagement":
-        rec = tools_mod.engagement_var.get(None)
 
-    # #1015: the setup-marker gate runs FIRST, before either identity return,
-    # on whichever origin the branch below is about to trust. A setup-marked
-    # origin yields an identity only on a direct or delegated turn whose
-    # executing role is the stamped target and whose ids are the operator's
-    # as configured at this moment; read from an engagement record (or with
-    # an engagement bound), it never does — an engagement outlives the setup
-    # turn that could have created it and carries the copied origin through
-    # tombstone and resume.
+    # #1015: the setup-marker gate runs FIRST, before the identity return. A
+    # setup-marked origin yields an identity only on a direct or delegated
+    # turn whose executing role is the stamped target and whose ids are the
+    # operator's as configured at this moment.
     # #1046: a plugin-ERASE marker is gated identically, on its own target.
     from provenance import CASA_PLUGIN_TURN_TARGETS
-    rec_origin = getattr(rec, "origin", None) if rec is not None else None
-    src = rec_origin if isinstance(rec_origin, dict) else origin
-    marker = src.get("synthetic")
-    if marker not in CASA_PLUGIN_TURN_TARGETS and rec is not None:
-        marker = origin.get("synthetic")
+    marker = origin.get("synthetic")
     if marker in CASA_PLUGIN_TURN_TARGETS:
-        if prov.execution == "engagement":
-            return None, "setup_engagement"
         if prov.transport != "setup":
             return None, "unsupported_origin"
-        if src.get(CASA_PLUGIN_TURN_TARGETS[marker]) != role:
+        if origin.get(CASA_PLUGIN_TURN_TARGETS[marker]) != role:
             return None, "setup_target_mismatch"
         live = _live_operator_identity()
-        stamped = (strict_positive_id(src.get("chat_id")),
-                   strict_positive_id(src.get("user_id")))
+        stamped = (strict_positive_id(origin.get("chat_id")),
+                   strict_positive_id(origin.get("user_id")))
         if live is None or stamped != live:
             return None, "setup_operator_changed"
 
-    if prov.execution == "engagement":
-        if (rec is None
-                or not getattr(rec, "id", "")
-                or getattr(rec, "kind", None) not in ("specialist", "plugin")
-                or getattr(rec, "status", None) != "active"):
-            return None, "engagement_unavailable"
-        eng_origin = getattr(rec, "origin", None) or {}
-        operator_id = strict_positive_id(eng_origin.get("user_id"))
-        chat_id = strict_positive_id(eng_origin.get("chat_id"))
-        if operator_id is None or chat_id is None:
-            return None, "engagement_unavailable"
-        if getattr(rec, "kind", None) == "plugin":
-            if role != getattr(rec, "role_or_type", None):
-                return None, "engagement_unavailable"
-            artifacts = getattr(rec, "plugin_artifacts", None) or ()
-            if (artifact_id and not any(
-                    isinstance(artifact, dict)
-                    and artifact.get("artifact_id") == artifact_id
-                    for artifact in artifacts)):
-                return None, "engagement_unavailable"
-        bot_id, why = _route_bot(eng_origin, site="authz_engagement")
-        if bot_id is None:
-            return None, (why if why == "channel_unavailable"
-                          else "engagement_unavailable")
-        return GrantIdentity(
-            operator_id=operator_id, bot_id=bot_id, chat_id=chat_id,
-            enforcement_role=role, artifact_id=artifact_id,
-            engagement_id=str(rec.id),
-            target_role=getattr(rec, "role_or_type", None),
-            # the job's delivery, recorded when it was born
-            delivery=getattr(rec, "delivery", None),
-        ), None
     if (prov.transport not in ("dm", "button", "setup", "continuation")
             or prov.execution not in ("direct", "delegated")):
         return None, "unsupported_origin"
@@ -1866,7 +1714,7 @@ def resolve_grant_identity(role: str, artifact_id: str = ""):
     return GrantIdentity(
         operator_id=operator_id, bot_id=bot_id, chat_id=chat_id,
         enforcement_role=role, artifact_id=artifact_id,
-        engagement_id="", target_role=origin.get("role"),
+        target_role=origin.get("role"),
         delegation_id=delegation_id if isinstance(delegation_id, str) else "",
         delivery=delivery,
     ), None
@@ -1889,7 +1737,7 @@ def _note_identity(origin: dict, role: str, artifact_id: str):
         return None, (why if why == "channel_unavailable" else "unsupported_origin")
     return GrantIdentity(
         operator_id=live[1], bot_id=bot_id, chat_id=chat_id,
-        enforcement_role=role, artifact_id=artifact_id, engagement_id="",
+        enforcement_role=role, artifact_id=artifact_id,
         target_role=role, delivery=TgAddress(bot_id, chat_id),
     ), None
 
@@ -1916,20 +1764,9 @@ def _note_approval(tool_use_id: "str | None", kind: str, key: GrantKey) -> None:
     call — ``"pending"`` when its deny leaves an approval keyboard up,
     ``"consumed"`` when it spent the operator's grant. Written before the hook
     returns, so the record exists before the CLI writes the call's result.
-    Under an engagement a pending record marks the job waiting for the
-    operator instead; otherwise the record goes to the scope the challenge
-    resolves. Never raises: the hook's answer must not depend on it."""
+    The record goes to the scope the challenge resolves. Never raises: the
+    hook's answer must not depend on it."""
     try:
-        import tools as tools_mod
-        engagement = tools_mod.engagement_var.get(None)
-        if engagement is not None:
-            if kind == "pending":
-                # A job with an approval keyboard up waits for the operator:
-                # a turn that ends from here is not nudged.
-                import background_jobs
-                background_jobs.mark_awaiting(
-                    engagement.id, background_jobs.AWAITING_APPROVAL)
-            return
         from output_boundary import resolve_scope
         scope = resolve_scope()
         if scope is not None:
@@ -1960,7 +1797,7 @@ def make_resident_authz_hook(
     The returned callable matches the SDK ``HookCallback`` signature
     ``(input_data, tool_use_id, context) -> HookJSONOutput``: ``{}`` passthrough,
     or the shipped ``PreToolUseHookSpecificOutput`` deny shape (mirrors
-    ``hooks._deny`` — the engagement relay's precedent).
+    ``hooks._deny``).
     """
     from hooks import _deny  # mirror the shipped PreToolUse deny shape
 
@@ -1985,16 +1822,11 @@ def make_resident_authz_hook(
             tool_input = (input_data or {}).get("tool_input") or {}
 
             # Shared authorization tail (#368/#336/#221 discipline unchanged):
-            # operator check ⇒ canonicalize ⇒ single-use engagement-aware grant
-            # consume ⇒ else post/reuse ONE challenge and deny. ``engagement_id``
-            # is "" for the direct/delegated DM path and the engagement id for
-            # the #400 specialist-engagement path — it is folded into the
-            # GrantKey (so an approval binds to THIS engagement) AND threaded to
-            # the coordinator (so the approval finish hook resumes THIS
-            # engagement instead of dispatching a resident continuation).
+            # operator check ⇒ canonicalize ⇒ single-use grant consume ⇒ else
+            # post/reuse ONE challenge and deny.
             async def _authorize(
                 *, deps: "AuthzDeps", operator_id: int, bot_id: int,
-                chat_id: int, engagement_id: str, target_role: "str | None",
+                chat_id: int, target_role: "str | None",
             ) -> "dict[str, Any]":
                 # The challenge is posted, edited and answered on the
                 # identity's own bot: the endpoint registered under it.
@@ -2025,7 +1857,6 @@ def make_resident_authz_hook(
                     enforcement_role=role,
                     artifact_id=protected[tool_name]["artifact_id"],
                     tool_name=tool_name, args_hash=args_hash,
-                    engagement_id=engagement_id,
                 )
 
                 # Single-use consume (provenance already gated above).
@@ -2043,7 +1874,6 @@ def make_resident_authz_hook(
                     channel=endpoint, grants=deps.grants,
                     summary=protected[tool_name].get("summary"),
                     display_name=deps.display_name,
-                    engagement_id=engagement_id,
                     plugin=protected[tool_name].get("plugin", ""),
                     declared_tool=protected[tool_name].get("tool", ""),
                 )
@@ -2052,7 +1882,7 @@ def make_resident_authz_hook(
                 # #1049: noted BEFORE the post settles — an Approve that commits
                 # while the post is still settling reads back as `inactive`,
                 # and that approval is just as live.
-                delegation_id = "" if engagement_id else str(
+                delegation_id = str(
                     (agent_mod.origin_var.get(None) or {}).get(
                         "_delegation_id") or "")
                 rid = handle.request_id
@@ -2108,10 +1938,7 @@ def make_resident_authz_hook(
                 return _deny(_DENY_POSTED)
 
             # 1./2./3. Identity — the ONE derivation shared with the result
-            # broker (#792): engagement path first (an interactive specialist
-            # engagement's protected call binds to THIS engagement; fail-closed
-            # unless the record is an ACTIVE SPECIALIST or plugin job with a
-            # reachable operator origin), else the transport/execution gate
+            # broker (#792): the transport/execution gate
             # (provenance is consulted BEFORE any grant lookup — a copied
             # chat_id/user_id on a webhook turn can never consume a grant),
             # then the explicit role-mismatch deny (defense in depth).
@@ -2122,32 +1949,25 @@ def make_resident_authz_hook(
                     # so it cannot post one: the same answer as a challenge
                     # whose keyboard failed to post.
                     return _deny(_DENY_DELIVERY_FAILED)
-                if why == "engagement_unavailable":
-                    return _deny(_DENY_ENGAGEMENT_UNAVAILABLE)
                 if why == "role_mismatch":
                     return _deny(_DENY_ROLE_MISMATCH)
                 # unsupported_origin and the #1015 setup reasons
-                # (setup_engagement / setup_target_mismatch /
-                # setup_operator_changed) share the unsupported-origin text.
+                # (setup_target_mismatch / setup_operator_changed) share the
+                # unsupported-origin text.
                 return _deny(_DENY_UNSUPPORTED_ORIGIN)
 
             # 4. Resolve the DM channel + stores lazily. None ⇒ no DM reachable
-            # (the engagement path's unavailable deny; the DM path's
-            # unsupported-origin deny — unchanged texts).
+            # (the unsupported-origin deny).
             deps = deps_factory()
             if deps is None:
-                return _deny(
-                    _DENY_ENGAGEMENT_UNAVAILABLE if identity.engagement_id
-                    else _DENY_UNSUPPORTED_ORIGIN)
+                return _deny(_DENY_UNSUPPORTED_ORIGIN)
 
-            # target_role is the ORIGINATING resident on the DM path (for a
-            # delegated specialist this is origin.role, i.e. the assistant — the
-            # continuation routes back to her; B1 ruling) and the engagement's
-            # role_or_type on the engagement path.
+            # target_role is the ORIGINATING resident (for a delegated
+            # specialist this is origin.role, i.e. the assistant — the
+            # continuation routes back to her; B1 ruling).
             return await _authorize(
                 deps=deps, operator_id=identity.operator_id,
                 bot_id=identity.bot_id, chat_id=identity.chat_id,
-                engagement_id=identity.engagement_id,
                 target_role=identity.target_role,
             )
         except asyncio.CancelledError:

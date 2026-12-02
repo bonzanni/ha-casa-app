@@ -248,14 +248,11 @@ def test_bare_url_stops_at_a_pipe():
 
 def test_format_guide_injected_where_time_guide_was():
     import agent
-    import background_jobs
     from channels.tg_rich import FORMAT_GUIDE
     from tools import ANSWER_SHOWN_LINE
     assert FORMAT_GUIDE in agent._channel_context_block("telegram")
     assert FORMAT_GUIDE not in agent._channel_context_block("voice")
     assert FORMAT_GUIDE in ANSWER_SHOWN_LINE
-    assert FORMAT_GUIDE in background_jobs._job_rules()
-    assert FORMAT_GUIDE in background_jobs._job_rules(can_ask=False)
 
 
 def test_format_guide_keeps_the_time_link_rule():

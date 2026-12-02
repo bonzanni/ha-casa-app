@@ -43,7 +43,7 @@ SLOT = "approval_link"
 
 def _identity(**over) -> GrantIdentity:
     base = dict(operator_id=42, chat_id=42, enforcement_role="finance",
-                artifact_id=ARTIFACT, engagement_id="", bot_id=BOT)
+                artifact_id=ARTIFACT, bot_id=BOT)
     base.update(over)
     return with_delivery(GrantIdentity(**base))
 
@@ -515,36 +515,3 @@ async def test_a_setup_tool_declared_capability_takes_the_path_through_both_real
     assert await pre(_pre(SETUP_PLAIN), "p-1", {}) == {}
     assert await post(_post(SETUP_PLAIN, json.dumps({"auth_url": URL})), "p-1", {}) == {}
     assert store._inflight == {} and len(recorder.deliveries) == 1
-
-
-# --- end to end: a specialist engagement's link lands in the origin chat -----------
-
-@pytest.mark.asyncio
-async def test_an_engagements_link_goes_to_the_origin_chat_not_the_topic(recorder):
-    """The engagement identity's chat is the origin chat the operator asked
-    in, and its posts go to the delivery the engagement was born with (that
-    same chat); the topic (a negative supergroup id) receives nothing."""
-    from test_result_broker import _Origin
-    from own_voice_fixtures import delivery_for
-    rec = SimpleNamespace(
-        id="eng-1", kind="specialist", status="active",
-        role_or_type="finance", delivery=delivery_for(BOT, 42),
-        origin={"role": "assistant", "channel": "telegram", "chat_id": 42,
-                "user_id": 42, "message_type": "channel_in", "source": "telegram",
-                "execution_role": "assistant", "_tg_bot": BOT})
-    topic_origin = {"role": "finance", "execution_role": "finance",
-                    "channel": "telegram", "chat_id": -100123, "user_id": 42,
-                    "message_type": "channel_in", "source": "telegram"}
-    store, _ = _store()
-    pre = rb.make_plugin_admission_hook("finance", _map(), client_id="c1", store=store)
-    post = rb.make_result_hook(_map(), client_id="c1", store=store)
-    with _Origin(topic_origin, engagement=rec):
-        assert await pre(_pre(LINK), "e-1", {}) == {}
-        call = next(iter(store._inflight.values()))
-        assert (call.identity.chat_id, call.identity.engagement_id) == (42, "eng-1")
-        ref, err = store.deposit(client_id="c1", slot=SLOT, value=URL)
-        assert err is None
-        out = await post(_post(LINK, json.dumps({SLOT: ref})), "e-1", {})
-    assert [d[0] for d in recorder.deliveries] == [42]
-    assert recorder.other_sends == []
-    assert json.loads(_replacement(out))["casa_delivery"]["status"] == "delivered"

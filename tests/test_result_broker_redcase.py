@@ -1,8 +1,8 @@
 """Red case for the plugin result contract (#792, INV-PLUG-017).
 
 Declared invariant (D34): in every SDK-callback session that carries Casa's
-authorization seam — a resident session, a delegated specialist session, a
-specialist engagement — and that loads at least one plugin, a call to a
+authorization seam — a resident session, a delegated specialist session —
+and that loads at least one plugin, a call to a
 NON-SETUP MCP tool of a plugin that has NOT adopted the result contract
 (``casa.resultContract`` absent) is refused BEFORE it runs by a code-registered
 PreToolUse hook whose deny quotes none of the call's arguments, and — as a
@@ -33,7 +33,6 @@ from types import SimpleNamespace
 
 import pytest
 
-import plugin_registry
 from plugin_registry import reload_snapshot
 from agent import Agent
 from channels import ChannelManager
@@ -129,11 +128,6 @@ async def _build(kind, tmp_path, hooks_cfg, monkeypatch):
             resume_sid=None)
     if kind == "delegated":
         return tools_mod._build_specialist_options(_spec_cfg(hooks_cfg))
-    if kind == "engagement":
-        resolution = plugin_registry.resolve_for("specialist:finance")
-        return tools_mod._build_specialist_options(
-            _spec_cfg(hooks_cfg), resolution=resolution,
-            extra_casa_tools=tools_mod.SPECIALIST_CASA_GRANTS)
     raise AssertionError(kind)
 
 
@@ -168,7 +162,7 @@ def _post_input(tool_name, tool_input, tool_response):
             "tool_input": dict(tool_input), "tool_response": tool_response}
 
 
-KINDS = ("resident", "delegated", "engagement")
+KINDS = ("resident", "delegated")
 PROTECTED = ((), ("invoice_reset",))          # never the tested tool
 NON_SETUP_TOOLS = (TOOL, SETUP_LOOKALIKE)
 

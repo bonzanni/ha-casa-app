@@ -11,7 +11,7 @@ confidence you want before pushing:
 
 ```bash
 make -C test-local test-tier1    # ~3 min: smoke + voice (is the system on fire?)
-make -C test-local test-tier2    # ~10 min: tier 1 + unit pytest + 6 e2e + engagement E-block
+make -C test-local test-tier2    # ~10 min: tier 1 + unit pytest + the e2e suite
 make -C test-local test-tier3    # ~5-10 min: hardening — slow pytest + concurrency + MCP restart
 make -C test-local test-all      # tier 1 → tier 2 → tier 3 sequentially
 make -C test-local clean         # remove leftover containers
@@ -22,8 +22,8 @@ Tier ladder rule of thumb:
 | Tier | When to run | What it asserts |
 |---|---|---|
 | `tier1` | Before every commit | Build, `/healthz`, dashboard, voice SSE + WS smoke. If this fails, nothing else matters. |
-| `tier2` | Before every push | Functional contract — unit pytest + the engagement E-block + the rest of the e2e suite. The PR-equivalent. CI's `tier2-functional` additionally runs the MCP restart-survival harness (#937); this `make` target does not, so run `test-tier3` too when touching the driver. |
-| `tier3` | Before risky merges + nightly | Timing-sensitive + chaos: concurrency under simulated SDK latency, MCP-server restart-survival mid-flight. Run this when touching anything in the engagement / driver / MCP path. |
+| `tier2` | Before every push | Functional contract — unit pytest + the e2e suite. Close to CI's `tier2-functional`, which also runs the specialist install harnesses; the resident-delete guard check lives in `test-local/e2e/test_bundled_specialist_install.sh` and runs in CI only. |
+| `tier3` | Before risky merges + nightly | Timing-sensitive: the slow pytest tests and concurrency under simulated SDK latency. Run this when touching anything in the delegation / MCP path. |
 
 Windows Git Bash typically ships without GNU Make. Either install it
 (`scoop install make` or `choco install make`) or run the underlying
@@ -88,7 +88,6 @@ product has not shipped for months — measured, and it cost two harness runs.
 | `e2e/test_external_surface.sh` | 2 | external HTTP surface on port 18065 |
 | `e2e/test_specialist_delegation.sh` | 2 | role-keyed specialist delegation |
 | `e2e/test_scheduling.sh` | 2 | scheduled-task primitives |
-| `e2e/test_engagement_E.sh` | 2 | E-0..E-10 — job ends, suspend and resume, orphan load, configurator guard (mock TG) |
 | `e2e/test_concurrency.sh` | 3 | parallel `/invoke` with simulated SDK latency |
 
 `e2e/common.sh` provides shared helpers (`build_image`, `wait_healthy`,
@@ -173,5 +172,4 @@ make -C test-local test-runtime  # /invoke + concurrency
 make -C test-local test-voice    # SSE + WS smoke
 ```
 
-These map to a subset of the tier targets and don't include the
-engagement E-block. Prefer `test-tier1` / `test-tier2` for new work.
+These map to a subset of the tier targets. Prefer `test-tier1` / `test-tier2` for new work.

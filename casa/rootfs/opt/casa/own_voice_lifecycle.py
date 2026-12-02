@@ -2301,8 +2301,7 @@ class TelegramHost:
             bus=casa._bus, webhook_url=casa._webhook_url,
             rate_limiter=casa._rate_limiter, is_casa=False, known_bot_id=bot_id,
             webhook_secret_for=casa._webhook_secret_for)
-        for attr in ("_engagement_registry", "_engagement_driver",
-                     "_session_registry", "_finalize_cancel"):
+        for attr in ("_session_registry",):
             setattr(ep, attr, getattr(casa, attr, None))
         return ep
 

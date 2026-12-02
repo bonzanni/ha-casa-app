@@ -10,15 +10,14 @@ gates on. It has two responsibilities:
    caller can never spoof provenance-bearing keys.
 
 2. **Turn classification** — ``turn_provenance`` reads the current turn's
-   origin (``agent.origin_var``) and engagement binding
-   (``tools.engagement_var``) and returns a :class:`Provenance` describing
+   origin (``agent.origin_var``) and returns a :class:`Provenance` describing
    *how* the current turn arrived (transport) and *who* is actually
    executing it (execution role).
 
 This module is intentionally leaf-level: it must import neither ``agent``
 nor ``tools`` at module scope (both of those modules — directly or
 transitively — import a lot, and either could plausibly end up importing
-provenance.py in a later task). ``turn_provenance`` imports them lazily,
+provenance.py in a later task). ``turn_provenance`` imports ``agent`` lazily,
 inside the function body, to avoid any import cycle.
 """
 
@@ -44,13 +43,6 @@ CASA_PLUGIN_TURN_TARGETS: dict[str, str] = {
     "plugin_erase": "plugin_erase_target",
 }
 
-# #1277: a scheduled ask's continuation answered by the operator's own tap
-# (the broker's ``answered`` outcome, its actor accepted by
-# ``_user_id_is_operator``). Read only to record who started a job that turn
-# launches; it is not the turn's speaker and grants nothing. One name, read by
-# every site that stamps, copies or reads it.
-ANSWERED_BY_OPERATOR = "_answered_by_operator"
-
 # The routing facts a Telegram-bound turn carries: the one reserved key naming
 # the bot the turn delivers through (an int bot id, or ``channels.tg_address.
 # CASA`` for Casa's own endpoint). Decided once, where the turn or post is born
@@ -64,19 +56,16 @@ ROUTING_KEYS: tuple[str, ...] = ("_tg_bot",)
 # the executor's own chat, the resident's chat for its own work, or ``None`` (the task
 # posts nothing). Stored JSON-safe (``TgAddress.to_json()`` or ``None``), since
 # an origin may be persisted. Present only on a task's origin: an origin without
-# it is not a task, and its posts go to the turn's own chat. Copied with the
-# route by every builder that derives a task's origin from another
-# (:func:`carry_task_delivery`).
+# it is not a task, and its posts go to the turn's own chat.
 TASK_DELIVERY_KEY = "_task_delivery"
 TASK_KEYS: tuple[str, ...] = (TASK_DELIVERY_KEY,)
 
-# The proof that the operator started the task a turn belongs to, and how
-# many times a job's owner has heard an end along that task. ``_operator_task``
-# is the literal ``True`` only, set by Casa when it gives a job's end to the
-# specialist that started it, from the job's recorded starter; ``_owner_pass``
-# is that turn's count (an int, 1 or more). Both travel with the origin: down
-# a delegation, into a plugin binding and the turns rebuilt from it, and into a
-# job started from such a turn (:func:`carry_task_proof`).
+# The proof that the operator started the task a turn belongs to, and a count
+# kept beside it. Nothing stamps either any more; a stored plugin binding may
+# still carry them. ``_operator_task`` counts as the literal ``True`` only,
+# ``_owner_pass`` as an int of 1 or more. Both travel with the origin: down
+# a delegation, and into a plugin binding and the turns rebuilt from it
+# (:func:`carry_task_proof`).
 OPERATOR_TASK_KEY = "_operator_task"
 OWNER_PASS_KEY = "_owner_pass"
 
@@ -210,17 +199,13 @@ RESERVED_CONTEXT_KEYS = frozenset({
     # The channel's note of the agent's earlier answer a summons replied to,
     # read into the turn's Casa notes; reserved for the reason `_reply_note` is.
     "_guest_reply_note",
-    # #1277: stamped only by the scheduled-ask continuation for the operator's
-    # answer; a caller who could set it would have a job it starts say the
-    # operator asked.
-    ANSWERED_BY_OPERATOR,
     # The turn's route: stamped by Casa where the turn is born. A caller who
     # could set it would choose which bot an untrusted turn speaks through.
     *ROUTING_KEYS,
     # A task's delivery: stamped by the task's launcher. A caller who could
     # set it would choose which chat a task's posts land in.
     *TASK_KEYS,
-    # Stamped only by Casa at a job's end; a caller who could set either would
+    # Never accepted from outside: a caller who could set either would
     # have a helper's runs start in the operator's name.
     OPERATOR_TASK_KEY,
     OWNER_PASS_KEY,
@@ -247,13 +232,6 @@ def task_delivery_marker(delivery: "TgAddress | None") -> dict:
     """The origin entry a task's launcher stamps: *delivery*, the task's
     birth-time destination, or ``None`` for a task that posts nothing."""
     return {TASK_DELIVERY_KEY: None if delivery is None else delivery.to_json()}
-
-
-def carry_task_delivery(src: Mapping) -> dict:
-    """*src*'s task delivery, to spread into an origin derived from it, beside
-    :func:`carry_route`: the key copied as it is (``None`` included), or
-    nothing when *src* is not a task's origin."""
-    return {k: src[k] for k in TASK_KEYS if k in src}
 
 
 def carry_task_proof(src: Mapping) -> dict:
@@ -382,10 +360,9 @@ class Provenance:
     main that nobody of Casa's started, which is built as that of such a
     line.
 
-    ``execution``: "direct" (the resident handling its own turn),
+    ``execution``: "direct" (the resident handling its own turn) or
     "delegated" (a specialist/executor running on behalf of a different
-    role via delegate_to_agent), or "engagement" (running inside a bound
-    engagement — takes priority over the delegated check).
+    role via delegate_to_agent).
     """
 
     transport: str
@@ -395,12 +372,11 @@ class Provenance:
 def turn_provenance() -> Provenance:
     """Classify the transport and execution role of the CURRENT turn.
 
-    Reads ``agent.origin_var`` and ``tools.engagement_var`` — both lazily
-    imported here to keep this module leaf-level (see module docstring).
+    Reads ``agent.origin_var`` — lazily imported here to keep this module
+    leaf-level (see module docstring).
     A missing/unset origin classifies as ``Provenance("other", "direct")``.
     """
     import agent as agent_mod
-    import tools as tools_mod
 
     origin = agent_mod.origin_var.get(None) or {}
 
@@ -427,9 +403,7 @@ def turn_provenance() -> Provenance:
         # any other marker value falls through, leaving transport "other".
         # ``tree_note`` never gets this far: its source is Casa.
 
-    if tools_mod.engagement_var.get(None) is not None:
-        execution = "engagement"
-    elif origin.get("execution_role") != origin.get("role"):
+    if origin.get("execution_role") != origin.get("role"):
         execution = "delegated"
     else:
         execution = "direct"

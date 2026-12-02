@@ -15,7 +15,6 @@ import pytest
 import casa_core
 import plugin_health
 import tools as tools_mod
-from engagement_registry import EngagementRegistry
 from plugin_registry import PluginIssue
 
 pytestmark = [pytest.mark.asyncio]
@@ -210,19 +209,6 @@ async def test_a_run_that_installed_nothing_runs_no_pass(wired, monkeypatch):
     lease.release()
     await _drain()
     assert calls == []
-
-
-async def test_a_failing_observer_never_fails_the_transition(tmp_path):
-    reg = EngagementRegistry(tombstone_path=str(tmp_path / "e.json"))
-
-    def _boom(rec):
-        raise RuntimeError("observer")
-
-    reg.set_terminal_observer(_boom)
-    rec = await reg.create(kind="specialist", role_or_type="finance",
-                           driver="in_casa", task="job", origin={})
-    await reg.mark_cancelled(rec.id)
-    assert rec.status == "cancelled"
 
 
 # ------------------------------------------------------- who records the install

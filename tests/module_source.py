@@ -1,9 +1,8 @@
 """Source of a module-level function as written, for structural pins (#1092).
 
 A tool registered with ``@tool`` is an SdkMcpTool whose ``.handler`` is
-replaced at import by wrappers that copy only ``__name__`` — ``fenced`` for
-every fenced tool, and ``accounted`` outside it for the sends (``tools.py``,
-``_fence_wrapped`` and ``_account_send_attempts``). ``inspect.getsource`` on
+replaced at import by a wrapper that copies only ``__name__`` — ``accounted``
+for the sends (``tools.py``, ``_account_send_attempts``). ``inspect.getsource`` on
 the handler therefore reads a wrapper, and a pin written that way stays green
 whatever the tool's own body contains. The wrapper depth differs by tool and
 has changed before, so nothing here unwraps: the definition is located by name

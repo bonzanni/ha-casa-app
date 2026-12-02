@@ -176,7 +176,7 @@ never deletes an `operator`-origin row.
 `_contacts_gate` derives the clearance the way memory reads do; a guest chat, a voice turn,
 a webhook trigger or an unstamped origin never reads at private. `set_contact_marks`
 additionally refuses anything but a direct turn in the operator's own chat (a DM or a
-button, outside any engagement). The gate runs before the tool's first await.
+button). The gate runs before the tool's first await.
 
 **INV-CONTACTS-007**: A non-blank note is settled only once a valid reading of it has landed; a note whose reading failed, was unusable, or was skipped because no model was given is read again by the next sync.
 

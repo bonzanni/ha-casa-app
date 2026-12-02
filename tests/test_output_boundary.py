@@ -241,14 +241,3 @@ def test_a_child_of_a_parent_that_owed_nothing_owes_nothing():
     parent = _scope()
     child = ob.TurnScope.for_child(parent, "")
     assert child.admit(K.CAPTION, "photo").annotations == ()
-
-
-def test_an_engagement_scope_carries_only_the_persisted_note():
-    eng = SimpleNamespace(id="eng-7", origin={"role": "assistant", "channel": "telegram",
-                                              "_inherited_note": WROTE,
-                                              "chat_id": 1})
-    s = ob.TurnScope.for_engagement(eng, display_name="Ellen")
-    assert s.id == "eng-7"
-    assert s.admit(K.CAPTION, "the report").text == WROTE + "\n\nthe report"
-    s2 = ob.TurnScope.for_engagement(SimpleNamespace(id="eng-8", origin={}), display_name="Ellen")
-    assert s2.admit(K.CAPTION, "the report").annotations == ()

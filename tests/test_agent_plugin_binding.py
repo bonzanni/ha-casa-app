@@ -32,7 +32,6 @@ except ImportError:
 pytestmark = pytest.mark.unit
 
 
-
 def _plugin_env(opts) -> dict:
     """The env a plugin-bearing SDK session gets, MINUS the two result-broker
     keys (#792) every such session now carries — asserted here once, in
@@ -371,24 +370,6 @@ def test_specialist_and_executor_options_inject_plugins_guard(tmp_path,
     assert _has_guard(tools_mod._build_specialist_options(_configurator_cfg()))
 
 
-def test_resolution_from_recorded_builds_and_fails_closed(tmp_path):
-    """Sol round-3 H7b: a resumed specialist rebuilds a resolution from its
-    RECORDED artifacts (paths + derived grants), failing closed if a recorded
-    path is gone."""
-    import pytest
-    import tools as tools_mod
-    store = tmp_path / "store"
-    e = entry("p", ["specialist:finance"])
-    art = mk_artifact(store, "p", e["artifact_id"], mcp_servers={"p": {}})
-    recorded = [{"name": "p", "artifact_id": e["artifact_id"], "path": str(art)}]
-    res = tools_mod._resolution_from_recorded(recorded)
-    assert [rp.path for rp in res.plugins] == [str(art)]
-    assert res.plugins[0].version == "1.0.0"          # manifest read back
-    with pytest.raises(RuntimeError):
-        tools_mod._resolution_from_recorded(
-            [{"name": "x", "artifact_id": "a", "path": "/nonexistent"}])
-
-
 def test_build_specialist_options_uses_passed_resolution(tmp_path, monkeypatch):
     """Sol round-3 H7b: a caller-supplied resolution is used verbatim (no second
     resolve) so record + options can share one resolve."""
@@ -404,47 +385,6 @@ def test_build_specialist_options_uses_passed_resolution(tmp_path, monkeypatch):
         _spec_cfg("finance"),
         resolution=ResolutionResult(registry_valid=True, plugins=[rp]))
     assert opts.plugins == [{"type": "local", "path": "/store/p/a"}]
-
-
-def test_resolution_from_recorded_empty_and_identity_mismatch(tmp_path):
-    """Sol round-4: empty recorded → zero plugins (authoritative); a recorded
-    artifact_id that disagrees with the on-disk metadata fails closed."""
-    import pytest
-    import tools as tools_mod
-    assert tools_mod._resolution_from_recorded([]).plugins == []
-    store = tmp_path / "store"
-    e = entry("p", ["specialist:finance"])
-    art = mk_artifact(store, "p", e["artifact_id"])
-    with pytest.raises(RuntimeError):
-        tools_mod._resolution_from_recorded(
-            [{"name": "p", "artifact_id": "d" * 64, "path": str(art)}])
-
-
-def test_resolution_from_recorded_malformed_protected_tools_excludes_one(
-        tmp_path):
-    """A:§3.7 (r2-B6/r3-4): a RECORDED legacy plugin with a malformed
-    casa.protectedTools is excluded (per-plugin degradation, an issue is
-    recorded) while a healthy sibling in the SAME recorded set still loads —
-    never a whole-resume abort."""
-    import tools as tools_mod
-    store = tmp_path / "store"
-    good_e = entry("good", ["specialist:finance"])
-    good_art = mk_artifact(store, "good", good_e["artifact_id"],
-                           mcp_servers={"good": {}})
-    bad_e = entry("bad", ["specialist:finance"])
-    bad_art = mk_artifact(
-        store, "bad", bad_e["artifact_id"], mcp_servers={"bad": {}},
-        extra_manifest={"casa": {"protectedTools": ["x", 1]}})
-    recorded = [
-        {"name": "good", "artifact_id": good_e["artifact_id"],
-         "path": str(good_art)},
-        {"name": "bad", "artifact_id": bad_e["artifact_id"],
-         "path": str(bad_art)},
-    ]
-    res = tools_mod._resolution_from_recorded(recorded)
-    assert [rp.name for rp in res.plugins] == ["good"]
-    codes = {i.name: i.reason_code for i in res.issues}
-    assert codes == {"bad": "protected_tools_invalid"}
 
 
 # --- D2 (v0.74.0): one-assignment PluginBindingSnapshot ----------------------
@@ -650,5 +590,4 @@ def test_resident_options_load_and_pin_the_declared_vars(tmp_path, monkeypatch):
         assert a.active_plugin_binding == {"bank-feed": e["artifact_id"]}
 
     asyncio.run(run())
-
 

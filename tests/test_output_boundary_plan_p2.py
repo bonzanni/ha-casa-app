@@ -61,8 +61,7 @@ async def test_the_caption_cap_falls_on_the_body_never_on_the_line(tmp_path):
     cm = MagicMock()
     cm.get.return_value = ch
     tools.init_tools(channel_manager=cm, bus=MagicMock(), specialist_registry=MagicMock(),
-                     mcp_registry=MagicMock(), trigger_registry=MagicMock(),
-                     engagement_registry=MagicMock())
+                     mcp_registry=MagicMock(), trigger_registry=MagicMock())
     s = _scope()
     # three notes inherited down a delegation chain plus today's line: a head
     # longer than the caption cap, which must fall on the body and never here

@@ -25,11 +25,9 @@ def paths(tmp_path, monkeypatch):
         registry=tmp_path / "plugins" / "registry.json",
         plugin_store=tmp_path / "plugins" / "store",
         specialists_dir=tmp_path / "specialists",
-        engagements=tmp_path / "data" / "engagements.json",
         ledger=tmp_path / "plugins" / ".store-gc.json")
     p.plugin_store.mkdir(parents=True)
     p.specialist_store.mkdir(parents=True)
-    p.engagements.parent.mkdir()
     p.registry.write_text(json.dumps({"plugins": []}))
     return p
 
@@ -83,14 +81,13 @@ def test_an_unnamed_entry_goes_after_the_wait_and_not_before(paths):
 
 
 @pytest.mark.parametrize("where", [
-    "registry", "engagements", "active", "prior", "rollback_tmp", "owned_prior",
+    "registry", "active", "prior", "rollback_tmp", "owned_prior",
     "specialist_named_store", "specialists_root_file", "ops_journal"])
 def test_an_entry_named_by_any_reference_file_is_never_removed(paths, where):
     plugin, component = _plugin(paths, A), _component(paths, A)
     text = f"tuple:\n  root: mtg@1.0.0#sha256:{A}\n"
     target = {
         "registry": paths.registry,
-        "engagements": paths.engagements,
         "active": paths.specialists_dir / "mtg" / "active.yaml",
         "prior": paths.specialists_dir / "mtg" / "active.prior.yaml",
         "rollback_tmp": paths.specialists_dir / "mtg" / "active.yaml.rollback-tmp",
@@ -222,7 +219,7 @@ def test_the_sweep_is_skipped_when_boot_says_so(paths, kw):
 
 
 @pytest.mark.parametrize("breakage", [
-    "registry_not_json", "registry_is_dir", "engagements_is_dir", "slug_file_is_dir_loop"])
+    "registry_not_json", "registry_is_dir", "slug_file_is_dir_loop"])
 def test_an_unreadable_reference_source_deletes_nothing(paths, breakage):
     plugin, component, now = _waited(paths)
     before = paths.ledger.read_text()
@@ -231,8 +228,6 @@ def test_an_unreadable_reference_source_deletes_nothing(paths, breakage):
     elif breakage == "registry_is_dir":
         paths.registry.unlink()
         paths.registry.mkdir()
-    elif breakage == "engagements_is_dir":
-        paths.engagements.mkdir()
     else:
         # a specialists root that cannot be listed
         paths.specialist_store.rename(paths.specialists_dir.parent / "kept-store")
@@ -341,6 +336,5 @@ def test_nothing_on_a_fresh_install(tmp_path):
         registry=tmp_path / "plugins" / "registry.json",
         plugin_store=tmp_path / "plugins" / "store",
         specialists_dir=tmp_path / "specialists",
-        engagements=tmp_path / "data" / "engagements.json",
         ledger=tmp_path / "plugins" / ".store-gc.json")
     assert _boot(p, T0) == {"plugins": [], "specialists": []}

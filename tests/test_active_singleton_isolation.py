@@ -62,7 +62,6 @@ class _Sentinel:
 #: declares. Ordered so the failure text reads the same way every run.
 NAMES = (
     "active_claude_code_driver",
-    "active_engagement_driver",
     "active_executor_registry",
     "active_future_probe",
     "active_observer",
@@ -138,7 +137,7 @@ def test_pair1_victim_gets_the_baseline_back(baseline, baseline_names):
     restored (`tests/conftest.py`'s #818 fixture), and `active_added_probe` is
     still on the module."""
     observed = (_restored(baseline), _introduced(baseline_names))
-    assert observed == (7, 0), (observed, sorted(_active_names()))
+    assert observed == (6, 0), (observed, sorted(_active_names()))
 
 
 # --- pair 2: deletion, which a restore must also undo -----------------------
@@ -157,7 +156,7 @@ def test_pair2_victim_gets_every_deleted_binding_back(baseline, baseline_names):
     """A teardown that only re-`setattr`s the names it saw CHANGE, rather than
     every name in its snapshot, leaves the deleted ones missing here."""
     observed = _restored(baseline)
-    assert observed == 7, (observed, sorted(_active_names()))
+    assert observed == 6, (observed, sorted(_active_names()))
 
 
 # --- the fixture in a lane that cannot import `agent` -----------------------

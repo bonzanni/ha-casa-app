@@ -36,7 +36,6 @@ import secrets
 import time
 
 from dataclasses import dataclass
-from datetime import datetime
 from io import BytesIO
 from collections.abc import Collection
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Literal
@@ -76,14 +75,10 @@ from channels.tg_address import (
     AddressError,
     DuplicateEndpoint,
     EndpointNotReady,
-    EndpointUnavailable,
     TgAddress,
     is_route,
     scope as tg_scope,
 )
-# A job keyboard post as ``(address, kind)``: the one reading of the in-memory
-# pair and the stored row, shared with the transport that hands them out.
-from channels.telegram_transport import _post_parts as _job_post_parts
 from channels.telegram_draft import DraftStream, DraftTooLong
 from channels import tg_rich
 from channels.tg_rich import is_message_refusal
@@ -98,7 +93,7 @@ from channels.ask_labels import (  # noqa: F401
     _floor_captions,
     buttons_show_options,
     render_ask_body,
-    resolve_button_labels,
+    resolve_button_labels,  # noqa: F401 — re-exported for existing callers
     short_option_labels,
 )
 from output_boundary import Admitted, ReplyMark, UnadmittedText
@@ -107,7 +102,6 @@ from text_util import replace_lone_surrogates, utf16_len
 from channels.telegram_supervisor import ReconnectSupervisor
 from log_cid import cid_var, new_cid
 from provenance import (
-    ANSWERED_BY_OPERATOR,
     sanitize_external_context,
     scheduled_delivery_markers,
     strict_positive_id,
@@ -451,50 +445,6 @@ def _parse_callback_data(
     return None, None, None
 
 
-# A background job's buttons in the direct chat. They carry the engagement id
-# (32 hex characters) and, for a question, its random id and the option's
-# index, so a tap is resolved against the record alone and works after a
-# restart. Matched BEFORE ``_parse_callback_data``, whose four-field shape
-# they do not have.
-_JOB_QUESTION_PREFIX = "v1|job_q|"
-_JOB_CANCEL_PREFIX = "v1|job_cancel|"
-_ENGAGEMENT_ID_RE = re.compile(r"[0-9a-f]{32}")
-_QUESTION_ID_RE = re.compile(r"[A-Z2-7]{8}")
-_QUESTION_GONE_TOAST = "This question is no longer active — reply in words"
-_CANCEL_NOT_SAVED_LINE = ("The job could not be stopped just now — try again.")
-
-
-def job_question_callback(engagement_id: str, qid: str, index: int) -> str:
-    return f"{_JOB_QUESTION_PREFIX}{engagement_id}|{qid}|{index}"
-
-
-def job_cancel_callback(engagement_id: str) -> str:
-    return f"{_JOB_CANCEL_PREFIX}{engagement_id}"
-
-
-def _parse_job_callback(data: str) -> "tuple | None":
-    """``None`` when *data* is not a job button; ``("bad",)`` when it has a
-    job prefix but not its exact shape; else ``("q", eid, qid, index)`` or
-    ``("cancel", eid)``."""
-    if data.startswith(_JOB_QUESTION_PREFIX):
-        parts = data.split("|")
-        if (len(data.encode("utf-8")) > _CALLBACK_DATA_MAX_BYTES
-                or len(parts) != 5
-                or not _ENGAGEMENT_ID_RE.fullmatch(parts[2])
-                or not _QUESTION_ID_RE.fullmatch(parts[3])
-                or not parts[4].isdigit()):
-            return ("bad",)
-        return ("q", parts[2], parts[3], int(parts[4]))
-    if data.startswith(_JOB_CANCEL_PREFIX):
-        parts = data.split("|")
-        if (len(data.encode("utf-8")) > _CALLBACK_DATA_MAX_BYTES
-                or len(parts) != 3
-                or not _ENGAGEMENT_ID_RE.fullmatch(parts[2])):
-            return ("bad",)
-        return ("cancel", parts[2])
-    return None
-
-
 def _flood_wait_s(exc: BaseException) -> float:
     """The wait before the one retry of an acknowledgement or a settle edit:
     flood control's stated wait (1 s when the failure states none), capped at
@@ -525,64 +475,9 @@ _RECONNECT_CAP_MS = 60_000
 _PROBE_INTERVAL = 45.0
 _PROBE_TIMEOUT = 10.0
 
-_TURN_INCOMPLETE_NOTICE_TIMEOUT_S = 5.0
-"""The bound on one best-effort direct chat line about a job (a lost-message
-notice, the cancel retry line, an answer mark) — attempted once, never
-retried: a retry-until-posted on a job's path would hold the message's
-completion veto forever (the INV-ENG-003 livelock class)."""
-
-_SETTLED_STATUS_TIMEOUT_S = 5.0
-"""The bound on the registry's settled-status read that words a lost-message
-notice. The registry lock is held across a tombstone write; on timeout the
-plain wording is used."""
-
-_LOST_REPLY_NOTICE = "Your message didn't get through. Could you send it again?"
-_LOST_REPLY_ENDED_NOTICE = ("The job had just finished, so your message didn't get through. "
-                            "Could you send it again?")
-_LOST_ANSWER_NOTICE = "Your answer didn't get through. Could you answer again?"
-_LOST_ANSWER_ENDED_NOTICE = "The job had already finished, so your answer wasn't used."
-"""The one notice for an operator's words a job never took up, posted in the
-direct chat as a reply to them: their typed reply, or the question or approval
-card their tap answered. The ended form is chosen when the record's settled
-status is terminal; Casa never forwards the words anywhere else."""
 
 # Callback type for on_token streaming
 OnTokenCallback = Callable[[str], Awaitable[None]]
-
-
-@dataclass(frozen=True)
-class _NoticeTarget:
-    """Where an operator-triggered engagement turn's notices go: a reply to
-    the message at *address* in the operator's direct chat — their own
-    message for a typed reply, the question or approval card for a tap
-    (``answer``). The address names the bot that received or posted that
-    message, which is the only bot that can reply to it."""
-
-    address: TgAddress
-    answer: bool = False
-
-
-def _notice_dict(target: "_NoticeTarget | None") -> "dict | None":
-    """A notice target as the job's message journal stores it:
-    ``{"address": [bot, chat, message], "answer": bool}``."""
-    if target is None:
-        return None
-    return {"address": target.address.to_json(), "answer": target.answer}
-
-
-def _notice_target_from(value: Any) -> "_NoticeTarget | None":
-    """A journaled notice target back as one; ``None`` for anything that is
-    not one, a notice stored without its bot included."""
-    if not isinstance(value, dict):
-        return None
-    try:
-        address = TgAddress.from_json(value.get("address"))
-    except AddressError:
-        return None
-    if address.message_id is None:
-        return None
-    return _NoticeTarget(address=address, answer=value.get("answer") is True)
-
 
 
 # ---------------------------------------------------------------------------
@@ -1027,17 +922,7 @@ class TelegramChannel(Channel):
         # ((chat, album id) -> (when, address)); memory-only.
         self._album_dest: dict = {}
         # Injectable collaborators (wired at startup by Task 22; tests assign AsyncMocks).
-        self._engagement_registry = None
-        # #649: producer-closing stop gate — once stop() began, no message is
-        # handed to a job any more.
-        self._stopping = False
-        self._engagement_driver = None
-        self._finalize_cancel = None
         self._session_registry = None   # wired in main() (Task 9); /new reset
-        # The per-engagement lifecycle locks every resume owner of a job's
-        # session takes (``engagement_lifecycle_lock``). Keyed by engagement
-        # id; never held by a Telegram handler.
-        self._engagement_lifecycle_locks: dict[str, asyncio.Lock] = {}
         # #317: per-chat serialization for the DM path (_handle). Handlers run
         # with block=False (H5), so /new and an immediately-following message
         # dispatch concurrently — the follow-up could resume the mid-reset
@@ -1052,10 +937,6 @@ class TelegramChannel(Channel):
         # and the lock that keeps their one message's sends and edits in order.
         self._ack_bursts: dict[tuple[str, str | None], _AckBurst] = {}
         self._ack_locks: dict[str, asyncio.Lock] = {}
-        # Jobs whose Cancel button started a cancellation that has not
-        # finished: a second tap answers "already finishing" instead of
-        # starting a second funnel run.
-        self._job_cancels: set[str] = set()
         # The inline messages of turns this bot was summoned to in groups it
         # is not a member of, by the key the turn's context carries
         # (``_guest_query``); each is removed by its terminal edit.
@@ -1107,10 +988,6 @@ class TelegramChannel(Channel):
 
     async def stop(self) -> None:
         """Stop the channel and clean up resources."""
-        # #649: close the producers FIRST — both hand-off sites refuse to
-        # create a delivery task once this is set, so the drain below cannot
-        # be outrun by a handler that was already past its admission.
-        self._stopping = True
         for task in self._typing_loops.values():
             task.cancel()
         self._typing_loops.clear()
@@ -2325,9 +2202,9 @@ class TelegramChannel(Channel):
         # A reply to a live task's post goes to the task; everything else takes the path below.
         ended_task = None
         if getattr(update.message, "reply_to_message", None) is not None:
-            # A reply to a live task's post (a job or a delegation, on any
-            # bot) goes into that task, ahead of everything else: the task is
-            # the one that is waiting on the operator.
+            # A reply to a live task's post (a delegation's, on any bot) goes
+            # into that task, ahead of everything else: the task is the one
+            # that is waiting on the operator.
             live, ended_task = self._quoted_task(
                 chat_id, update.effective_user, update.message.reply_to_message)
             if live is not None:
@@ -2663,7 +2540,7 @@ class TelegramChannel(Channel):
         return reply_note(who, posted, text)
 
     # ------------------------------------------------------------------
-    # A reply to a task's post: a job's or a delegation's, on any bot
+    # A reply to a task's post: a delegation's, on any bot
     # ------------------------------------------------------------------
 
     def _task_lookup(self, lookup: Callable[[TgAddress], Any], addr: TgAddress):
@@ -2678,8 +2555,7 @@ class TelegramChannel(Channel):
     def _quoted_task(self, chat_id: Any, user: Any, quoted: Any) -> tuple:
         """``(live, ended)``: the task (``task_posts.TaskRef``) whose post
         *quoted* is — live, or ended — when the sender is the authenticated
-        operator and, for a job, the one who started it in this chat;
-        ``(None, None)`` otherwise. The post is looked up at its address on
+        operator; ``(None, None)`` otherwise. The post is looked up at its address on
         this bot: another bot's equal message id is another message."""
         import task_posts
         chat = strict_positive_id(chat_id)
@@ -2690,41 +2566,17 @@ class TelegramChannel(Channel):
             return None, None
         live = self._task_lookup(task_posts.owner, quoted_at)
         if live is not None:
-            return (live, None) if self._task_is_theirs(live, user, chat) else (None, None)
-        ended = self._task_lookup(task_posts.ended_owner, quoted_at)
-        if ended is not None and self._task_is_theirs(ended, user, chat):
-            return None, ended
-        return None, None
-
-    def _task_is_theirs(self, ref: Any, user: Any, chat: int) -> bool:
-        """A job must be one *user* started in *chat* (its record says so); a
-        delegation's posts are the operator's, in the chat they were posted
-        in."""
-        if getattr(ref, "kind", None) != "job":
-            return True
-        reg = self._engagement_registry
-        rec = reg.get(ref.task_id) if reg is not None else None
-        return self._job_is_theirs(rec, user, chat)
+            return live, None
+        return None, self._task_lookup(task_posts.ended_owner, quoted_at)
 
     async def _route_task_reply(self, update: Update, chat_id: str, ref: Any) -> str:
         """The operator's reply to a live task's post, into that task, after
-        the chat's rate decision: a job's through ``deliver_operator_reply``
-        (a reply the job does not take is told there, never sent anywhere
-        else); a delegation's through its input (``task_input.submit``).
-        ``"taken"`` when the message was consumed here, ``"ended"`` when the
-        delegation's input had already ended (the caller sends it to this
-        chat's agent with the ended note), ``"no"`` when there is no job
-        record to deliver to."""
+        the chat's rate decision: a delegation's through its input
+        (``task_input.submit``). ``"taken"`` when the message was consumed
+        here, ``"ended"`` when the delegation's input had already ended (the
+        caller sends it to this chat's agent with the ended note)."""
         import task_input
-        user = update.effective_user
-        chat = strict_positive_id(chat_id)
         quoted_body = quoted_text(update.message.reply_to_message)
-        rec = None
-        if ref.kind == "job":
-            reg = self._engagement_registry
-            rec = reg.get(ref.task_id) if reg is not None else None
-            if rec is None:
-                return "no"
         if self._rate_limiter is not None and self._rate_limiter.enabled:
             decision = self._rate_limiter.check(chat_id)
             if not decision.allowed:
@@ -2733,65 +2585,21 @@ class TelegramChannel(Channel):
                                 "replying with one-shot notice", chat_id)
                     await self._send_rate_limit_reply(chat_id)
                 return "taken"
-        if rec is not None:
-            await self.deliver_operator_reply(
-                rec, update.message.text, chat_id=chat,
-                message_id=update.message.message_id, quoted_text=quoted_body,
-                user_name=getattr(user, "first_name", None) or "unknown",
-                user_id=user.id)
-            return "taken"
         # ``said``: the operator's own words, kept for whoever asked for the task
         if task_input.submit(ref.task_id, _replying_to(quoted_body, update.message.text),
                              said=update.message.text) == "ended":
             return "ended"
         return "taken"
 
-    @staticmethod
-    def _job_is_theirs(rec, user, chat: "int | None") -> bool:
-        """The job record was started by *user* in *chat*: its origin names
-        that user, and that chat when it names one."""
-        origin = getattr(rec, "origin", None)
-        if not isinstance(origin, dict) or user is None or chat is None:
-            return False
-        owner = strict_positive_id(origin.get("user_id"))
-        job_chat = origin.get("chat_id")
-        return owner is not None and owner == getattr(user, "id", None) and (
-            job_chat is None or strict_positive_id(job_chat) == chat)
 
     def _ended_task_phrase(self, ref: Any) -> str:
-        """#1522: who posted a quoted message of an ended task, and how it
-        ended: a job's from its record; a delegation's from its index entry."""
-        if ref.kind == "job":
-            reg = self._engagement_registry
-            rec = reg.get(ref.task_id) if reg is not None else None
-            if rec is not None:
-                return self._ended_job_phrase(rec)
+        """#1522: who posted a quoted message of an ended task, from its
+        index entry."""
         import tools as tools_mod
         whose = ("your" if ref.executor == self.default_agent
                  else f"{tools_mod._display_name_for_role(ref.executor)}'s")
-        what = "background job" if ref.kind == "job" else "task"
-        return f"a message from {whose} earlier {what}, which has ended"
+        return f"a message from {whose} earlier task, which has ended"
 
-    def _ended_job_phrase(self, rec) -> str:
-        """#1522: who posted a quoted message of an ended job, and how and when
-        the job ended — every fact read from its record."""
-        if rec.role_or_type == self.default_agent:
-            whose = "your"
-        else:
-            whose = f"{self._job_agent_name(rec)}'s"
-        plugin_job = (getattr(rec, "origin", None) or {}).get("plugin_job")
-        plugin = plugin_job.get("plugin") if isinstance(plugin_job, dict) else None
-        via = f" (run by the plugin {plugin})" if isinstance(plugin, str) and plugin else ""
-        ended = f"which ended ({rec.status})"
-        completed_at = getattr(rec, "completed_at", None)
-        if isinstance(completed_at, (int, float)) and not isinstance(completed_at, bool):
-            try:
-                ended += " at " + datetime.fromtimestamp(
-                    completed_at, tz=resolve_tz()).strftime("%Y-%m-%d %H:%M")
-            except (OverflowError, OSError, ValueError):
-                pass
-        return (f"a message from {whose} background job "
-                f"«{self._job_title(rec)}»{via}, {ended}")
 
     async def _on_proposal_callback(self, cq: Any, rid: str, idx: int | None) -> None:
         """S5 §4.1: the tap's admission, fail closed, nothing claimed before
@@ -3360,355 +3168,6 @@ class TelegramChannel(Channel):
             return
         return await self._route_to_assistant(update)
 
-    async def _post_lost_inbound_notice(
-            self, rec, notice_target: "_NoticeTarget | None") -> None:
-        if notice_target is None:
-            # Every operator message a job is handed names the direct chat
-            # message or card to reply to; one without is logged and
-            # discharged.
-            logger.warning("lost-message notice for %s has no direct chat "
-                           "message to reply to; not posted", rec.id[:8])
-            return
-        ended = False
-        reg = self._engagement_registry
-        if reg is not None:
-            try:
-                status = await asyncio.wait_for(
-                    reg.settled_status(rec.id),
-                    _SETTLED_STATUS_TIMEOUT_S)
-                ended = status in ("completed", "cancelled", "error")
-            except Exception:  # noqa: BLE001 — the plain wording is still true
-                logger.debug("settled read for a lost-message notice failed "
-                             "for %s", rec.id[:8], exc_info=True)
-        if notice_target.answer:
-            text = _LOST_ANSWER_ENDED_NOTICE if ended else _LOST_ANSWER_NOTICE
-        else:
-            text = _LOST_REPLY_ENDED_NOTICE if ended else _LOST_REPLY_NOTICE
-        await self._reply_at(notice_target.address, text)
-
-    async def _tell_not_delivered(
-            self, rec, notice_target: "_NoticeTarget | None") -> None:
-        """The one bounded "not delivered, please resend" attempt for an
-        operator message a job did not accept. Never retried."""
-        try:
-            await asyncio.wait_for(
-                self._post_lost_inbound_notice(rec, notice_target),
-                _TURN_INCOMPLETE_NOTICE_TIMEOUT_S)
-        except BaseException:  # noqa: BLE001 — bounded best-effort
-            logger.debug("lost-message notice failed for %s", rec.id[:8],
-                         exc_info=True)
-
-    async def tell_journal_lost(self, rec, entry: dict) -> None:
-        """The lost-message notice for one journaled operator message an
-        ended job never read — the journal's terminal branch calls it once
-        per such entry. The entry's ``notice`` names the direct chat message
-        or tapped card to reply to, and the bot it is on; an entry without
-        one is logged and discharged, and one on another bot is never
-        answered through this one."""
-        await self._tell_not_delivered(rec, _notice_target_from(entry.get("notice")))
-
-    async def _reply_at(self, address: TgAddress, text: str) -> None:
-        """:meth:`_send_dm_reply` to the message at *address*. Only this bot
-        can reply to its own messages, so an address on another bot raises
-        ``EndpointUnavailable`` and nothing is sent; every caller bounds and
-        logs it."""
-        if not self._own_address(address):
-            raise EndpointUnavailable(
-                address.bot_id,
-                f"bot {address.bot_id}'s message cannot be answered through "
-                f"this endpoint")
-        await self._send_dm_reply(address.chat_id, address.message_id, text)
-
-    async def _send_dm_reply(self, chat_id: int, message_id: int,
-                             text: str) -> None:
-        """One Casa line in the operator's direct chat as a reply to
-        *message_id* (sent even when that message is gone). Raises on
-        failure; every caller bounds and logs it."""
-        from telegram import ReplyParameters
-        await self.bot.send_message(
-            chat_id=chat_id, text=text,
-            reply_parameters=ReplyParameters(
-                message_id=message_id, allow_sending_without_reply=True))
-
-    async def _post_turn_notice(self, rec, text: str,
-                                notice_target: "_NoticeTarget | None") -> None:
-        """A notice about one operator message, in the direct chat as a reply
-        to it. Without a message to reply to it is logged, not posted."""
-        if notice_target is None:
-            logger.warning("notice for %s has no direct chat message to "
-                           "reply to; not posted", rec.id[:8])
-            return
-        await self._reply_at(notice_target.address, text)
-
-    async def _deliver_to_job(
-        self, rec, text: str, *, tg_message: "TgAddress | None" = None,
-        notice_target: "_NoticeTarget | None" = None,
-        inbound_reservation: "_InboundReservation | None" = None,
-        courtesy: bool = True,
-    ) -> bool:
-        """Hand one operator message to a job and return: the driver's
-        SYNCHRONOUS ``submit_operator`` journals it, admits it (a terminal
-        record refuses), stamps the job's activity and queues it for the
-        job's delivery worker, which writes it into the running session.
-        Nothing here waits on the session. ``True`` when the job accepted
-        the message.
-
-        A message the job did not accept draws one bounded "not delivered"
-        line, in reply to it (``notice_target``); the caller posts nothing. ``inbound_reservation`` (a tapped continuation's
-        lease) is released in the same step the ticket is admitted, so the
-        completion gate never sees both empty. ``courtesy``: while a memory
-        wipe's restart is pending, the operator's own message is answered
-        with its courtesy line instead of being delivered into a session
-        that is about to stop."""
-        drv = self._engagement_driver
-        reg = self._engagement_registry
-        if courtesy:
-            from memory import maintenance as memory_maintenance
-            if memory_maintenance.restart_pending():
-                try:
-                    await self._post_turn_notice(
-                        rec, memory_maintenance.courtesy_line(), notice_target)
-                except Exception:  # noqa: BLE001 — a notice fault is logged
-                    logger.debug("courtesy line failed for %s", rec.id[:8],
-                                 exc_info=True)
-                return False
-        if reg is not None:
-            # A record whose strict terminal write is still pending counts as
-            # live until that write settles: a message in that window is
-            # accepted after a rollback and refused after a commit.
-            pending = getattr(reg, "terminal_pending", None)
-            if callable(pending) and pending(rec.id) is True:
-                await reg.settle_pending(rec.id)
-            rec = reg.get(rec.id) or rec
-        if self._stopping or drv is None:
-            await self._tell_not_delivered(rec, notice_target)
-            return False
-        try:
-            drv.submit_operator(rec, text, tg_message=tg_message,
-                                notice=_notice_dict(notice_target))
-        except Exception as exc:  # noqa: BLE001 — refused: nothing was accepted
-            logger.info("message for job %s not accepted: %s", rec.id[:8], exc)
-            await self._tell_not_delivered(rec, notice_target)
-            return False
-        if inbound_reservation is not None:
-            inbound_reservation.release()
-        return True
-
-    def engagement_lifecycle_lock(self, rec) -> asyncio.Lock:
-        """The per-engagement lifecycle lock: the one every resume owner of a
-        job's session takes — the driver's delivery worker, its recovery
-        after a session death and the boot resume — so at most one client
-        per job is ever opened. Keyed by engagement id; no Telegram handler
-        holds it, so a slow resume never delays the next message being
-        accepted."""
-        return self._engagement_lifecycle_locks.setdefault(rec.id, asyncio.Lock())
-
-    def engagement_inbound_reservation(
-        self, engagement_id: str,
-    ) -> "_InboundReservation":
-        """#663: the SYNCHRONOUS ingress-reservation lease for one broker-driven
-        system continuation.
-
-        A continuation's text does not exist anywhere until
-        :meth:`deliver_system_turn` admits it, so between the operator's tap
-        committing and that admission there is nothing for the completion gate
-        to be vetoed on — and a successful ``emit_completion`` landing in that
-        window commits, the record goes terminal, and the continuation is
-        dropped. The lease closes it by taking a reservation at the one
-        SYNCHRONOUS instant inside the window (a challenge's
-        ``on_commit_sync``, which runs with no await after ``BROKER.commit``)
-        and handing it over to the ticket at the seam.
-        """
-        return _InboundReservation(self, engagement_id)
-
-    async def _dispatch_engagement_continuation(
-        self, *, engagement_id: str, text: str,
-        inbound_reservation: "_InboundReservation | None" = None,
-        notice_target: "TgAddress | tuple[int, int] | None" = None,
-    ) -> bool:
-        """#400: continue a job after the operator authorized (or denied) a
-        protected plugin tool over the direct chat authorization keyboard.
-
-        The authz finish hook calls this when the challenge was
-        engagement-origin. It looks the record up by id and hands the
-        ``[authorization approved|denied]`` message to
-        :meth:`deliver_system_turn`, which journals, admits and queues it and
-        returns at once.
-
-        Returns ``True`` when the job accepted the message, ``False`` when the
-        engagement is unknown (the finish hook then shows a delivery-failed
-        note on the card) or did not accept it (the seam told the operator,
-        in reply to the card). ``True`` is not a delivery receipt: the job's
-        delivery worker writes the message later.
-
-        ``notice_target`` — the approval card, as its address or as
-        ``(chat_id, message_id)`` on this bot, which posted it and received
-        the tap — is where the continuation's one notice goes if the job
-        never reads it; the seam or the journal's terminal branch posts it,
-        never the caller."""
-        reg = self._engagement_registry
-        rec = reg.get(engagement_id) if reg is not None else None
-        if rec is None:
-            logger.info(
-                "authz continuation: engagement %s unknown — cannot resume",
-                str(engagement_id)[:8],
-            )
-            return False
-        target = None
-        if isinstance(notice_target, TgAddress):
-            if notice_target.message_id is not None:
-                target = _NoticeTarget(address=notice_target, answer=True)
-        elif notice_target is not None:
-            chat, mid = notice_target
-            if type(chat) is int and type(mid) is int:
-                target = _NoticeTarget(address=self.address(chat, mid),
-                                       answer=True)
-        return await self.deliver_system_turn(
-            rec, text, inbound_reservation=inbound_reservation,
-            notice_target=target)
-
-    async def deliver_system_turn(
-        self, rec, text: str,
-        *, inbound_reservation: "_InboundReservation | None" = None,
-        notice_target: "_NoticeTarget | None" = None,
-    ) -> bool:
-        """An operator's tapped answer or an approval's continuation, into
-        the job: journaled, admitted, queued, and this returns
-        (:meth:`_deliver_to_job`). ``notice_target`` names the card the
-        operator tapped; such a message ends a quiet run's quietness first,
-        and if the job never reads it the one notice goes there.
-
-        Returns whether the job accepted it. ``inbound_reservation`` is the
-        tap's lease (#663), handed over to the ticket in the step that admits
-        it; its owner releases it on every other path."""
-        if notice_target is not None and not await self._end_quiet_run(rec):
-            await self._tell_not_delivered(rec, notice_target)
-            return False
-        return await self._deliver_to_job(
-            rec, text, notice_target=notice_target,
-            inbound_reservation=inbound_reservation, courtesy=False)
-
-    def engagement_continuation_tells_its_loss(self, engagement_id: str) -> bool:
-        """Whether a continuation into *engagement_id* that the job never
-        reads is told by this channel itself — the record resolves and a
-        driver is wired. The approval card then shows no failure line of its
-        own, so the operator is told once."""
-        reg = self._engagement_registry
-        return (reg is not None and self._engagement_driver is not None
-                and reg.get(str(engagement_id or "")) is not None)
-
-    async def _end_quiet_run(self, rec) -> bool:
-        """An operator's reply or tap into a quiet scheduled run ends its
-        quietness before the message is accepted, so the run's end is told
-        like any job's. ``False`` refuses the interaction: the record went
-        terminal (a terminal job receives nothing) or the stamp could not be
-        persisted."""
-        import background_jobs
-        reg = self._engagement_registry
-        if reg is None:
-            return True
-        latest = reg.get(rec.id) or rec
-        if not background_jobs.was_quiet_run(latest):
-            return True
-        # Entered even when the stamp already reads not-quiet: another
-        # promotion may have cleared it in memory with its write still in
-        # flight. The registry's lock-held check waits for that write and
-        # promotes again if it rolled back.
-        return await reg.promote_from_quiet(rec.id)
-
-    async def deliver_operator_reply(
-        self, rec, text: str, *, chat_id: int, message_id: int,
-        quoted_text: str | None = None, user_name: str = "unknown",
-        user_id: int | None = None,
-    ) -> bool:
-        """The operator's reply to one of a live job's direct chat posts,
-        into that job: a quiet run stops being quiet first, then the message
-        is journaled, admitted and queued, and this returns. The message
-        names the post it answers (``[replying to «…»]``).
-
-        One notice per message: this seam when the job did not accept it,
-        the journal's terminal branch when the job ended without reading it —
-        a reply to their message in the direct chat. Returns whether the job
-        accepted it; no caller posts anything on it."""
-        # The operator's message, as the bot that received it: the job's
-        # notice replies to it there, and memory keys it by that bot.
-        received = self.address(int(chat_id), int(message_id))
-        notice_target = _NoticeTarget(address=received)
-        sent = _replying_to(quoted_text, text)
-        if not await self._end_quiet_run(rec):
-            await self._tell_not_delivered(rec, notice_target)
-            return False
-        if not await self._deliver_to_job(
-                rec, sent, tg_message=received,
-                notice_target=notice_target):
-            return False
-        # INV-MEM-044: the operator's words to a specialist that keeps no
-        # memory are their message, kept by memory. Detached.
-        from delegated_memory import capture_job_reply
-        capture_job_reply(
-            channel=self, engagement=rec,
-            user_id=user_id if user_id is not None else self.operator_user_id(),
-            user_name=user_name, message_id=int(message_id),
-            resident=self.default_agent, text=text)
-        return True
-
-    # -- a job's posts in the direct chat ---------------------------------
-
-    @staticmethod
-    def _job_chat(rec) -> "int | None":
-        """The chat of the job's delivery, decided at its birth; ``None``
-        when the job posts nothing."""
-        delivery = getattr(rec, "delivery", None)
-        return None if delivery is None else delivery.chat_id
-
-    @staticmethod
-    def _job_title(rec) -> str:
-        job = (getattr(rec, "origin", None) or {}).get("job") or {}
-        title = str(job.get("title") or getattr(rec, "task", "") or "job")
-        return (title.splitlines() or ["job"])[0][:80]
-
-    @staticmethod
-    def _job_agent_name(rec) -> str:
-        import tools as tools_mod
-        return tools_mod._display_name_for_role(rec.role_or_type)
-
-    def _job_start_text(self, rec) -> str:
-        """``<Agent> started «<title>».`` — without the name in the agent's
-        own chat, where the chat is the agent."""
-        import result_broker
-        name = result_broker.label_at(rec.role_or_type, self)
-        title = self._job_title(rec)
-        return f"{name} started «{title}»." if name else f"Started «{title}»."
-
-    async def post_job_start_line(self, rec) -> "int | None":
-        """The silent ``<Agent> started «<title>».`` line of a job the
-        operator started, posted when his request could not take the 👍 —
-        Casa's text, with no keyboard, in reply to his request when that is
-        this bot's message in the job's chat. Filed as the job's post once it
-        lands, so a reply quoting it reaches the job. Returns the message id,
-        or ``None`` when nothing landed."""
-        chat = self._job_chat(rec)
-        if chat is None or self.bot is None or not self.has_bot_id:
-            return None
-        request = self._job_request_post(rec)
-        extra = ({"reply_parameters": ReplyParameters(
-            message_id=request.message_id, allow_sending_without_reply=True)}
-            if request is not None else {})
-        try:
-            msg = await self.bot.send_message(
-                chat_id=chat, text=self._job_start_text(rec),
-                disable_notification=True, **extra)
-        except Exception as exc:  # noqa: BLE001 — a start line is never the job's fault
-            logger.info("job start line not posted: %s", type(exc).__name__)
-            return None
-        mid = getattr(msg, "message_id", None)
-        if type(mid) is not int:
-            return None
-        reg = self._engagement_registry
-        if reg is not None:
-            reg.record_job_post(rec.id, self.address(chat, mid))
-        return mid
-
     async def post_task_start(self, chat_id: int, who: str, body: Any, *,
                               post: Any) -> "int | None":
         """A task's silent start post, one rich message: Casa's line "*who*
@@ -3773,285 +3232,6 @@ class TelegramChannel(Channel):
             room //= 2
         return compose("…")
 
-    def _job_request_post(self, rec) -> "TgAddress | None":
-        """The operator's message that asked for the job (its origin's
-        ``_tg_request``), when it is this bot's message in the job's chat —
-        the only message a job post from here can reply to."""
-        try:
-            request = TgAddress.from_json((getattr(rec, "origin", None) or {}).get("_tg_request"))
-        except AddressError:
-            return None
-        if (request.message_id is None or request.chat_id != self._job_chat(rec)
-                or not self._own_address(request)):
-            return None
-        return request
-
-    async def post_job_parked(self, rec, text: str) -> "int | None":
-        """A parked job's one line in the operator's direct chat, with the
-        job's Cancel button: a reply to his request when that is this bot's
-        message in the job's chat, else a new post. Filed as the job's
-        keyboard post, so a reply quoting it reaches the job. Returns the
-        message id, or ``None`` when nothing landed."""
-        from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-        from engagement_registry import JOB_POST_PARKED
-        chat = self._job_chat(rec)
-        if chat is None or self.bot is None:
-            return None
-        kbd = InlineKeyboardMarkup([[InlineKeyboardButton(
-            text="Cancel", callback_data=job_cancel_callback(rec.id))]])
-        request = self._job_request_post(rec)
-        extra = ({"reply_parameters": ReplyParameters(
-            message_id=request.message_id, allow_sending_without_reply=True)}
-            if request is not None else {})
-        try:
-            msg = await self.bot.send_message(
-                chat_id=chat, text=text, reply_markup=kbd, **extra)
-        except Exception as exc:  # noqa: BLE001 — the record still says it waits
-            logger.warning("job parking line not posted: %s", type(exc).__name__)
-            return None
-        mid = getattr(msg, "message_id", None)
-        if type(mid) is not int:
-            return None
-        await self._file_job_keyboard(rec, mid, JOB_POST_PARKED)
-        return mid
-
-    async def post_job_question(self, rec, qid: str, body: Any,
-                                options: list, captions: list) -> "int | None":
-        """A job's question in the direct chat: the admitted *body* (the job's
-        question, credited to its agent outside that agent's own chat) with one
-        button per option and a Cancel job button, each naming the engagement — the options by
-        question id and index. Filed as the job's keyboard post once it
-        lands. Returns the message id, or ``None`` when nothing landed (a
-        send that timed out may still have landed: its buttons still work)."""
-        from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-        from engagement_registry import JOB_POST_QUESTION
-        if _unadmitted("post_job_question", body):
-            return None
-        chat = self._job_chat(rec)
-        if chat is None or self.bot is None:
-            return None
-        rows = [[InlineKeyboardButton(
-            text=str(captions[i]),
-            callback_data=job_question_callback(rec.id, qid, i))]
-            for i in range(len(options))]
-        rows.append([InlineKeyboardButton(
-            text="Cancel job", callback_data=job_cancel_callback(rec.id))])
-        kbd = InlineKeyboardMarkup(rows)
-        try:
-            # The buttons ride on the last message, the one filed as the job's.
-            msg = (await tg_rich.send_rich(self.bot, chat, body, reply_markup=kbd))[-1]
-        except Exception as exc:  # noqa: BLE001 — the tool reports the failure
-            logger.warning("job question not posted: %s", type(exc).__name__)
-            return None
-        mid = getattr(msg, "message_id", None)
-        if type(mid) is not int:
-            return None
-        await self._file_job_keyboard(rec, mid, JOB_POST_QUESTION)
-        return mid
-
-    async def _file_job_keyboard(self, rec, message_id: int, kind: str) -> None:
-        """File a landed keyboard post, at its address on this bot; one that
-        landed after the record's terminal transition settled is retired here
-        — whoever sees the record terminal last retires the post."""
-        reg = self._engagement_registry
-        if reg is None:
-            return
-        address = self.address(self._job_chat(rec), message_id)
-        if not reg.record_job_post(rec.id, address, keyboard=kind):
-            await self._retire_job_post(reg.get(rec.id) or rec, (address, kind))
-
-    async def _retire_job_posts(self, rec, posts: list) -> None:
-        for post in posts:
-            try:
-                await self._retire_job_post(rec, post)
-            except Exception:  # noqa: BLE001 — one post never stops the rest
-                logger.warning("retiring a job keyboard failed for %s",
-                               rec.id[:8], exc_info=True)
-
-    async def _retire_job_post(self, rec, post) -> None:
-        """Retire one keyboard post of an ended job at its own address: a
-        question or a parking line loses its buttons. The job's end is told
-        by its requester's answer, so nothing is posted here. A post this
-        cannot touch — one without an address, or another bot's — keeps its
-        keyboard; a tap on it reads the terminal record."""
-        parts = _job_post_parts(post)
-        if parts is None:
-            logger.warning("job %s keyboard post without an address: %r",
-                           rec.id[:8], post)
-            return
-        address, _kind = parts
-        if not self._own_address(address) or address.message_id is None:
-            logger.warning("job %s keyboard post on bot %s left as it is: not "
-                           "this endpoint's", rec.id[:8], address.bot_id)
-            return
-        await self.clear_dm_keyboard(address.chat_id, address.message_id)
-
-    def _job_tap_allowed(self, cq: Any, rec) -> bool:
-        return self._job_owner_is(getattr(cq, "from_user", None), rec)
-
-    def _job_owner_is(self, user: Any, rec) -> bool:
-        """*user* is the operator and the one who started the job."""
-        if user is None or not self._sender_is_operator(user):
-            return False
-        owner = strict_positive_id((rec.origin or {}).get("user_id"))
-        return owner is not None and owner == user.id
-
-    async def _answer_once(self, cq: Any, toast: str) -> None:
-        """Exactly one completed answer, even under cancellation."""
-        t = asyncio.create_task(_safe_answer(cq, toast))
-        try:
-            await asyncio.shield(t)
-        except asyncio.CancelledError:
-            await t
-            raise
-
-    async def _on_job_question_callback(self, cq: Any, engagement_id: str,
-                                        qid: str, index: int) -> None:
-        """A tap on a job question's option. Resolved against the record —
-        never a memory-only broker — so it works after a restart: the
-        operator, the record counting as live, the question id it holds and
-        the option. An id the record does not hold delivers nothing. Then,
-        BEFORE the first await, the inbound reservation, so the completion
-        gate vetoes a successful completion from this instant; then the toast,
-        the keyboard showing the choice, and the answer as a system turn whose
-        notice target is the question. This handler never posts a notice."""
-        toast = "expired"
-        lease = None
-        rec = question = None
-        msg = getattr(cq, "message", None)
-        try:
-            reg = self._engagement_registry
-            if reg is None or msg is None or getattr(msg, "chat", None) is None:
-                return
-            rec = reg.get(engagement_id)
-            if rec is None:
-                return
-            if not self._job_tap_allowed(cq, rec):
-                toast = "not for you"
-                return
-            if not reg.counts_as_live(engagement_id):
-                toast = "already finished"
-                return
-            question = rec.questions.get(qid)
-            options = (question or {}).get("options") or []
-            if question is None or not 0 <= index < len(options):
-                toast = _QUESTION_GONE_TOAST
-                return
-            lease = self.engagement_inbound_reservation(engagement_id)
-            lease.take()
-            toast = "✔"
-        finally:
-            await self._answer_once(cq, toast)
-        if lease is None:
-            return
-        try:
-            option = question["options"][index]
-            await self._mark_job_answer(msg, rec, qid, question, index)
-            await self.deliver_system_turn(
-                rec, f"[operator answered «{question['text']}»: {option}]",
-                inbound_reservation=lease,
-                notice_target=_NoticeTarget(
-                    address=self.address(msg.chat.id, msg.message_id),
-                    answer=True))
-        except Exception:  # noqa: BLE001 — the seam settled its own ticket
-            logger.warning("job answer for %s not handed off", engagement_id[:8],
-                           exc_info=True)
-        finally:
-            lease.release()
-
-    async def _mark_job_answer(self, msg: Any, rec, qid: str, question: dict,
-                               index: int) -> None:
-        """Show the chosen option on the question's keyboard (``✔`` on its
-        button). The buttons stay: a second tap is a second answer."""
-        from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-        options = question.get("options") or []
-        captions = resolve_button_labels(list(options))
-        rows = [[InlineKeyboardButton(
-            text=(f"✔ {captions[i]}" if i == index else str(captions[i])),
-            callback_data=job_question_callback(rec.id, qid, i))]
-            for i in range(len(options))]
-        rows.append([InlineKeyboardButton(
-            text="Cancel job", callback_data=job_cancel_callback(rec.id))])
-        try:
-            await asyncio.wait_for(self.bot.edit_message_reply_markup(
-                chat_id=msg.chat.id, message_id=msg.message_id,
-                reply_markup=InlineKeyboardMarkup(rows)),
-                _TURN_INCOMPLETE_NOTICE_TIMEOUT_S)
-        except Exception as exc:  # noqa: BLE001 — cosmetic
-            logger.info("job answer mark not shown: %s", type(exc).__name__)
-
-    async def _on_job_cancel_callback(self, cq: Any, engagement_id: str) -> None:
-        """The Cancel button on a job's start line or question: the operator,
-        a live record, the toast, then the cancel funnel on a task of its own.
-        A second tap while it runs answers "already finishing"."""
-        toast = "expired"
-        start = False
-        rec = None
-        msg = getattr(cq, "message", None)
-        try:
-            reg = self._engagement_registry
-            if reg is None or msg is None or getattr(msg, "chat", None) is None:
-                return
-            rec = reg.get(engagement_id)
-            if rec is None:
-                return
-            if not self._job_tap_allowed(cq, rec):
-                toast = "not for you"
-                return
-            if engagement_id in self._job_cancels:
-                toast = "already finishing"
-                return
-            if not reg.counts_as_live(engagement_id):
-                toast = "already finished"
-                return
-            # A record whose other terminal write is still pending is
-            # cancelled too: the funnel's transition waits for that write,
-            # wins after a rollback, and ends harmlessly after a commit.
-            self._job_cancels.add(engagement_id)
-            start = True
-            toast = "Cancelling…"
-        finally:
-            try:
-                await self._answer_once(cq, toast)
-            except BaseException:
-                if start:
-                    self._job_cancels.discard(engagement_id)
-                raise
-        if not start:
-            return
-        task = asyncio.create_task(
-            self._run_job_cancel(rec, msg.chat.id, msg.message_id))
-        self._turn_tasks.add(task)
-        task.add_done_callback(self._turn_tasks.discard)
-
-    async def _run_job_cancel(self, rec, chat_id: int, message_id: int) -> None:
-        """The cancel funnel for a Cancel tap. Its transition waits out any
-        other terminal write still pending. A won transition is told by the
-        terminal notification and its keyboards are retired by the terminal
-        observer; one lost to another outcome needs nothing more. A write that rolled back
-        leaves the record live and the button in place, and draws one line in
-        reply to the tapped message."""
-        try:
-            fin = (await self._finalize_cancel(rec, reason="the operator")
-                   if self._finalize_cancel is not None else None)
-        except Exception:  # noqa: BLE001 — told below if still live
-            logger.warning("job cancel failed for %s", rec.id[:8], exc_info=True)
-            fin = None
-        finally:
-            self._job_cancels.discard(rec.id)
-        if fin:
-            return
-        reg = self._engagement_registry
-        latest = reg.get(rec.id) if reg is not None else None
-        if latest is None or latest.status not in ("active", "idle"):
-            return
-        try:
-            await asyncio.wait_for(
-                self._send_dm_reply(chat_id, message_id, _CANCEL_NOT_SAVED_LINE),
-                _TURN_INCOMPLETE_NOTICE_TIMEOUT_S)
-        except BaseException:  # noqa: BLE001 — one bounded attempt
-            logger.warning("cancel retry line failed for %s", rec.id[:8],
-                           exc_info=True)
 
     async def _on_non_text_message(
         self, update, _context: ContextTypes.DEFAULT_TYPE | None = None,
@@ -4392,9 +3572,9 @@ class TelegramChannel(Channel):
     async def _route_task_file(self, chat_id: Any, user: Any, msg: Any, address: tuple) -> None:
         """A file for a live task: stored in the inbox of the task's executor, granted to
         that task alone (``agent_inbox.grant_task_file``), then handed to the task as a
-        Casa line naming its path — through the same input as a text reply (a job's
-        ``deliver_operator_reply``, a delegation's ``task_input``). Every refusal is told
-        once; nothing here reaches this chat's agent's inbox."""
+        Casa line naming its path — through the same input as a text reply (a
+        delegation's ``task_input``). Every refusal is told once; nothing here reaches
+        this chat's agent's inbox."""
         import agent_inbox
         import task_input
         from pathlib import Path
@@ -4443,18 +3623,7 @@ class TelegramChannel(Channel):
         caption = getattr(msg, "caption", None)
         if caption:
             text += f"\nThe operator wrote: {caption}"
-        if ref.kind == "job":
-            reg = self._engagement_registry
-            rec = reg.get(ref.task_id) if reg is not None else None
-            mid = getattr(msg, "message_id", None)
-            if rec is not None and type(mid) is int:
-                quoted = getattr(msg, "reply_to_message", None) if how == "reply" else None
-                await self.deliver_operator_reply(
-                    rec, text, chat_id=chat, message_id=mid,
-                    quoted_text=quoted_text(quoted),
-                    user_name=getattr(user, "first_name", None) or "unknown", user_id=user.id)
-                return
-        elif task_input.submit(
+        if task_input.submit(
                 ref.task_id, text,
                 said=f"{caption} (with the file {name})" if caption else f"(the file {name})",
         ) != "ended":
@@ -4488,16 +3657,6 @@ class TelegramChannel(Channel):
         """
         cq = update.callback_query
         data = cq.data or ""
-        # A job's buttons first: they are not of the generic parser's shape.
-        job = _parse_job_callback(data)
-        if job is not None:
-            if job[0] == "q":
-                await self._on_job_question_callback(cq, job[1], job[2], job[3])
-            elif job[0] == "cancel":
-                await self._on_job_cancel_callback(cq, job[1])
-            else:
-                await _safe_answer(cq, "expired")
-            return
         ns, request_id, idx = _parse_callback_data(data)
         if ns is None:
             await _safe_answer(cq, "expired")
@@ -5048,7 +4207,7 @@ class TelegramChannel(Channel):
 
     async def _dispatch_scheduled_continuation(
         self, *, session_scope: str, target_role: str, request_id: str,
-        text: str, epoch: str | None = None, answered_by_operator: bool = False,
+        text: str, epoch: str | None = None,
         _sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> bool:
         """Deliver a scheduled ask's TERMINAL outcome back into the session
@@ -5071,10 +4230,6 @@ class TelegramChannel(Channel):
         machine-authored turn in that session as operator-authored (the
         registry keeps ONE ``user_provenance`` per entry).
 
-        ``answered_by_operator`` (#1277) adds the one reserved
-        ``ANSWERED_BY_OPERATOR`` marker, so a job this turn starts records
-        that the operator asked. It names no speaker and grants nothing.
-
         The turn's route is this bot, the one the question's record names:
         its keyboard was posted, and is settled, through this endpoint.
         """
@@ -5094,7 +4249,6 @@ class TelegramChannel(Channel):
                     "button_answer": request_id,
                     "_tg_bot": route,
                     **scheduled_delivery_markers("telegram", epoch),
-                    **({ANSWERED_BY_OPERATOR: True} if answered_by_operator else {}),
                 },
             )
             try:
@@ -5316,8 +4470,7 @@ class TelegramChannel(Channel):
         # bot could also have.
         address = self.address(chat, message_id) if type(message_id) is int else None
         # Every landed post of a task — each page, proposal, link, file and
-        # run card — is also filed under that task (a job's or a
-        # delegation's), so a reply to any of them reaches the task for as
+        # run card — is also filed under that task (a delegation's), so a reply to any of them reaches the task for as
         # long as it lives. The task index decides what an owner names; a
         # post of no task files nothing.
         owner = getattr(post, "owner", "")
@@ -5955,75 +5108,3 @@ class TelegramChannel(Channel):
 
 # The longest quote a reply may carry, in UTF-16 units (Bot API ReplyParameters).
 _TG_MAX_QUOTE = 1024
-
-
-class _InboundReservation:
-    """#663: one system continuation's SYNCHRONOUS ingress reservation, from
-    the operator's tap-commit until the seam admits its text-bearing ticket.
-
-    The window it closes is `[BROKER.commit() returns, deliver_system_turn's
-    admission]`. On the two install-consent arms that is the finish hook's
-    ``loop.create_task`` scheduling gap — one event-loop iteration, and
-    unremovable; on the #400 authorization arm it is a whole Telegram
-    ``edit_dm_message`` round trip, because the approval edit is awaited before
-    the continuation is dispatched. Inside it the continuation's text exists
-    nowhere, so ``emit_completion``'s gate and ``_finalize_engagement``'s
-    terminal hook both read zero and a successful completion commits over a
-    resume the operator has already approved.
-
-    The lease OWNS the held/not-held bit rather than leaving it to its callers,
-    which is what makes "released twice" and "released without taking"
-    impossible by construction: the finish hook wraps its whole body in
-    ``finally: release()`` to cover every arm that never reaches the seam, and
-    the seam releases as soon as the ticket exists — so on the ordinary path
-    ``release`` really is called twice, and the second one must be a no-op
-    rather than a decrement of somebody else's reservation.
-
-    Both methods are SYNCHRONOUS and neither raises: ``take`` is called from a
-    broker ``on_commit_sync`` step, which runs in the Telegram callback with no
-    await after the commit, and a raise there would abort the tap.
-    """
-
-    __slots__ = ("_channel", "_engagement_id", "_held")
-
-    def __init__(self, channel, engagement_id: str) -> None:
-        self._channel = channel
-        self._engagement_id = str(engagement_id or "")
-        self._held = False
-
-    def take(self) -> bool:
-        """Reserve, and say whether anything was reserved.
-
-        ``False`` for an unknown record or a channel with no driver.
-        """
-        if self._held:
-            return True
-        reg = getattr(self._channel, "_engagement_registry", None)
-        drv = getattr(self._channel, "_engagement_driver", None)
-        if reg is None or drv is None or not self._engagement_id:
-            return False
-        try:
-            rec = reg.get(self._engagement_id)
-            if rec is None:
-                return False
-            drv.reserve_inbound(rec.id)
-        except Exception:  # noqa: BLE001 — a tap must never abort on this
-            logger.warning("inbound reservation failed for engagement %s",
-                           self._engagement_id[:8], exc_info=True)
-            return False
-        self._held = True
-        return True
-
-    def release(self) -> None:
-        """Release exactly once, or do nothing. Idempotent by design — see the
-        class docstring for why it is genuinely called twice."""
-        if not self._held:
-            return
-        self._held = False
-        drv = getattr(self._channel, "_engagement_driver", None)
-        if drv is None:
-            return
-        try:
-            drv.release_inbound_reservation(self._engagement_id)
-        except Exception:  # noqa: BLE001
-            logger.debug("inbound reservation release failed", exc_info=True)

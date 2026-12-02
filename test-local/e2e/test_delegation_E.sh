@@ -30,8 +30,8 @@ pass "DE-0 container healthy"
 
 # ---------------------------------------------------------------------------
 # Helper: run_harness <label> <py>
-# Same pattern as test_engagement_E.sh — copies py source to /tmp inside the
-# container and executes it via the casa venv. Fails if the last line != "OK".
+# Copies py source to /tmp inside the container and executes it via the casa
+# venv. Fails if the last line != "OK".
 # ---------------------------------------------------------------------------
 run_harness() {
     local label="$1"; shift
@@ -138,7 +138,6 @@ init_tools(
     agent_role_map=merged,
     agent_registry=agent_registry,
     trigger_registry=None,
-    engagement_registry=None,
 )
 print("HARNESS: init_tools OK", file=sys.stderr)
 

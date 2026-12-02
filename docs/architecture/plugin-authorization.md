@@ -35,42 +35,14 @@ formed, nothing is registered, and the call is denied as when its challenge cann
 posted.
 
 What it does not cover: unprotected plugin tools. And
-"proceeds by consuming" applies to direct resident calls, ephemerally delegated
-specialists, and — since #400 — specialist *engagements* (a specialist's jobs): a protected call whose
-provenance is an engagement routes through the same DM authorization challenge, but its grant
-additionally binds the engagement id, so an approval minted inside one engagement can never
-consume a matching call in another. In a role's main, a call under a record of Casa's own —
+"proceeds by consuming" applies to direct resident calls and ephemerally delegated
+specialists. In a role's main, a call under a record of Casa's own —
 a helper's, or one made in a turn the SDK started or between turns — is given the operator as
 configured now on the record's bot and chat, with the approval addressed back to the agent
 itself and the card posted at the call (`authz_grants._note_identity`;
-[`role-trees.md`](role-trees.md)). Identity for the engagement path comes from the live
-engagement record (its own operator DM), and on approval the challenge resumes that
-engagement rather than a resident continuation. Both taps resume it — a denial dispatches its
-own continuation so the engagement stops retrying, naming the refused call's tool and canonical
-arguments as the approval names the approved call's (#1071: a denial refuses that call, not
-the tool) — and both take the engagement's ingress
-reservation at the tap's synchronous commit step, before either the approval edit or the
-dispatch. That ordering matters here specifically: this arm awaits a message edit *before* it
-dispatches, so without the reservation a successful completion committing during that round
-trip would take the engagement terminal while the continuation still had no existence anywhere.
-The edit still precedes the dispatch — the reservation makes that order harmless rather than
-moving it. The card is the continuation's notice target: if the job does not accept the
-continuation, or ends without reading it, the seam or the job's message journal posts one line
-in reply to the card ([`engagement-inbound-disclosure.md`](engagement-inbound-disclosure.md),
-INV-ENG-029), and the card itself adds no failure line, so the operator is told once. Only when
-the channel does not know the engagement, and so no seam tells it, is the card corrected to say
-that the agent couldn't be reached to do it and to ask again — never to retry in chat — because
-that grant can serve no other caller. An
-engagement that ends before the tap takes its unanswered
-challenges with it (INV-PLUG-033).
-[`architecture/engagement-completion-gate.md`](engagement-completion-gate.md) owns the
-reservation's lifetime. A non-authorizable engagement record still denies, fail-closed,
-before any grant lookup: authorizable means an active record whose origin names the
-operator and their chat, and of a kind that carries an approval seam — a specialist, or a resident-hosted
-plugin-job worker whose identity is additionally bound to its host role and its pinned
-artifact ([`background-jobs.md`](background-jobs.md)).
+[`role-trees.md`](role-trees.md)).
 
-A *delegated* protected call on the DM path — no engagement id, the enforcing specialist
+A *delegated* protected call on the DM path — the enforcing specialist
 differing from the resident that delegated — is approved back to that resident, which must
 delegate again. Its delegation may still hold the specialist's slot: a sync delegation that
 outlives its wait degrades to pending and keeps the slot until the run ends, so a
@@ -79,8 +51,8 @@ decision's continuation therefore waits, bounded under the grant TTL
 (`SpecialistLimiter.wait_until_free`, through `tools.wait_for_delegation_slot` and the scope
 `_prelaunch` computes), until that scope holds no permit, and on timeout dispatches as
 before; the wait reserves nothing. It waits on a coordinator-owned task, never inside the
-finish hook, because the broker's global hook drain — which engagement finalization and
-shutdown both await — must not wait on a specialist; the shutdown drain cuts any such wait
+finish hook, because the broker's global hook drain — which shutdown awaits — must not
+wait on a specialist; the shutdown drain cuts any such wait
 short and delivers at once. Raising or
 reusing the challenge also records the delegation id
 (`authz_grants.note_delegation_awaiting_approval`) with that challenge; the challenge's part
@@ -120,8 +92,8 @@ arguments and the full tool id are not on the card; the grant binds exactly them
 and registration measures the challenge text Casa renders from them
 (`render_challenge_message`), refusing an oversized one before anything is posted. The card
 is written from the model's own tool arguments, so it is model text: `register_challenge`
-resolves the scope before it creates the poster — a bound engagement's first, else the running
-turn's (`output_boundary.resolve_scope`) — the poster admits the card under it, and posts it
+resolves the scope before it creates the poster — the running turn's
+(`output_boundary.resolve_scope`) — the poster admits the card under it, and posts it
 as Casa's own text when neither is bound, so a challenge raised by a turn that listed an
 inbound file and neither opened nor shared one carries the same Casa line as the turn's other
 output ([`output-boundary.md`](output-boundary.md)). A challenge whose request settles while
@@ -164,8 +136,8 @@ was posted and then retired says so itself, and a request that was answered is n
 A request cancelled because Casa is stopping gets no notice: the record is forgotten and
 nothing is sent.
 
-What it does not cover: a card raised inside a delegated child run, an engagement or a job
-(the child's scope carries no event and a job resolves its own scope), a turn that answers in
+What it does not cover: a card raised inside a delegated child run (the child's scope
+carries no event), a turn that answers in
 another chat, and every other keyboard the coordinator posts — the install, persona, trigger,
 callback, event and erase consents, whose tools await the post inside the turn. Those are
 posted as soon as they are written, and the hook or tool waits for the post. A turn still
@@ -197,24 +169,6 @@ configured operator, so protected tools are denied for every sender — delibera
 announced by a warning at channel construction. Sender identity itself is Telegram's authentication of its user ids,
 not an additional Casa-side proof.
 
-**INV-PLUG-033**: An engagement that reaches a terminal state in this process leaves no answerable authorization challenge bound to it — its unanswered challenges are withdrawn.
-
-Enforced by the registry's terminal observer (see
-[`engagement-finalization.md`](engagement-finalization.md)): whichever path wins the
-terminal transition — completion, cancellation, error — the tools layer calls
-`ChallengeCoordinator.cancel_matching(engagement=…, reason="engagement_ended")` in that same
-step, so no tap can commit after the transition returns; it
-cancels every live challenge whose grant key carries that engagement id, and the keyboard is
-retired as "withdrawn when the engagement that asked for it ended". A tap after the end
-would otherwise mint a grant bound to an engagement nothing will ever resume. The empty
-engagement id of the DM path is never a filter, so resident and delegated challenges are
-untouched.
-
-What it does not cover: a tap that committed before the transition — its continuation meets
-a terminal record and the DM is corrected to "ask again"; an engagement that ended
-in an earlier process, whose challenges a restart already dropped with every grant
-(INV-PLUG-005); and challenges not bound to an engagement.
-
 **What the operator sees of a turn whose protected call waits on an approval** (#1252). On a
 resident's DM, button or setup turn, when the hook leaves a
 call waiting — a POSTED deny, or a PENDING deny whose reused challenge is held for the turn's
@@ -236,12 +190,7 @@ The same holds on the paths #1207 named. When a resident's synchronous `delegate
 returns and its specialist's call was left waiting, the operator sees none of the words the
 resident wrote after the delegate's result: the child's outcome reaches the resident's turn
 by delegation id ([`delegation.md`](delegation.md)), even when the CLI rewrote the delegate's
-result before the turn read it (#1274), while the delegate's result is unchanged. On a
-specialist job and a plugin background job, the hook runs in the engagement client's SDK
-reader with the job bound (`tools.engagement_var`), so a call it leaves waiting marks the job
-as waiting for the operator: the keyboard is what it showed, and the job's turn-end handler
-neither nudges nor parks it while the approval is outstanding
-([`background-job-session.md`](background-job-session.md), INV-BGJOB-030).
+result before the turn read it (#1274), while the delegate's result is unchanged.
 
 What it does not cover: a synchronous wait that degraded to pending and an async delegation
 (the child's later decision reaches the resident by #1049's note path). The deny strings are
@@ -253,9 +202,6 @@ compiled bundle a resident is served never carried one.
 **A protected tool is called without an approval.** The hook denies the call and posts or
 reuses an approval challenge to the operator. The retry must present identical canonical
 arguments — a changed argument is a different grant.
-
-**The engagement that raised a challenge ends before the tap.** The challenge is withdrawn
-and its keyboard says so (INV-PLUG-033); nothing is resumed.
 
 **A card held for the turn's reply cannot be shown.** When the request was not answered and
 was not cancelled because Casa is stopping, Casa tries once to send one line asking the operator to ask again (a
@@ -271,11 +217,6 @@ grant survives until its TTL.
 only cancellation is re-raised. The hook fails closed.
 
 ## Extension points
-
-**A new engagement kind that may make a protected call** must carry an approval seam and
-bind its identity into the grant key, as the plugin-job worker binds its host role and
-pinned artifact; until it does, its record is not authorizable and every protected call
-from it is denied before any grant lookup (INV-PLUG-004).
 
 **A new challenge the coordinator raises** shares the operator's attention lane, and so
 retires a waiting scheduled question only once its own keyboard is on screen
@@ -307,7 +248,6 @@ retires a waiting scheduled question only once its own keyboard is on screen
 
 **Related**
 - [`architecture/plugins.md`](../architecture/plugins.md)
-- [`architecture/engagement-finalization.md`](../architecture/engagement-finalization.md)
 - [`architecture/scheduled-asks.md`](../architecture/scheduled-asks.md)
 - [`architecture/delegation-announcements.md`](../architecture/delegation-announcements.md)
 <!-- END SOURCEMAP -->

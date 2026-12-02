@@ -9,23 +9,6 @@ import pytest
 
 pytestmark = pytest.mark.unit
 
-class _SubmitDriver:
-    """The job driver's synchronous seam entry, recorded: anything handed to
-    a job goes through ``submit_operator``."""
-
-    def __init__(self):
-        self.submitted: list[tuple] = []
-
-    def submit_operator(self, rec, text, *, tg_message_id=None, notice=None):
-        self.submitted.append((rec, text, tg_message_id))
-        return object()
-
-
-def _wire_driver(ch) -> _SubmitDriver:
-    drv = _SubmitDriver()
-    ch._engagement_driver = drv
-    return drv
-
 
 def _mk_update(*, chat_id, text, thread_id=None, user_id=77, is_bot=False):
     u = MagicMock()
@@ -60,18 +43,15 @@ class TestOnlyANewMessageStartsATurn:
     @pytest.mark.parametrize("field", ["edited_message", "channel_post",
                                        "business_message"])
     async def test_a_non_new_message_starts_no_turn(
-            self, fake_telegram_bot, engagement_fixture, field):
+            self, fake_telegram_bot, field):
         from channels.telegram import TelegramChannel
 
         ch = TelegramChannel(bot=fake_telegram_bot, chat_id=100)
-        drv = _wire_driver(ch)
         ch._route_to_assistant = AsyncMock()
-        ch._engagement_registry = engagement_fixture.registry
 
         await ch.handle_update(self._as(field, chat_id=100))
         await ch.handle_update(self._as(field, chat_id=-1001, thread_id=555))
         ch._route_to_assistant.assert_not_called()
-        assert drv.submitted == []
         assert fake_telegram_bot.messages == []
 
 

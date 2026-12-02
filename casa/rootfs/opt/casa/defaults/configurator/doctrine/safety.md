@@ -25,8 +25,7 @@ You have no shell: Bash is not in your toolset. Edit files with Write/Edit, sear
 Assigning a plugin to a resident hands it every tool that plugin has, its
 protected ones (unlink, purge, delete data) included. Propose it only when the
 operator asked for that resident to have that plugin, never as the way to make
-something else work: a trigger, a job, a delegation. A job trigger whose job a
-delegate hosts needs no such assignment (see `recipes/trigger/add.md`).
+something else work: a trigger, a delegation.
 
 ## Things that LOOK destructive but aren't
 

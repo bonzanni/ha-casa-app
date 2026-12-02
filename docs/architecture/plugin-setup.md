@@ -56,7 +56,7 @@ can load it**. The obligation is durable, retrying and crash-recovered; a single
 it, so consent is not merely route authorization; an obligation whose plugin still has
 unresolved environment variables stays pending rather than running the setup tool against
 a placeholder-credentialed server — a consent round can settle while the installing
-engagement is still wiring secrets, and every successful reload re-kicks the dispatch
+run is still wiring secrets, and every successful reload re-kicks the dispatch
 worker; and for a resident execution target it stays pending while that agent's published
 binding predates those secrets, until an agent reload makes the plugin loadable there
 (specialists resolve fresh per delegation and need no such hold). A specialist target has a

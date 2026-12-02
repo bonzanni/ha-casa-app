@@ -217,28 +217,6 @@ def _delegations_on(role: str, bot_id: int) -> bool:
     return False
 
 
-def _jobs_on(role: str, bot_id: int) -> bool:
-    """A live or idle job started on the bot or posting there."""
-    import tools
-    registry = tools._engagement_registry
-    if registry is None:
-        return False
-    return any(rec.origin.get("_tg_bot") == bot_id
-               or (rec.delivery is not None and rec.delivery.bot_id == bot_id)
-               for rec in registry.active_and_idle())
-
-
-def _job_cards_on(role: str, bot_id: int) -> bool:
-    """An ended job whose keyboard post on the bot is not yet retired."""
-    import tools
-    registry = tools._engagement_registry
-    if registry is None:
-        return False
-    return any(addr.bot_id == bot_id
-               for rec in registry.records_with_ui_posts()
-               for addr, _kind in rec.ui_posts)
-
-
 def _scheduled_asks_on(role: str, bot_id: int) -> bool:
     """A scheduled question stored as posted through the bot."""
     import scheduled_asks
@@ -284,8 +262,6 @@ def _answering(role: str, bot_id: int) -> bool:
 #: (phrase, check, durable) in the order :func:`open_on_bot` names them
 _OPEN_KINDS: "tuple[tuple[str, Callable[[str, int], bool], bool], ...]" = (
     ("a delegated task", _delegations_on, True),
-    ("a background job", _jobs_on, True),
-    ("a job's card", _job_cards_on, True),
     ("a scheduled question", _scheduled_asks_on, True),
     ("a run card with Stop", _run_cards_on, True),
     ("a message held for it", _held_on, True),

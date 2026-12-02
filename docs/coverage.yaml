@@ -21,16 +21,10 @@
   doc: architecture/scheduled-asks.md
 - item: casa/rootfs/opt/casa/authz_grants.py
   doc: architecture/plugin-authorization.md
-- item: casa/rootfs/opt/casa/background_jobs.py
-  doc: architecture/background-jobs.md
-- item: casa/rootfs/opt/casa/job_owner_turn.py
-  doc: architecture/specialist-job-start.md
 - item: casa/rootfs/opt/casa/callback_owner.py
   doc: architecture/own-voice.md
 - item: casa/rootfs/opt/casa/chat_notes.py
   doc: architecture/own-voice.md
-- item: casa/rootfs/opt/casa/job_inbox.py
-  doc: architecture/background-job-message-journal.md
 - item: casa/rootfs/opt/casa/bus.py
   doc: architecture/concurrency-model.md
 - item: casa/rootfs/opt/casa/delivery_keys.py
@@ -125,14 +119,8 @@
   doc: architecture/plugin-continuations.md
 - item: casa/rootfs/opt/casa/plugin_stop.py
   doc: architecture/plugin-stop.md
-- item: casa/rootfs/opt/casa/drivers/in_casa_driver.py
-  doc: architecture/engagement-completion-gate.md
 - item: casa/rootfs/opt/casa/drivers/turn_progress.py
   doc: architecture/configurator.md
-- item: casa/rootfs/opt/casa/engagement_registry.py
-  doc: architecture/engagements.md
-- item: casa/rootfs/opt/casa/engagement_transcript_reaper.py
-  doc: architecture/engagement-transcript-reaping.md
 - item: casa/rootfs/opt/casa/specialist_session.py
   doc: architecture/scratchpad.md
 - item: casa/rootfs/opt/casa/stored_call_settler.py
@@ -399,8 +387,6 @@
   doc: reference/operator-options.md
 - item: option:enable_terminal
   doc: reference/operator-options.md
-- item: option:engagement_reap_days
-  doc: reference/operator-options.md
 - item: option:log_level
   doc: reference/operator-options.md
 - item: option:onepassword_default_vault
@@ -457,8 +443,6 @@
   doc: architecture/memory-tools.md
 - item: tool:callback_ack_revoke
   doc: architecture/callbacks.md
-- item: tool:cancel_engagement
-  doc: architecture/engagement-finalization.md
 - item: tool:cancel_voice_job
   doc: architecture/voice-delivery.md
 - item: tool:casa_reload
@@ -479,17 +463,9 @@
   doc: architecture/voice-delivery.md
 - item: tool:offer_own_chat
   doc: architecture/own-voice.md
-- item: tool:start_job
-  doc: architecture/background-jobs.md
-- item: tool:report_job_progress
-  doc: architecture/background-jobs.md
-- item: tool:ask_operator
-  doc: architecture/background-job-direct-chat.md
 - item: tool:correct_memory
   doc: architecture/memory-tools.md
 - item: tool:delegate_to_agent
-  doc: architecture/tool-outcomes.md
-- item: tool:emit_completion
   doc: architecture/tool-outcomes.md
 - item: tool:event_ack_revoke
   doc: architecture/plugin-events.md
@@ -539,8 +515,6 @@
   doc: architecture/plugin-mutation-tools.md
 - item: tool:plugin_update
   doc: architecture/plugin-mutation-tools.md
-- item: tool:query_engager
-  doc: architecture/memory-tools.md
 - item: tool:remove_plugin_env_reference
   doc: architecture/plugin-mutation-tools.md
 - item: tool:resident_persona_reset
@@ -666,7 +640,7 @@
 - item: casa/rootfs/opt/casa/claude_runtime.py
   doc: architecture/turn-loop.md
 - item: casa/rootfs/opt/casa/drivers/__init__.py
-  doc: architecture/engagements.md
+  doc: architecture/configurator.md
 - item: casa/rootfs/opt/casa/error_kinds.py
   doc: architecture/turn-faults.md
 - item: casa/rootfs/opt/casa/markdown_sections.py
@@ -750,8 +724,6 @@
 - item: env:CASA_VERSION
   doc: architecture/overview.md
 - item: env:ENABLE_TERMINAL
-  doc: reference/operator-options.md
-- item: env:ENGAGEMENT_REAP_DAYS
   doc: reference/operator-options.md
 - item: env:FRESHNESS_TELEGRAM_HOURS
   doc: architecture/memory-lifecycle.md

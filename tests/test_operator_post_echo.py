@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -147,10 +146,10 @@ def test_echo_lines_name_where():
 # --- recorded by the hook, keyed by the owner -----------------------------------
 
 @pytest.mark.asyncio
-async def test_a_proven_message_delivery_records_one_event_keyed_by_the_engagement(recorder, names, fresh_ledger):
+async def test_a_proven_message_delivery_records_one_event_keyed_by_its_owner(recorder, names, fresh_ledger):
     store, _ = _store()
     hook = rb.make_result_hook(_map(), client_id="c1", store=store)
-    _open(store, identity=_identity(engagement_id="eng-1"))
+    _open(store, identity=_identity(delegation_id="eng-1"))
     ref, _ = store.deposit(client_id="c1", slot=SLOT, value=BODY)
     out = await hook(_post(json.dumps({SLOT: ref})), "call-1", {})
     assert json.loads(_replacement(out))["casa_delivery"]["status"] == "delivered"
@@ -166,7 +165,7 @@ async def test_a_withheld_delivery_records_nothing(recorder, names, fresh_ledger
     recorder.outcome = DeliveryOutcome.NOT_DELIVERED
     store, _ = _store()
     hook = rb.make_result_hook(_map(), client_id="c1", store=store)
-    _open(store, identity=_identity(engagement_id="eng-1"))
+    _open(store, identity=_identity(delegation_id="eng-1"))
     ref, _ = store.deposit(client_id="c1", slot=SLOT, value=BODY)
     await hook(_post(json.dumps({SLOT: ref})), "call-1", {})
     assert fresh_ledger.drain("eng-1") == []
@@ -184,7 +183,7 @@ async def test_a_sync_delegations_identity_carries_the_delegation_id_as_advisory
     # advisory: takes no part in equality, so a reference minted on this turn
     # compares equal to the identity derived later without it
     assert identity == GrantIdentity(operator_id=100, chat_id=42, enforcement_role="finance",
-                                     artifact_id="5" * 64, engagement_id="", bot_id=BOT)
+                                     artifact_id="5" * 64, bot_id=BOT)
     with _Origin({**delegated, "_delegation_id": 7}):
         identity2, _ = resolve_grant_identity("finance", artifact_id="5" * 64)
     assert identity2.delegation_id == ""                     # only a string is one
@@ -242,28 +241,6 @@ async def test_a_sync_delegations_returned_text_carries_the_echo_after_the_answe
     assert payload["status"] == "ok"
     assert payload["text"] == "invoice drafted\n\nFinance posted to your chat (2 pages)." + "\n" + tools_mod.POST_ECHO_SILENCE_NOTE
     assert fresh_ledger.drain(payload["delegation_id"]) == []
-
-
-@pytest.mark.asyncio
-async def test_a_finished_engagements_notice_carries_the_echo_after_its_text(tmp_path, fresh_ledger):
-    from engagement_registry import EngagementRegistry
-    from tools import _finalize_engagement, init_tools
-    reg = EngagementRegistry(tombstone_path=str(tmp_path / "e.json"))
-    rec = await reg.create(
-        kind="specialist", role_or_type="finance", driver="in_casa",
-        task="t", origin={"role": "assistant", "channel": "telegram", "chat_id": 42})
-    bus = MagicMock()
-    bus.notify = AsyncMock()
-    init_tools(channel_manager=None, bus=bus, specialist_registry=MagicMock(),
-               mcp_registry=MagicMock(), trigger_registry=MagicMock(),
-               engagement_registry=reg)
-    fresh_ledger.record(rec.id, _event(pages=None, media_kind="document"))
-    await _finalize_engagement(rec, outcome="completed", text="all good",
-                               next_steps=[], driver=None)
-    assert bus.notify.await_count == 1
-    complete = bus.notify.await_args.args[0].content
-    assert complete.text == "all good\n\nFinance posted a document to your chat." + "\n" + tools_mod.POST_ECHO_SILENCE_NOTE
-    assert fresh_ledger.drain(rec.id) == []
 
 
 @pytest.mark.asyncio

@@ -483,78 +483,6 @@ async def test_alexs_conversation_turn_sends_media_in_its_own_chat_metered_per_t
 
 
 # ---------------------------------------------------------------------------
-# Site C and the scheduled refusal; the job's requester
-# ---------------------------------------------------------------------------
-
-def _host(role="finance", kind="specialist"):
-    import background_jobs as jobs
-    decl = jobs.JobDecl("ledger:classify", "ledger", "classify", "ledger:classify",
-                        "Classify entries", None)
-    return jobs.JobHost(kind, role, decl, SimpleNamespace(name="ledger"))
-
-
-async def test_a_job_whose_hosts_chat_is_not_open_is_refused_before_its_claim(world, monkeypatch):
-    import background_jobs as jobs
-    world.chats.state["finance"] = "not_open"
-    claims = []
-    monkeypatch.setattr(jobs, "claim_job_start", lambda *a: claims.append(a))
-    res = json.loads((await tools._start_job_on_host(
-        _host(), "classify", "", _ellen_turn()))["content"][0]["text"])
-    assert res["status"] == "error" and res["kind"] == "own_chat_not_open"
-    assert "isn't set up yet" in res["message"]
-    assert claims == []
-
-
-async def test_a_scheduled_job_before_its_chat_exists_posts_nothing_in_ellens_chat(
-        world, monkeypatch, caplog):
-    import authz_grants
-    import background_jobs as jobs
-    world.chats.state["finance"] = "no_bot"
-    monkeypatch.setattr(jobs, "find_job_host", lambda name, caller, roles: _host())
-    monkeypatch.setattr(authz_grants, "_live_operator_identity", lambda: (OPERATOR, OPERATOR))
-    launched = []
-    monkeypatch.setattr(tools, "_launch_interactive_engagement",
-                        AsyncMock(side_effect=lambda *a, **k: launched.append(a)))
-    trig = SimpleNamespace(job="ledger:classify", name="nightly", channel="telegram",
-                           type="cron", task="classify", context="")
-    with caplog.at_level("INFO", logger="tools"):
-        await tools.start_scheduled_job("assistant", trig)
-    assert launched == []
-    assert world.casa.calls == [] and world.alex.sent == []
-    assert any("own_chat_not_open" in r.getMessage() for r in caplog.records)
-
-
-@pytest.mark.parametrize("origin,requester", [
-    (_ellen_turn(), Requester("assistant", {"_tg_bot": CASA_BOT})),
-    (_alex_conversation_turn(), Requester("finance", {"_tg_bot": FINANCE_BOT})),
-])
-async def test_each_job_completes_to_the_agent_whose_turn_started_it(
-        world, monkeypatch, origin, requester):
-    """A job Ellen started reports to Ellen and leaves Alex a note; one Alex's
-    own conversation started reports to Alex and leaves none. Both post in
-    Alex's chat."""
-    import background_jobs as jobs
-    births = []
-
-    async def launch(*a, task_birth=None, **k):
-        births.append(task_birth)
-        return tools._result({"status": "pending", "engagement_id": "e1"})
-
-    monkeypatch.setattr(tools, "_launch_interactive_engagement", launch)
-    monkeypatch.setattr(jobs, "claim_job_start", lambda *a: None)
-    monkeypatch.setattr(jobs, "release_job_start", lambda *a: None)
-    await tools._start_job_on_host(_host(), "classify", "", dict(origin))
-    (birth,) = births
-    assert (birth.executor, birth.requester, birth.delivery) == ("finance", requester, ALEX_CHAT)
-    rec = SimpleNamespace(id="e1", task="classify", executor=birth.executor,
-                          requester=birth.requester, delivery=birth.delivery,
-                          role_or_type="finance")
-    tools._note_task(tools._record_birth(rec), "started your job", "it finished")
-    notes = chat_notes.drain(FINANCE_BOT, OPERATOR)
-    assert len(notes) == (1 if requester.role == "assistant" else 0)
-
-
-# ---------------------------------------------------------------------------
 # The lane and the fault
 # ---------------------------------------------------------------------------
 
@@ -1192,7 +1120,6 @@ async def test_a_run_under_another_id_inside_the_task_is_not_told_so(world):
     await _delegate("sync")
     assert "answer_shown:" in nested["outer"]
     assert "answer_shown:" not in nested["inner"]
-
 
 
 # ---------------------------------------------------------------------------

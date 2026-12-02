@@ -4,14 +4,8 @@
    `/config/agents/*/delegates.yaml`, and across `/config/specialists/*/delegates.yaml` for
    other specialists' lists) and note them — READ ONLY for now: an uninstall does NOT
    auto-unwire delegates, but nothing may be edited before the uninstall has committed (a
-   declined warning or a cancelled erase question in step 2 must leave everything as it was).
-2. `specialist_uninstall(slug=...)`.
-   If `ok: false, kind: "open_conversations_unconfirmed"`: nothing was removed (a pending
-   erase-data question, if any, was withdrawn). Relay the result's `warning` to the operator
-   VERBATIM and ask whether to go ahead. Only on a yes, repeat the call with the SAME `erase_data`
-   choice plus `acknowledged_conversations` set to the ids the result lists, and keep passing
-   those ids on every later call of this uninstall (an Erase continuation and the finishing call
-   too). On a no, stop — nothing was removed, and a declined warning voids those ids. This cascades: any plugin registry entry the slug's
+   cancelled erase question in step 2 must leave everything as it was).
+2. `specialist_uninstall(slug=...)`. This cascades: any plugin registry entry the slug's
    install/upgrade OWNS (registry name `<slug>.<name>`) is removed automatically as part of this
    ONE call — never `plugin_remove` it yourself (it refuses an owned entry with `kind:
    "owned_by_specialist"` anyway). An OPERATOR-installed plugin that merely TARGETS the slug (its
@@ -24,10 +18,6 @@
    `specialist_uninstall(slug=..., erase_data=...)` in place of `plugin_remove`.
    The specialist is uninstalled only when every bundled eraser reported its
    erasure complete; relay each report in `erase_reports` verbatim.
-   When it succeeds, Casa has tried to close every conversation of the specialist still open: relay
-   `closed_conversations` (name any flagged `opened_after_confirmation` — opened after the operator
-   confirmed), and if `conversations_still_open` is present, tell the operator those could not be
-   closed and are still open.
 3. Only now, unwire the delegate references step 1 found by applying ONLY the edit step of
    `recipes/delegate/unwire.md` (do NOT run its commit or answer — steps 5–6 below
    do that once). Remove it from every other specialist's list step 1 found too, with
@@ -64,7 +54,7 @@ model).
 
 ## Common mistakes
 
-- Unwiring delegates BEFORE the uninstall has committed — a declined warning or a cancelled
+- Unwiring delegates BEFORE the uninstall has committed — a cancelled
   erase question would leave `delegates.yaml` edited for a specialist that is still installed.
   Unwire right after the uninstall succeeds (step 3), before the commit;
   skipping it leaves a stale `delegates.yaml` entry that fails to resolve on the next delegation.

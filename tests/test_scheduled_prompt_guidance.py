@@ -408,16 +408,6 @@ WRITES_TO_A_CHAT_ELSEWHERE = {
     "tools.py::wipe_memory":
         "posts a confirmation keyboard to the operator's DM and is refused "
         "unless the turn is a direct DM or button turn; it has no scheduled arm",
-    "tools.py::emit_completion":
-        "posts an engagement's completion summary to that engagement's topic; "
-        "its caller is the engaged executor or specialist, not a scheduled turn",
-    "tools.py::ask_operator":
-        "posts a background job's question to the operator's DM under the job's "
-        "specialist; its caller is the specialist running the job, not a "
-        "scheduled turn",
-    "tools.py::cancel_engagement":
-        "closes an engagement's topic and notifies the engager; that notice is "
-        "Casa's, not the calling turn's message",
     "tools.py::consent_reprompt":
         "re-posts Casa's own consent keyboards to the operator's DM; none of "
         "them is the calling turn's message",
@@ -491,7 +481,6 @@ CONDITIONAL_DELIVERY_EXAMPLES = {
 # notice) — so membership here is not a claim that a tool writes nothing.
 NOT_A_DELIVERY = {
     "scratchpad.py::_scratchpad",  # the conversation's own pad: it posts nothing to any chat
-    "tools.py::report_job_progress",  # saves a job's note on its record; it posts nothing
     "tools.py::ack_event",
     "tools.py::callback_ack_revoke",
     "memory_tools.py::browse_memory_day",
@@ -528,7 +517,6 @@ NOT_A_DELIVERY = {
     "tools.py::plugin_status",
     "tools.py::plugin_unassign",
     "tools.py::plugin_update",
-    "tools.py::query_engager",
     "tools.py::refresh_contacts",
     "tools.py::remove_plugin_env_reference",
     "tools.py::resident_persona_reset",
@@ -544,7 +532,6 @@ NOT_A_DELIVERY = {
     "tools.py::specialist_set_delegates",
     "tools.py::specialist_uninstall",
     "tools.py::specialist_upgrade",
-    "tools.py::start_job",
     "tools.py::trigger_ack_revoke",
     "tools.py::verify_plugin_secrets",
     "vault_tools.py::vault_drop_off",

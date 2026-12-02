@@ -62,17 +62,6 @@ single best-effort acknowledgement; failures answering are themselves absorbed.
 **Posting a keyboard fails.** The request is unregistered and its waiter resolves with a
 delivery-failure outcome rather than hanging.
 
-**A message to a job is not accepted.** A reply into a job or a tap the job does not accept —
-its record is terminal, its journal could not be written, Casa is stopping — draws one bounded
-"didn't get through, could you send it again" notice in reply to the message, and goes no further; a message
-the job accepted and never read is told once when the job ends
-([`engagement-inbound-disclosure.md`](engagement-inbound-disclosure.md), INV-ENG-029).
-
-**A job's session ends in the middle of a turn.** No Telegram path waits on the session, so
-nothing at the edge sees it: the driver resumes the session once and redelivers what the
-transcript lacks, and a failed resume ends the job `error`
-([`background-job-session.md`](background-job-session.md), INV-BGJOB-018).
-
 ## Extension points
 
 **A new refused input** is added here with its edge and its outcome; a new transport or

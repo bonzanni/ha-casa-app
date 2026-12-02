@@ -43,7 +43,7 @@ LABEL = "Finance"
 
 def _identity(**over) -> GrantIdentity:
     base = dict(operator_id=42, chat_id=42, enforcement_role="finance",
-                artifact_id=ARTIFACT, engagement_id="", delegation_id="d-1", bot_id=BOT)
+                artifact_id=ARTIFACT, delegation_id="d-1", bot_id=BOT)
     base.update(over)
     # the call posts where its identity's delivery says: the chat it runs in
     base.setdefault("delivery", TgAddress(base["bot_id"], base["chat_id"]))

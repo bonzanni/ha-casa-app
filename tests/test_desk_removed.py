@@ -1,8 +1,8 @@
 """The specialist desk is gone, and what it carried still holds.
 
 - Casa's notes for a chat's agent are kept per bot and chat: each producer of
-  a note — the Stop line, a refused tap, a scheduled job that did not start,
-  and a task run for someone else — leaves exactly one note for the agent of
+  a note — the Stop line, a refused tap and a task run for someone else —
+  leaves exactly one note for the agent of
   the chat on the bot it was made on, read once by that agent's next turn,
   and none for the agent of the same chat id on another bot.
 - The code root names none of the desk's pieces.
@@ -56,21 +56,6 @@ async def _tap_refusal(monkeypatch):
               "bot_id": A, "chat_id": CHAT})
 
 
-async def _scheduled_job_not_started(monkeypatch):
-    import authz_grants
-    import background_jobs
-    import tools as tools_mod
-
-    async def deliver_casa_notice(chat_id, text):
-        return True
-    monkeypatch.setattr(tools_mod, "_agent_role_map", {}, raising=False)
-    monkeypatch.setattr(background_jobs, "find_job_host", lambda *a, **k: None)
-    monkeypatch.setattr(authz_grants, "_live_operator_identity", lambda: (CHAT, CHAT))
-    monkeypatch.setattr(tools_mod, "_casa_endpoint", lambda: NS(
-        bot_id=A, has_bot_id=True, deliver_casa_notice=deliver_casa_notice))
-    await tools_mod.start_scheduled_job("assistant", NS(job="reconcile", name="nightly"))
-
-
 async def _task_note(monkeypatch):
     import tools as tools_mod
     from channels.tg_address import TgAddress
@@ -85,7 +70,6 @@ async def _task_note(monkeypatch):
 PRODUCERS = {
     "Stop line": _stop_line,
     "refused tap": _tap_refusal,
-    "scheduled job did not start": _scheduled_job_not_started,
     "task note": _task_note,
 }
 

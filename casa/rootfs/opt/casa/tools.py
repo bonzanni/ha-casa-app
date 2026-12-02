@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import functools
-import enum
 import importlib
 import json
 import logging
@@ -30,8 +29,6 @@ from system_requirements.manifest import (
     add_plugin_entry as add_manifest, remove_plugin_entry as remove_manifest,
     read_manifest as read_sysreq_manifest, retire_stale_bin,
 )
-import background_jobs
-import job_owner_turn
 import plugin_registry
 import plugin_store
 import tool_descriptions
@@ -97,7 +94,7 @@ from output_boundary import (
     ApprovalCut, IntentKind, ReadBeforeDescribe, TurnScope,
     UnadmittedText, casa_text, resolve_scope,
 )
-from config import current_resident_model, effort_for, resolve_model
+from config import effort_for
 from claude_runtime import (
     with_system_prompt_file,
     CLAUDE_CLI_PATH,
@@ -105,14 +102,12 @@ from claude_runtime import (
     builtin_tools,
     cli_session_settings,
     ephemeral_extra_args,
-    ephemeral_setting_sources,
     main_session_disallowed,
     main_session_settings,
     with_cross_session_tools_denied,
 )
 from media_policies import MEDIA_POLICIES
 import plugin_outbox
-import scratchpad
 import specialist_session
 from error_kinds import (
     ApiErrorTurn, ErrorKind, _classify_error, api_error_kind,
@@ -122,9 +117,7 @@ from mcp_registry import McpServerRegistry
 import sdk_logging
 import specialist_limits
 from tokens import extract_usage
-from engagement_registry import TerminalPreconditionFailed, EngagementRecord, EngagementRegistry
 from specialist_registry import (
-    CLOSING_MARKER,
     DelegationComplete,
     DelegationRecord,
     SpecialistRegistry,
@@ -155,7 +148,6 @@ _specialist_registry: SpecialistRegistry | None = None
 _mcp_registry: McpServerRegistry | None = None
 _agent_role_map: dict[str, "AgentConfig"] = {}  # merged residents + specialists
 _trigger_registry: "TriggerRegistry | None" = None
-_engagement_registry: EngagementRegistry | None = None
 _agent_registry = None  # AgentRegistry | None
 _runtime = None  # CasaRuntime | None — set by init_tools(runtime=...)
 # Task 6 (spec §4.6): specialist concurrency cap + per-role telemetry. Both
@@ -163,14 +155,7 @@ _runtime = None  # CasaRuntime | None — set by init_tools(runtime=...)
 # them — including every pre-Task-6 test — keep the old unbounded behaviour.
 _specialist_limiter: "specialist_limits.SpecialistLimiter | None" = None
 _specialist_telemetry: "specialist_limits.SpecialistTelemetry | None" = None
-# #283: the agent-spawn occupancy limiter (shared with EngagementRegistry,
-# which restores boot debt into it). None = cap feature off (tests, legacy
-# construction sites) — every check degrades to a no-op.
-_agent_spawn_limiter: "specialist_limits.AgentSpawnLimiter | None" = None
 _voice_job_route_cap = 5
-engagement_var: ContextVar[EngagementRecord | None] = ContextVar(
-    "engagement_var", default=None,
-)
 
 
 def _transport() -> Any:
@@ -230,11 +215,9 @@ def init_tools(
     agent_role_map: dict | None = None,
     agent_registry=None,
     trigger_registry=None,
-    engagement_registry=None,
     runtime=None,                         # NEW — Task C.1
     specialist_limiter=None,              # Task 6 (spec §4.6)
     specialist_telemetry=None,            # Task 6 (spec §4.6)
-    agent_spawn_limiter=None,             # #283 — occupancy-debt spawn cap
     voice_job_route_cap: int = 5,
 ) -> None:
     """Initialize module-level references used by tool implementations.
@@ -265,9 +248,8 @@ def init_tools(
     """
     global _channel_manager, _bus, _specialist_registry, _mcp_registry, \
         _agent_role_map, _agent_registry, _trigger_registry, \
-        _engagement_registry, _runtime, \
+        _runtime, \
         _specialist_limiter, _specialist_telemetry, \
-        _agent_spawn_limiter, \
         _voice_job_route_cap  # noqa: PLW0603
     if (isinstance(voice_job_route_cap, bool)
             or not isinstance(voice_job_route_cap, int)
@@ -280,15 +262,9 @@ def init_tools(
     _agent_role_map = dict(agent_role_map or {})
     _agent_registry = agent_registry
     _trigger_registry = trigger_registry
-    _engagement_registry = engagement_registry
-    # #1049: an ended engagement retires its unanswered authorization challenges.
-    if engagement_registry is not None and hasattr(
-            engagement_registry, "set_terminal_observer"):
-        engagement_registry.set_terminal_observer(_on_engagement_terminal)
     _runtime = runtime
     _specialist_limiter = specialist_limiter
     _specialist_telemetry = specialist_telemetry
-    _agent_spawn_limiter = agent_spawn_limiter
     _voice_job_route_cap = voice_job_route_cap
 
 
@@ -485,21 +461,11 @@ async def send_message(args: dict) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# stop_work — the operator's agent stops work that runs by itself: his background
-# jobs, and a specialist's browsing
+# stop_work — the operator's agent stops work a specialist carries on by itself
+# (browsing)
 # ---------------------------------------------------------------------------
 
 STOP_WORK_ONLY_OPERATOR = "Only the person's own message can stop work."
-#: the ref ``stop_work`` lists a background job under: ``job:<engagement id>``
-JOB_REF_PREFIX = "job:"
-_JOB_ALREADY_ENDED = "It had already ended."
-#: a job stop_work ended: its first line is the outcome (the job log's end line); the rest
-#: tells the end's narration that he has already been told
-STOP_WORK_CANCEL_TEXT = (
-    "Cancelled by the operator.\n"
-    "(Casa: he asked for this stop himself and was told it stopped. If he asked in this "
-    "chat, what was said is enough: add nothing more, <silent/> is fine.)")
-_JOB_NOT_STOPPED = "The job could not be stopped just now — try again."
 _STOP_WORK_RESULTS = {
     "stopped": ("Stopped: {task}. Tell the person in one plain line what stopped, in his "
                 "words, and nothing about how you found it."),
@@ -513,62 +479,20 @@ _STOP_WORK_RESULTS = {
 _STOP_WORK_RESULTS["in_flight"] = _STOP_WORK_RESULTS["already_stopped"]
 
 
-def _his_live_jobs(operator_id: int) -> list:
-    """The live background jobs of *operator_id*: a job record that is active or idle
-    and whose origin names him, whoever started it — he, a schedule or an agent. Another
-    engagement of his is not a job and not listed here."""
-    from provenance import strict_positive_id
-    if _engagement_registry is None:
-        return []
-    return [rec for rec in _engagement_registry.active_and_idle()
-            if isinstance((rec.origin or {}).get("job"), dict)
-            and strict_positive_id((rec.origin or {}).get("user_id")) == operator_id]
-
-
-async def _stop_his_job(engagement_id: str, operator_id: int) -> dict:
-    """Stop his live job *engagement_id* through the cancel funnel, as its Cancel button
-    does; one that is not among his live jobs had already ended. A funnel that raises is
-    logged, as the Cancel button's is, and answered by what the record then shows."""
-    import agent as agent_mod
-    from channels.telegram import TelegramChannel
-    rec = next((r for r in _his_live_jobs(operator_id) if r.id == engagement_id), None)
-    if rec is None:
-        return _text_result(_JOB_ALREADY_ENDED)
-    stopped = _text_result(f"Stopped «{TelegramChannel._job_title(rec)}».")
-    try:
-        fin = await _finalize_engagement(
-            rec, outcome="cancelled", text=STOP_WORK_CANCEL_TEXT, next_steps=[],
-            driver=getattr(agent_mod, "active_engagement_driver", None))
-    except Exception:  # noqa: BLE001 — answered from the record below
-        logger.warning("stop_work: job cancel failed for %s", engagement_id[:8],
-                       exc_info=True)
-        latest = _engagement_registry.get(engagement_id)
-        status = getattr(latest, "status", None)
-        if status in ("active", "idle"):
-            return _text_result(_JOB_NOT_STOPPED, is_error=True)
-        return stopped if status == "cancelled" else _text_result(_JOB_ALREADY_ENDED)
-    if fin is FinalizeResult.ALREADY_TERMINAL:
-        return _text_result(_JOB_ALREADY_ENDED)
-    if not fin:
-        return _text_result(_JOB_NOT_STOPPED, is_error=True)
-    return stopped
-
-
 @tool(
     "stop_work",
-    "Stop work that runs by itself: a background job, or a specialist's browsing. Without "
-    "ref: what is running, each with its ref. With a ref from that list: stops it at once. "
-    "Use it yourself whenever the person asks to stop or cancel such work; never delegate a "
-    "stop. Unless you must ask him which one, write nothing to the person between the two "
-    "calls.",
+    "Stop work a specialist carries on by itself, such as browsing. Without ref: what is "
+    "running, each with its ref. With a ref from that list: stops it at once. Use it "
+    "yourself whenever the person asks to stop or cancel such work; never delegate a stop. "
+    "Unless you must ask him which one, write nothing to the person between the two calls.",
     {"type": "object", "properties": {"ref": {"type": "string"}}, "required": []},
 )
 async def stop_work(args: dict) -> dict:
     """The direct stop of work that runs by itself: no model turn, no specialist turn — a
-    browsing request through its plugin's stop tool (``plugin_stop``), a background job the
-    operator started through the cancel funnel. Only on the operator's own live turn — the
-    spawn cap's ``_is_agent_context`` False and the sender the operator as configured now;
-    voice, narration, scheduled and delegated turns are refused."""
+    browsing request through its plugin's stop tool (``plugin_stop``). Only on the
+    operator's own live turn — the spawn cap's ``_is_agent_context`` False and the sender
+    the operator as configured now; voice, narration, scheduled and delegated turns are
+    refused."""
     import plugin_stop
     from operator_calls import is_configured_operator
 
@@ -612,15 +536,8 @@ async def stop_work(args: dict) -> dict:
                     continue            # not his, or not this agent's to see
                 tasks = "; ".join(t for t in (r.get("tasks") or []) if isinstance(t, str))
                 lines.append(f"- {r.get('ref')}: {name} — {tasks} ({r.get('state')})")
-        from channels.telegram import TelegramChannel
-        for rec in _his_live_jobs(operator_id):
-            lines.append(f"- {JOB_REF_PREFIX}{rec.id}: "
-                         f"{_display_name_for_role(rec.role_or_type)} — "
-                         f"{TelegramChannel._job_title(rec)} (running)")
         return _text_result("\n".join(lines) if lines else "Nothing is running.")
     ref = ref.strip()
-    if ref.startswith(JOB_REF_PREFIX):
-        return await _stop_his_job(ref[len(JOB_REF_PREFIX):], operator_id)
     if not ref.startswith(plugin_stop.REF_PREFIX) or len(ref) > plugin_stop.REF_MAX:
         return _text_result("Error: that is not a ref from the list; call stop_work without "
                             "ref to see what is running.", is_error=True)
@@ -1035,7 +952,7 @@ OWN_CHAT_ECHO_NOTE = (
 def _with_post_echo(text: str, owner: str, *, shown_in: str = "",
                     answer_noted: bool = False, events: "list | None" = None) -> str:
     """S3 §6: append the body-free echo of every post a plugin proved under
-    *owner* (a delegation id or an engagement id) to *text* — Casa's own
+    *owner* (a delegation id) to *text* — Casa's own
     lines after the delegate's answer, drained atomically so a post is
     echoed once. The text is returned unchanged when nothing was posted.
     *shown_in*, the name of the delegate whose own chat the posts went to,
@@ -1324,8 +1241,8 @@ async def _classify_send(ch, content, kind, filename, origin, caption, post=None
 # #541 (design r3-r4): mechanical outbound quota for send_media in
 # SPECIALIST context — a consented bundle may hold the grant, but role
 # content cannot buy an unbounded outbound Telegram channel (max_turns has
-# no schema maximum). Lifetime budget per context, keyed by engagement id
-# (interactive) or the server-stamped ``_delegation_id`` (ephemeral); a
+# no schema maximum). Lifetime budget per context, keyed by the
+# server-stamped ``_delegation_id``; a
 # specialist-classified call with NO key is refused, never unmetered (r3,
 # both reviewers). In-memory by design (quota, not authorization — a
 # restart refilling it is acceptable); the key map is FIFO-bounded so it
@@ -1346,13 +1263,6 @@ _MEDIA_SEND_DEBITS_MAX_KEYS: int = 512
 # exact signature in ~30 test doubles.
 _delegation_quota_key: ContextVar[str] = ContextVar(
     "_delegation_quota_key", default="")
-
-# S7a (INV-BGJOB-008): set ONLY around the one ``_prelaunch`` call of a
-# specialist's start of its own job (``_launch_interactive_engagement``), so
-# that call skips the two gates a self-start has no use for — the delegation
-# ACL (no other agent is targeted) and the depth cap. Reset before any task is
-# created, so nothing the launch spawns inherits it.
-_self_host_prelaunch: ContextVar[bool] = ContextVar("_self_host_prelaunch", default=False)
 
 # S5 §5.2: the ``PinnedRun`` of a stored-call tap, set by
 # ``stored_call_settler.handle_tap`` around its create_task of the delegated
@@ -1395,15 +1305,12 @@ _bounded_tree: ContextVar["Any | None"] = ContextVar("_bounded_tree", default=No
 _REAPS: set = set()
 
 
-def _media_delivery(eng, origin: dict) -> "tuple[str, bool, TgAddress | None]":
-    """``(executor, is_task, delivery)`` of a ``send_media`` call. A bound
-    engagement is a job: its record's delivery. Otherwise the origin's task
-    delivery, stamped by the task's launcher — and a delegated turn that
-    carries none is a task with no delivery. A turn of the agent that is
-    its own executor, with no task stamp, is no task."""
+def _media_delivery(origin: dict) -> "tuple[str, bool, TgAddress | None]":
+    """``(executor, is_task, delivery)`` of a ``send_media`` call: the
+    origin's task delivery, stamped by the task's launcher — and a delegated
+    turn that carries none is a task with no delivery. A turn of the agent
+    that is its own executor, with no task stamp, is no task."""
     from provenance import task_delivery
-    if eng is not None:
-        return str(getattr(eng, "role_or_type", "") or ""), True, getattr(eng, "delivery", None)
     executor = str(origin.get("execution_role") or origin.get("role") or "")
     is_task, delivery = task_delivery(origin)
     if is_task or executor != str(origin.get("role") or ""):
@@ -1411,15 +1318,14 @@ def _media_delivery(eng, origin: dict) -> "tuple[str, bool, TgAddress | None]":
     return executor, False, None
 
 
-def _media_post(eng, origin: dict, executor: str) -> Any:
+def _media_post(origin: dict, executor: str) -> Any:
     """The post record a ``send_media`` file is filed under: the sending
-    agent's, owned by the task the call runs in — its job (the bound
-    engagement) or its delegation (the run's ``_delegation_id``) — so a reply
-    to the file reaches that task. A turn of no task owns nothing."""
+    agent's, owned by the task the call runs in — its delegation (the run's
+    ``_delegation_id``) — so a reply to the file reaches that task. A turn of
+    no task owns nothing."""
     import result_broker as rb
     from provenance import strict_positive_id
-    owner = (str(getattr(eng, "id", "") or "") if eng is not None
-             else str(origin.get("_delegation_id") or ""))
+    owner = str(origin.get("_delegation_id") or "")
     return rb.PostRecord(
         role=executor, operator_id=strict_positive_id(origin.get("user_id")) or 0,
         plugin="", slot="media", tool_use_id=uuid.uuid4().hex, owner=owner,
@@ -1443,18 +1349,14 @@ def _closed_own_chat(executor: str, origin: dict) -> Any:
     return own_voice.require_open_chat(executor, label=_display_name_for_role(executor))
 
 
-def _debit_specialist_media_send(eng, origin: dict) -> "dict | None":
+def _debit_specialist_media_send(origin: dict) -> "dict | None":
     """Synchronous specialist-context debit for one send_media attempt.
 
     Returns the refusal payload, or None when the call may proceed
     (non-specialist contexts pass untouched). No await between the check
     and the charge — parallel calls cannot overrun the budget (r3 Sol).
     """
-    if eng is not None:
-        if getattr(eng, "kind", "") != "specialist":
-            return None  # executor engagements are image-owned, unmetered
-        key = f"eng:{eng.id}"
-    elif int((origin or {}).get("delegation_depth", 0) or 0) <= 0:
+    if int((origin or {}).get("delegation_depth", 0) or 0) <= 0:
         # A direct turn: the resident's own is unmetered; a specialist's
         # own conversation turn is that specialist's context, metered per
         # turn (its correlation id), as a delegated turn is per delegation.
@@ -1517,8 +1419,8 @@ def _scheduled_operator_target(origin: dict) -> "tuple[int, int] | None":
       context. Eligibility is never inferred from ``message_type`` because the
       authenticated webhook route dispatches ``MessageType.SCHEDULED`` too;
     * the telegram channel — the only one with an operator DM;
-    * genuinely DIRECT execution: no engagement bound, and the executing role
-      is the origin's own role. A delegated specialist inherits the whole parent
+    * genuinely DIRECT execution: the executing role is the origin's own
+      role. A delegated specialist inherits the whole parent
       origin, marker included, and must not inherit the delivery target with it;
     * a configured operator. ``operator_user_id()`` is the single home of that
       rule and already fails closed (empty, group, non-numeric, non-operator ⇒
@@ -1543,8 +1445,6 @@ def _scheduled_operator_target(origin: dict) -> "tuple[int, int] | None":
     if origin.get("_scheduled_delivery") is not True:
         return None
     if origin.get("channel") != "telegram":
-        return None
-    if engagement_var.get(None) is not None:
         return None
     role = origin.get("role")
     if not role or origin.get("execution_role") != role:
@@ -1596,17 +1496,9 @@ async def send_media(args: dict) -> dict:
             return _result({"status": "error", "kind_error": "invalid_arguments",
                             "message": "filename must be a string"})
 
-        # 1. Resolve target chat — NO default fallback. Active engagement first
-        #    (HTTP engagement handlers bind engagement_var, not origin_var); a
-        #    delegated specialist turn carries the origin via origin_var.
-        eng = engagement_var.get(None)
-        # #369: a live status re-check — media produced by a
-        # terminal (or torn-down) engagement must not still reach the origin
-        # chat through a call that raced the transition.
-        if eng is not None and getattr(eng, "status", "") != "active":
-            return _result({"status": "error", "kind_error": "not_active",
-                            "message": "engagement is not active"})
-        origin = dict(eng.origin) if eng is not None else _snapshot_origin()
+        # 1. Resolve target chat — NO default fallback. A delegated
+        #    specialist turn carries the origin via origin_var.
+        origin = _snapshot_origin()
         if not origin:
             return _result({"status": "error", "kind_error": "no_origin",
                             "message": "no turn origin"})
@@ -1615,7 +1507,7 @@ async def send_media(args: dict) -> dict:
         # with no delivery posts nothing, even if its executor's chat has
         # opened since. A turn that is no task (the resident's own, an
         # agent's own conversation) delivers in its own chat.
-        executor, is_task, delivery = _media_delivery(eng, origin)
+        executor, is_task, delivery = _media_delivery(origin)
         if is_task:
             if delivery is None:
                 refusal = _surface_refusal(executor)
@@ -1662,7 +1554,7 @@ async def send_media(args: dict) -> dict:
         # #541: specialist-context outbound quota — synchronous debit AFTER
         # target validation (bogus arguments never burn budget) and BEFORE
         # any claim/delivery await. Attempts count; no refunds.
-        _quota_refusal = _debit_specialist_media_send(eng, origin)
+        _quota_refusal = _debit_specialist_media_send(origin)
         if _quota_refusal is not None:
             return _result(_quota_refusal)
 
@@ -1678,7 +1570,7 @@ async def send_media(args: dict) -> dict:
                             "message": "channel not registered"})
         if caption is not None:
             # #1038: the caption is model text — admitted under this emission's
-            # scope (engagement or turn), the line at its head. The existing
+            # scope, the line at its head. The existing
             # cap falls on the model's BODY, never on the line: a line cut by
             # the cap under a result that reports it whole is a false record
             # (plan round 2, Astra). A slice of an Admitted is a plain str, so
@@ -1702,8 +1594,8 @@ async def send_media(args: dict) -> dict:
                            if _scope is not None else None)
 
         # Containment stage 2 (Task 11): which outbox to claim from is
-        # derived from the AUTHENTICATED engagement record (bound via
-        # `engagement_var`, never from the caller-submitted `path`) — see
+        # derived from the turn's own context, never from the
+        # caller-submitted `path` — see
         # outbox_for_current_context, which the result broker's operator_file
         # delivery (S3) shares so the two claims cannot drift.
         outbox = outbox_for_current_context()
@@ -1739,7 +1631,7 @@ async def send_media(args: dict) -> dict:
                     content = await asyncio.to_thread(outbox.capture, claim, kind)
                     payload = await _classify_send(
                         ch, content, kind, filename, origin, caption,
-                        post=_media_post(eng, origin, executor))
+                        post=_media_post(origin, executor))
                     # #1079: confirmed at the channel's normal return (its
                     # failure contract is to raise) — before claim cleanup,
                     # whose failure says nothing about what was delivered.
@@ -2069,7 +1961,7 @@ async def ask_user(args: dict) -> dict:
     # #573: a resident's own scheduled telegram turn may ask too. Its origin
     # carries a session LABEL where a chat id would be, so it fails the DM gate
     # by construction; admission comes from the SAME fail-closed #485 helper
-    # `send_media` uses (Casa-stamped marker + telegram + no engagement +
+    # `send_media` uses (Casa-stamped marker + telegram +
     # execution_role == role + a configured operator), never from an inference.
     _scheduled_target = (
         _scheduled_operator_target(origin)
@@ -2300,7 +2192,7 @@ async def ask_user(args: dict) -> dict:
 )
 async def wipe_memory(args: dict) -> dict:
     """The agent door. Code-enforced gates, in order: a direct genuine
-    operator-DM turn (never a delegated/engagement/scheduled context), a
+    operator-DM turn (never a delegated or scheduled context), a
     configured operator identity (empty ⇒ NOBODY is operator ⇒ refused for
     everyone), and the operator-bound broker claim (#469 — only the configured
     operator's tap can commit). On Approve the broker's finish hook — outside
@@ -2317,11 +2209,6 @@ async def wipe_memory(args: dict) -> dict:
                 "wipe_memory requires a direct, genuine inbound-DM turn "
                 f"(got transport={prov.transport!r} execution={prov.execution!r})"
             ),
-        })
-    if engagement_var.get(None) is not None:
-        return _result({
-            "status": "error", "kind": "forbidden",
-            "message": "wipe_memory is not available from an engagement",
         })
 
     from memory import maintenance as memory_maintenance
@@ -2468,15 +2355,6 @@ _SYNC_WAIT_TIMEOUT_S: float = 60.0
 # a resident; depth>=1 is a delegated turn. Cap at 1 to prevent chains.
 _MAX_DELEGATION_DEPTH: int = 1
 
-# #283: global cap on concurrently LIVE (active|idle) engagements created
-# from AGENT context (a bound engagement turn, a delegated turn, or any turn
-# not positively marked as live-operator ingress). Enforced via the
-# occupancy-debt AgentSpawnLimiter wired by init_tools — reservation
-# acquired before any external side effect, transferred to the record at
-# create(), released only by terminal transitions. Code-owned constant: no
-# loadable artifact can raise it.
-_AGENT_SPAWN_CAP: int = 3
-
 # #324: cap on the `previous_result` slice of the continue_voice_job
 # internal envelope (which is exempt from the caller-facing context bound —
 # see _prelaunch's `internal_context`). Stored results have no size
@@ -2510,13 +2388,11 @@ def _snapshot_origin() -> dict:
 
 
 def _current_scope(origin: "dict | None" = None) -> "TurnScope | None":
-    """#1038: the scope this emission commits under. Resolution order (design
-    §3.4): a bound engagement → its scope, minted from the record (so a resumed
-    engagement keeps sending); else the turn's own scope off *origin* — the
-    handler's ENTRY snapshot, never a fresh read of the holder, which the next
-    turn on a pooled client rewrites in place while this handler is mid-await
-    (INV-OUT-004); else ``None`` — and a caller that gets ``None`` refuses, so
-    the absence is loud. Never a permissive default."""
+    """#1038: the scope this emission commits under: the turn's own scope off
+    *origin* — the handler's ENTRY snapshot, never a fresh read of the holder,
+    which the next turn on a pooled client rewrites in place while this
+    handler is mid-await (INV-OUT-004); else ``None`` — and a caller that gets
+    ``None`` refuses, so the absence is loud. Never a permissive default."""
     from output_boundary import resolve_scope
     return resolve_scope(origin if origin is not None else _snapshot_origin())
 
@@ -2545,120 +2421,38 @@ def _launch_note(origin: dict, text: str) -> "tuple[dict, str]":
 
 
 def _origin_clearance_markers(origin: dict) -> tuple[str | None, str | None]:
-    """The ``(route, clearance)`` pair an access-control decision must use.
-
-    #336 (Terra, review r2): an engagement's tool call arrives over the
-    internal socket, which binds ``engagement_var`` but NOT ``origin_var`` —
-    so the ambient origin is empty and a clearance keyed off it fell through
-    to the channel default, which on telegram is ``private``. An engagement
-    started or steered by a NON-OPERATOR sender could therefore recall the
-    operator's private memory through its own tools, going around the
-    per-sender clearance the ingress had just established.
-
-    An engagement inherits the clearance of the turn that created it, read
-    from the markers its record persisted (the ingress stamps them
-    server-side and the tombstone preserves them). Only consulted when the
-    ambient origin carries no route of its own, so a delegated in-process
-    turn — which does carry one — is unaffected; a record with no markers
-    (created before this release, or from an origin that stamps none) yields
-    ``(None, None)`` and keeps today's channel-keyed behavior.
+    """The ``(route, clearance)`` pair an access-control decision must use:
+    the markers the ingress stamped on *origin* server-side. An origin that
+    carries no route yields ``(None, None)``, and the decision is then keyed
+    off the channel.
     """
     route = origin.get("_origin_route")
     if route is not None:
         return route, origin.get("_origin_clearance")
-    eng = engagement_var.get(None)
-    if eng is None:
-        return None, None
-    eng_origin = getattr(eng, "origin", None) or {}
-    return (
-        eng_origin.get("_origin_route"),
-        eng_origin.get("_origin_clearance"),
-    )
-
-
-def _engagement_rebuild_fence() -> dict | None:
-    """#369: refuse an engagement-bound tool call while the record's
-    ``context_rebuild_pending`` is set (a memory wipe removed the session
-    transcripts the caller's session was resumed from). Engagements dispatch tools
-    IN-PROCESS, so the engagement-sensitive tools call this fence.
-    Returns the refusal payload, or None when the call may proceed."""
-    eng = engagement_var.get(None)
-    if eng is None or not getattr(eng, "context_rebuild_pending", False):
-        return None
-    return {
-        "status": "error", "kind": "engagement_context_rebuilding",
-        "message": (
-            "This engagement's context is being rebuilt; retry shortly."
-        ),
-    }
+    return None, None
 
 
 def _effective_delegation_depth(origin: dict) -> int:
-    """The delegation depth an anti-chaining decision must use (#283).
-
-    Ambient origin first; when it carries no depth and the calling turn is
-    a bound engagement (in_casa turns INHERIT ``origin_var`` from the parent
-    task, so a depth stamped on the interactive child's RECORD origin is
-    invisible to the ambient read), fall back to the record's persisted
-    origin — the same fallback shape as ``_origin_clearance_markers``.
-    """
-    depth = (origin or {}).get("delegation_depth")
-    if depth is not None:
-        return int(depth or 0)
-    eng = engagement_var.get(None)
-    if eng is None:
-        return 0
-    eng_origin = getattr(eng, "origin", None) or {}
-    return int(eng_origin.get("delegation_depth", 0) or 0)
+    """The delegation depth an anti-chaining decision must use (#283): the
+    depth the origin carries, 0 when it carries none."""
+    return int((origin or {}).get("delegation_depth") or 0)
 
 
 def _is_agent_context(origin: dict) -> bool:
     """Is the calling turn agent context for the spawn cap (#283)?
 
     A spawn is operator-exempt IFF the ambient origin carries the reserved,
-    server-stamped ``_operator_turn`` marker AND the turn is neither a bound
-    engagement turn nor a delegated turn. Everything else — synthesized
-    delegation-completion turns, scheduled/trigger turns, webhook and
-    plugin-event turns, engagement turns, delegated turns — is agent
-    context. Absence means capped: the marker is stamped only at live
+    server-stamped ``_operator_turn`` marker AND the turn is not a delegated
+    turn. Everything else — synthesized delegation-completion turns,
+    scheduled/trigger turns, webhook and plugin-event turns, delegated
+    turns — is agent context. Absence means capped: the marker is stamped only at live
     authenticated operator ingress, so this fails CLOSED (design r2, Sol:
     a prompt-injected synthetic resident turn must not classify as the
     operator).
     """
-    if engagement_var.get(None) is not None:
-        return True
     if _effective_delegation_depth(origin) > 0:
         return True
     return not bool((origin or {}).get("_operator_turn"))
-
-
-def _agent_spawn_cap_refusal() -> dict:
-    """Typed refusal for an agent-context spawn at the cap (#283)."""
-    return _result({
-        "status": "error", "kind": "agent_spawn_cap_exceeded",
-        "message": (
-            f"Refused: {_AGENT_SPAWN_CAP} agent-spawned engagements are "
-            "already live. Complete or cancel one first, or ask the "
-            "operator to start this engagement themselves."
-        ),
-    })
-
-
-def _job_origin_refusal(origin: dict) -> dict | None:
-    """R-2 (v0.69.7): a job talks to the operator in their Telegram direct
-    chat, so a request that came from another channel cannot start one. Full
-    non-Telegram origination is backlogged. ``None`` when the origin can."""
-    origin_channel = origin.get("channel", "telegram")
-    if origin_channel == "telegram":
-        return None
-    return _result({
-        "status": "error", "kind": "engagement_wrong_origin",
-        "message": (
-            "engagements can only be initiated from Telegram; this request "
-            f"originated from {origin_channel!r}. Non-Telegram origination "
-            "is not supported yet."
-        ),
-    })
 
 
 # Q-1 (v0.69.8, operator decision 2026-07-12): the SDK meta-tools that spawn a
@@ -2722,92 +2516,6 @@ def _with_subagent_spawn_disallowed(disallowed) -> list[str]:
     return with_cross_session_tools_denied(out)
 
 
-def _resolution_from_recorded(plugin_artifacts) -> "plugin_registry.ResolutionResult":
-    """Sol round-3 H7b: rebuild a ResolutionResult from an engagement's RECORDED
-    plugin_artifacts (§3.8) so a resumed specialist loads exactly what it started
-    with (paths AND derived grants), never re-resolving current assignments.
-    Fails closed (raises) if a recorded artifact path is gone/corrupt/identity-
-    mismatched — those are pre-v0.76 failure modes, unchanged here.
-
-    A:§3.7 (r2-B6/r3-4): a malformed ``casa.protectedTools`` in one RECORDED
-    artifact's manifest is PER-PLUGIN degradation, not a whole-resume abort —
-    that one plugin is excluded (recorded as an issue) while every other
-    recorded artifact, however many, still resolves and loads normally."""
-    from plugin_registry import PluginIssue, ResolutionResult, ResolvedPlugin
-    plugins = []
-    issues = []
-    for pa in plugin_artifacts or ():
-        path = pa.get("path") if isinstance(pa, dict) else None
-        if not path or not os.path.isdir(path):
-            raise RuntimeError(
-                f"cannot resume: recorded plugin artifact missing "
-                f"(plugin_artifact_missing): {pa!r}")
-        # Sol round-4: DEEP-validate before resume — a tampered/corrupt pinned
-        # artifact, or one whose metadata identity no longer matches the recorded
-        # artifact_id, must fail the resume closed (not silently load).
-        if not plugin_store.validate_artifact(Path(path)):
-            raise RuntimeError(
-                f"cannot resume: recorded artifact corrupt: {pa!r}")
-        _meta = plugin_store.read_metadata(Path(path)) or {}
-        if pa.get("artifact_id") and _meta.get("artifact_id") != pa.get("artifact_id"):
-            raise RuntimeError(
-                f"cannot resume: recorded artifact identity mismatch: {pa!r}")
-        manifest = {}
-        try:
-            manifest = json.loads((Path(path) / ".claude-plugin" / "plugin.json")
-                                  .read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            pass
-        try:
-            plugin_store.manifest_protected_tools(manifest)
-        except plugin_store.StoreError:
-            issues.append(PluginIssue(
-                name=pa.get("name", ""), target=None, stage="resolve",
-                reason_code="protected_tools_invalid",
-                artifact_id=pa.get("artifact_id", "")))
-            continue
-        plugins.append(ResolvedPlugin(
-            name=pa.get("name", ""), artifact_id=pa.get("artifact_id", ""),
-            path=path, version=str(manifest.get("version", "")), manifest=manifest,
-            # Task 5: thread the recorded manifest_name (added to the
-            # serialized shape below) so a RESUMED session reproduces the
-            # exact same runtime identity (grant/namespace strings) the
-            # original launch used. `.get("manifest_name", "")` tolerates
-            # engagements recorded before this field existed — those fall
-            # back to the registry name via runtime_name(), same as before.
-            manifest_name=pa.get("manifest_name", "") if isinstance(pa, dict) else "",
-            # S8: the profile the build that wrote this row decided — the
-            # EFFECTIVE one it applied if it loaded the plugin, or (#1186) the
-            # name its plan gave the plugin if it withheld it — the fallback a
-            # resume's plan uses when the live registry no longer assigns the
-            # plugin to this target (never widens).
-            profile=(pa.get("profile") if isinstance(pa, dict)
-                     and isinstance(pa.get("profile"), str) else None)))
-    return ResolutionResult(registry_valid=True, plugins=plugins, issues=issues)
-
-
-# The casa-framework tools every engagement of a given kind is granted at
-# runtime, over and above whatever its definition lists (#458 follow-up /
-# v0.166.0). Interactive specialists in particular are created with an EMPTY
-# tools_allowed and receive these only via the options builder. Keep the
-# extra_casa_tools call sites below referencing these constants so they never
-# drift from what is actually granted.
-SPECIALIST_CASA_GRANTS: tuple[str, ...] = (
-    "mcp__casa-framework__query_engager",
-    "mcp__casa-framework__emit_completion",
-)
-
-# The two casa-framework tools EVERY engagement receives at
-# launch, both kinds, independent of its definition (query_engager to read the
-# conversation, emit_completion to end it). They are the same for specialists
-# and executors.
-MANDATORY_BRIDGE_CASA_GRANTS: tuple[str, ...] = SPECIALIST_CASA_GRANTS
-
-# S7a: the one grant a specialist's pinned or delegated build may be offered for
-# starting its own plugins' jobs (``background_jobs.offers_start_job``).
-START_JOB_GRANT: str = "mcp__casa-framework__start_job"
-
-
 def _delegated_resolution(cfg):
     """The plugin resolution a delegated session of *cfg* is built from, with
     the CONCRETE tier + role (see ``_build_specialist_options``)."""
@@ -2838,7 +2546,7 @@ def _capture_build_input(cfg):
     tool_descriptions.schedule_fill(resolution)
     contract_map = result_contract_map(resolution)
     target = f"{_tier}:{_role}"
-    plan = profile_plan(resolution, target=target, withheld=[rp for rp, _ in withheld])
+    plan = profile_plan(resolution, target=target)
     return BuildInput(cfg=cfg, resolution=resolution, withheld=tuple(withheld),
                       protected=protected, contract_map=contract_map, plan=plan,
                       target=target)
@@ -2865,12 +2573,12 @@ STORED_CALL_CONTEXT = (
 _GUEST_GRANT = "mcp__casa-framework__guest_access"
 
 
-def _guest_grants(cfg, *, engagement: bool) -> tuple[str, ...]:
+def _guest_grants(cfg) -> tuple[str, ...]:
     """``guest_access`` for every specialist's own-chat, delegated or pinned
-    build, and for no engagement or job build. Those builds share one tool
-    set, so the tool is present in the specialist's own chat as well and
-    refuses there itself: it acts only on a turn summoned inside a group."""
-    if engagement or getattr(cfg, "kind", "") != "specialist":
+    build. Those builds share one tool set, so the tool is present in the
+    specialist's own chat as well and refuses there itself: it acts only on a
+    turn summoned inside a group."""
+    if getattr(cfg, "kind", "") != "specialist":
         return ()
     return (_GUEST_GRANT,)
 
@@ -2878,13 +2586,13 @@ def _guest_grants(cfg, *, engagement: bool) -> tuple[str, ...]:
 _STOP_WORK_GRANT = "mcp__casa-framework__stop_work"
 
 
-def _stop_work_grants(cfg, *, engagement: bool) -> tuple[str, ...]:
+def _stop_work_grants(cfg) -> tuple[str, ...]:
     """``stop_work`` for every specialist's own-chat, delegated or pinned build, the
     same condition as ``guest_access``: in his chat with a specialist the operator
     stops his work by asking it. The tool refuses anything but his own live message,
     so a delegated or pinned turn is refused by the tool itself. The resident has it
     from its role files."""
-    if engagement or getattr(cfg, "kind", "") != "specialist":
+    if getattr(cfg, "kind", "") != "specialist":
         return ()
     return (_STOP_WORK_GRANT,)
 
@@ -2915,11 +2623,8 @@ def _build_specialist_options(
     cfg,
     *,
     resolution=None,
-    extra_casa_tools: tuple[str, ...] = (),
     output_format=None,
     max_turns: int | None = None,
-    plan_out: "list | None" = None,
-    task_id: "str | None" = None,
     main: bool = False,
 ) -> ClaudeAgentOptions:
     """Build ClaudeAgentOptions for a Tier 2 specialist invocation.
@@ -2931,19 +2636,12 @@ def _build_specialist_options(
     messages from other sessions, may post in its chat with ``send_message``,
     its plugins are told what kind of session they run in, and its records of
     their calls carry no expiry. Every other build (a delegated run, a pinned
-    run, an engagement, a job) keeps the sub-agent and cross-session clamps.
+    run) keeps the sub-agent and cross-session clamps.
 
-    ``task_id``: the task this build runs — a job's id, passed by its
-    launcher; a delegated build's task is the delegation its run serves (the
-    run's delegation id, bound around the run). A file the operator sent to
-    that task is readable by it — exactly the files granted to it, asked at
-    each Read, so one granted while the build runs is readable at once.
-
-    ``plan_out`` (S8): when a list is given, the ``ProfilePlan`` this build
-    APPLIED is appended to it, so the caller persists exactly what the plan
-    decided — what was enforced for each loaded plugin, and (#1186) the
-    profile name given to each withheld one — instead of re-reading a
-    snapshot a mutation could move.
+    A delegated build's task is the delegation its run serves (the run's
+    delegation id, bound around the run). A file the operator sent to that
+    task is readable by it — exactly the files granted to it, asked at each
+    Read, so one granted while the build runs is readable at once.
 
     SDK-level session resume stays disabled here (``resume=None``) — what a
     specialist knows enters via its prompt and its memory tools, not SDK
@@ -2958,13 +2656,8 @@ def _build_specialist_options(
 
     # S6 §2.3: an inbox specialist reads its own ready/ and has the two
     # inbound-file tools — path and tools from the one constructor (INV-FILE-002)
-    # only a pinned or delegated turn gets the inbox; a job or
-    # engagement build — the only callers that pass launch grants — gets neither the
-    # path nor the tools, and the #541 dispatch ceiling stays as it is
-    if not task_id and not extra_casa_tools:
-        task_id = _delegation_quota_key.get()
     _grants = agent_inbox.delegated_build_grants(
-        cfg, engagement=bool(extra_casa_tools), task_id=task_id or None)
+        cfg, task_id=_delegation_quota_key.get() or None)
     _inbox_prefixes, _inbox_tools = _grants.prefixes, _grants.tools
     resolved_hooks = resolve_hooks(cfg.hooks, default_cwd=cfg.cwd, extra_readable=_inbox_prefixes,
                                    extra_read_check=_grants.read_check)
@@ -2991,7 +2684,7 @@ def _build_specialist_options(
     # trigger-file and response-shape guards decide their Bash half on a BARE
     # BASENAME anywhere in the command, so an actual specialist that inherited
     # them would be refused for writing its own `triggers.yaml` or
-    # `response_shape.yaml` inside /data/engagements (measured: 2 of 2 denied,
+    # `response_shape.yaml` inside its own working directory (measured: 2 of 2 denied,
     # while the equivalent Write calls were 2 of 2 allowed). An unresolvable
     # tier falls back to "specialist", i.e. to the behaviour before this
     # change, which is the conservative direction for a false-refusal risk.
@@ -3014,9 +2707,7 @@ def _build_specialist_options(
     # (sync/async delegation of e.g. butler), so a hardcoded "specialist:"
     # dropped a delegated resident's resident:<role> plugins. Use the
     # authoritative AgentRegistry tier; fall back to specialist for unknown roles.
-    # Sol round-3 H7b: a caller-supplied ``resolution`` is used verbatim so the
-    # engagement record + the options share ONE resolve (no create-vs-builder
-    # drift), and a resumed engagement rebuilds from its RECORDED artifacts.
+    # A caller-supplied ``resolution`` is used verbatim.
     _role = getattr(cfg, "role", "unknown")
     # S5 §4.2.3: on a pinned one-call turn the tap captured — under the
     # agent's lane, after its re-checks — the resolution (already env-withheld), the
@@ -3027,7 +2718,6 @@ def _build_specialist_options(
     _owner = _pinned_run.get()
     if _owner is not None:
         resolution = _owner.build_input.resolution
-        _withheld = list(_owner.build_input.withheld)
     else:
         if resolution is None:
             resolution = _delegated_resolution(cfg)
@@ -3035,12 +2725,11 @@ def _build_specialist_options(
         # like any other — withhold plugins whose required env vars are
         # unresolved (INV-PLUG-008), or the delegation starts their MCP servers
         # with literal ${VAR} placeholders. The helper filters a COPY (never the
-        # caller's resolution: H7b shares that object with the engagement
-        # record), so grants/protected_map below derive from what the session
-        # actually loads. Re-resolved fresh per delegation, so a plugin_env
+        # caller's resolution), so grants/protected_map below derive from what
+        # the session actually loads. Re-resolved fresh per delegation, so a plugin_env
         # reload takes effect on the next delegation without further ceremony.
         from plugin_grants import withhold_env_unresolved
-        resolution, _withheld = withhold_env_unresolved(
+        resolution, _ = withhold_env_unresolved(
             resolution, context=f"delegated {_role} options")
     sdk_plugins = [{"type": "local", "path": rp.path}
                    for rp in resolution.plugins]
@@ -3049,9 +2738,8 @@ def _build_specialist_options(
     # matcher for this specialist's PROTECTED plugin tools, preserving the
     # settings guard already appended above. protected_map derives from the
     # SAME resolution — supplying GrantKey.artifact_id. The hook branches on
-    # provenance, so this ONE builder (ephemeral delegations AND in_casa
-    # specialist engagements) is correct: engagement turns deny cleanly. Only
-    # appended when there are protected tools (matcher=None routes every call).
+    # provenance. Only appended when there are protected tools (matcher=None
+    # routes every call).
     from authz_grants import (
         AuthzDeps, CHALLENGES, GRANTS, make_resident_authz_hook,
     )
@@ -3086,8 +2774,7 @@ def _build_specialist_options(
 
     # #792: the plugin result contract — the same composite admission,
     # replacement and failure matchers the resident builder appends (see
-    # agent.py), for the delegated specialist AND the specialist engagement
-    # (this one builder serves both). Executor sessions get none (#923).
+    # agent.py), for the delegated specialist. Executor sessions get none (#923).
     _broker_env: dict[str, str] = {}
     if resolution.plugins:
         import result_broker
@@ -3110,11 +2797,7 @@ def _build_specialist_options(
     for grant in grants_for_resolution(resolution):
         if grant not in allowed_tools:
             allowed_tools.append(grant)
-    for grant in extra_casa_tools:
-        if grant not in allowed_tools:
-            allowed_tools.append(grant)
-    _code_granted_tools = (*_guest_grants(cfg, engagement=bool(extra_casa_tools)),
-                           *_stop_work_grants(cfg, engagement=bool(extra_casa_tools)),
+    _code_granted_tools = (*_guest_grants(cfg), *_stop_work_grants(cfg),
                            *_send_message_grants(main=main))
     for grant in _code_granted_tools:
         if grant not in allowed_tools:
@@ -3122,26 +2805,13 @@ def _build_specialist_options(
     for grant in _inbox_tools:                       # S6 §2.3, the same condition as the path
         if grant not in allowed_tools:
             allowed_tools.append(grant)
-    # S7a §3.1 (INV-BGJOB-008): a specialist's pinned or delegated build that
-    # loads a job-declaring plugin is offered start_job — visibility only;
-    # the handler decides which job at the call. On a tap the S5 pin refuses it.
-    _job_tools = ((START_JOB_GRANT,) if background_jobs.offers_start_job(
-        cfg, resolution, engagement=bool(extra_casa_tools)) else ())
-    for grant in _job_tools:
-        if grant not in allowed_tools:
-            allowed_tools.append(grant)
 
     # S8 plugin access profiles: the plan is read HERE from the live snapshot
-    # at construction (a recorded-artifact resume reaches this builder too —
-    # the loaded artifact gives the namespaces, the live entry the profile).
-    # The guard matcher is the barrier; the list hygiene decides visibility.
+    # at construction. The guard matcher is the barrier; the list hygiene decides visibility.
     if _owner is not None:
         _plan = _owner.build_input.plan                  # S5: captured, never re-read
     else:
-        _plan = profile_plan(resolution, target=f"{_hook_tier}:{_role}",
-                             withheld=[rp for rp, _ in _withheld])
-    if plan_out is not None:
-        plan_out.append(_plan)
+        _plan = profile_plan(resolution, target=f"{_hook_tier}:{_role}")
     allowed_tools, _profile_denies = apply_profile_plan(allowed_tools, [], _plan)
     from hooks import profile_guard_matcher
     _profile_guard = profile_guard_matcher(_plan)
@@ -3161,11 +2831,10 @@ def _build_specialist_options(
 
     if _mcp_registry is not None:
         # S6 (diff round 1, Astra): a casa-framework tool granted in code — the
-        # engagement and job launch grants, the inbox tools, start_job,
-        # guest_access, stop_work, a main's send_message — needs the server
-        # that exposes it, whatever the config's own server list says
+        # inbox tools, guest_access, stop_work, a main's send_message — needs
+        # the server that exposes it, whatever the config's own server list says
         _server_names = list(cfg.mcp_server_names)
-        if ((extra_casa_tools or _inbox_tools or _job_tools or _code_granted_tools)
+        if ((_inbox_tools or _code_granted_tools)
                 and "casa-framework" not in _server_names):
             _server_names.append("casa-framework")
         mcp_servers = _mcp_registry.resolve(
@@ -3307,13 +2976,12 @@ def _build_guest_options(
     role = getattr(cfg, "role", "unknown")
     if resolution is None:
         resolution = _delegated_resolution(cfg)
-    resolution, _withheld = withhold_env_unresolved(
+    resolution, _ = withhold_env_unresolved(
         resolution, context=f"guest {role} options")
     _protected = protected_map(resolution)
     contract_map = result_contract_map(resolution)
     guest = guest_tool_names(contract_map, _protected)
-    _plan = profile_plan(resolution, target=f"specialist:{role}",
-                         withheld=[rp for rp, _ in _withheld])
+    _plan = profile_plan(resolution, target=f"specialist:{role}")
     allowed, _denies = apply_profile_plan(sorted(guest), [], _plan)
     # the intersection, last: a profile narrows the list, never widens it
     allowed = [t for t in allowed if t in guest]
@@ -3379,191 +3047,10 @@ def _build_guest_options(
     )
 
 
-_PLUGIN_JOB_ROOT = Path("/data/engagements")
-# #1162: the in_casa launch cwds, each built in ONE place. The SDK names a
-# session's project dir after its cwd, so the transcript reaper derives the
-# dir it deletes in from these same constructors — never from a re-typed path.
-EXECUTOR_CWD = "/config"
-
-
-def plugin_job_cwd(engagement_id: str) -> Path:
-    """A plugin job's per-engagement cwd (its own CLI project dir)."""
-    return _PLUGIN_JOB_ROOT / engagement_id / "plugin-job"
-
-
 def specialist_cwd(cfg) -> str:
     """A specialist's cwd: its configured ``cwd``, else its agent-home."""
     return (cfg.cwd
             or f"/config/agent-home/{getattr(cfg, 'role', 'unknown')}")
-
-
-_PLUGIN_JOB_PROMPT = (
-    "You are a plugin job worker, not the hosting resident. The job is one "
-    "long session: work until it is finished. Do not ask questions: set aside "
-    "items needing an answer and say so instead. Post progress through "
-    "report_job_progress when there is something worth telling; finish "
-    "through emit_completion. You have no delegation, messaging, or resident "
-    "memory. The operator answers by replying to this job's messages in their "
-    "direct chat; their messages reach you between your steps — read them, "
-    "act on them, and carry on, using only the declaring plugin and the job "
-    "tools."
-)
-
-
-def _build_plugin_job_options(rec, resolution,
-                              plan_out: "list | None" = None,
-                              brief: "tuple[str, str | None] | None" = None,
-                              ) -> ClaudeAgentOptions:
-    """Build a worker from its pinned plugin and launch settings. ``plan_out``
-    (S8): the applied ``ProfilePlan`` is appended when a list is given.
-    ``brief``: the launch's ``(task, operator words)`` that open the job's
-    scratchpad; a resume passes none (``background_jobs.job_session_options``)."""
-    import result_broker
-    from authz_grants import AuthzDeps, CHALLENGES, GRANTS, make_resident_authz_hook
-    from plugin_grants import protected_map
-
-    identity = rec.origin["plugin_job"]
-    if (len(resolution.plugins) != 1
-            or resolution.plugins[0].name != identity["plugin"]):
-        raise RuntimeError("declaring plugin unavailable for plugin job")
-    role = rec.role_or_type
-    protected = protected_map(resolution)
-    tool_descriptions.schedule_fill(resolution)
-
-    def deps():
-        # The transport: a challenge goes through the bot of the job's route.
-        channel = _transport()
-        if channel is None:
-            return None
-        return AuthzDeps(channel=channel, grants=GRANTS, challenges=CHALLENGES,
-                        display_name=_display_name_for_role(role))
-
-    authz_hook = make_resident_authz_hook(role, protected, deps) if protected else None
-    client_id = result_broker.new_client_id()
-    hooks = result_broker.broker_matchers(
-        role, resolution, client_id=client_id,
-        authz_hook=authz_hook, protected=protected)
-    allowed = ["Skill", "ToolSearch", *grants_for_resolution(resolution),
-               *background_jobs.PLUGIN_JOB_CASA_GRANTS]
-    # S8 plugin access profiles: a resident-hosted worker is built for its
-    # host's ``resident:<role>`` target; same plan, same barrier, same hygiene
-    # as the other builders, read from the live snapshot at construction.
-    _plan = profile_plan(resolution, target=f"resident:{role}")
-    if plan_out is not None:
-        plan_out.append(_plan)
-    allowed, _profile_denies = apply_profile_plan(allowed, [], _plan)
-    from hooks import profile_guard_matcher
-    _profile_guard = profile_guard_matcher(_plan)
-    if _profile_guard is not None:
-        hooks["PreToolUse"] = [*hooks.get("PreToolUse", []), _profile_guard]
-    # The local artifact supplies its own MCP servers; only Casa's server
-    # comes from the host registry, filtered to the worker's two tools.
-    servers = (_mcp_registry.resolve(
-        ["casa-framework"], role=role,
-        allowed_tools=background_jobs.PLUGIN_JOB_CASA_GRANTS)
-        if _mcp_registry is not None else {})
-    cwd = plugin_job_cwd(rec.id)
-    cwd.mkdir(parents=True, exist_ok=True)
-    _job_model = current_resident_model(identity["model"])
-    return background_jobs.job_session_options(ClaudeAgentOptions(
-        model=_job_model, effort=effort_for(_job_model),
-        cli_path=CLAUDE_CLI_PATH,
-        max_buffer_size=SDK_MAX_BUFFER_SIZE,
-        system_prompt=_PLUGIN_JOB_PROMPT,
-        tools=builtin_tools(allowed, skills=True),
-        allowed_tools=allowed,
-        # #1294: never Bash — a read-only command skips can_use_tool, and a
-        # backgrounded one's completion makes the live CLI run an unprompted
-        # turn of its own.
-        disallowed_tools=with_cross_session_tools_denied(
-            ["Agent", "Task", "AskUserQuestion", *_profile_denies, "Bash"]),
-        settings=cli_session_settings(),
-        permission_mode="default",
-        mcp_servers=servers, hooks=hooks, cwd=str(cwd), resume=None,
-        setting_sources=[], skills="all",
-        plugins=[{"type": "local", "path": resolution.plugins[0].path}],
-        env={**sanitized_env_for_resolution(resolution),
-             **result_broker.broker_env(client_id)},
-        can_use_tool=make_fail_closed_can_use_tool(role),
-    ), rec, brief=brief)
-
-
-def build_engagement_resume_options(
-    engagement, session_id: str | None,
-) -> ClaudeAgentOptions:
-    """Rebuild the FULL option set for a resumed engagement, then attach
-    ``resume=session_id`` (Finding 2, codex review v0.69.10).
-
-    ``InCasaDriver.resume()`` used to open a BARE ``ClaudeAgentOptions(resume=)``,
-    so a resumed specialist lost ``disallowed_tools``
-    (Agent/Task — Q-1), the fail-closed ``can_use_tool`` callback, ``hooks``
-    (the I-2 settings guard), ``skills``, ``mcp_servers``, and ``cwd`` — running
-    on the CLI's broad default surface. Rebuilt from the engagement's CURRENT
-    config via the same builder the initial start used.
-
-    Fails CLOSED: if the specialist config is gone (removed while the
-    engagement was suspended), raise rather than resume with dropped
-    restrictions; so does an executor engagement left from before the
-    configurator became a delegated run (there is no migration). §3.8: a
-    resume rebuilds from its RECORDED plugin artifacts. Reads registry
-    snapshot files — call off the event loop.
-    """
-    import dataclasses
-
-    kind = getattr(engagement, "kind", "")
-    role = getattr(engagement, "role_or_type", "")
-    opts: ClaudeAgentOptions | None = None
-    # S8: the plan the builder returns through ``plan_out`` (never a re-read)
-    # is applied onto the record's rows below, in memory; the driver's
-    # ``_persist_applied_profiles`` writes them strictly BEFORE the client
-    # opens.
-    _applied_plans: list = []
-    if kind == "plugin":
-        from plugin_grants import withhold_env_unresolved
-        resolution = _resolution_from_recorded(engagement.plugin_artifacts)
-        resolution, _ = withhold_env_unresolved(
-            resolution, context=f"plugin job {engagement.id} resume")
-        opts = _build_plugin_job_options(engagement, resolution,
-                                         plan_out=_applied_plans)
-    else:
-        cfg = _specialist_registry.get(role) if _specialist_registry is not None else None
-        if cfg is not None:
-            # Sol round-3 H7b / round-4: a resumed specialist rebuilds from its
-            # RECORDED artifacts (§3.8) — never re-resolving
-            # current assignments. An EMPTY record ([]) is AUTHORITATIVE (started
-            # with no plugins → resume with none).
-            job = (getattr(engagement, "origin", None) or {}).get("job")
-            grants = SPECIALIST_CASA_GRANTS + (background_jobs.JOB_CASA_GRANTS if job else ())
-            opts = _build_specialist_options(
-                cfg,
-                resolution=_resolution_from_recorded(
-                    getattr(engagement, "plugin_artifacts", None)),
-                extra_casa_tools=grants,
-                plan_out=_applied_plans,
-                task_id=getattr(engagement, "id", None),
-            )
-            if job:
-                opts = background_jobs.job_session_options(opts, engagement)
-    if opts is None:
-        raise RuntimeError(
-            f"cannot rebuild options to resume {kind or 'specialist'} engagement "
-            f"role={role!r}: config not found (fail-closed — refusing a bare "
-            "resume that would drop Agent/Task denies + the fail-closed callback)"
-        )
-    if _applied_plans and getattr(engagement, "plugin_artifacts", None):
-        # S8: the rows say what THIS build's plan decided (the builder's own
-        # plan, never a re-read) — the profile it enforced for each plugin it
-        # loaded; the driver persists them before the client opens.
-        # A plugin this build did not LOAD (withheld) is never erased —
-        # that would widen the next build's fallback; its row changes only
-        # when the plan names a profile for it (#1186: the live assignment's,
-        # or the prior binding's when unassigned), else it keeps its own.
-        effective = _applied_plans[-1].effective_profiles()
-        engagement.plugin_artifacts = tuple(
-            {**row, "profile": effective[row.get("name")]}
-            if isinstance(row, dict) and row.get("name") in effective else row
-            for row in engagement.plugin_artifacts)
-    return dataclasses.replace(opts, resume=session_id)
 
 
 def _build_world_state_summary() -> str:
@@ -3948,8 +3435,7 @@ _INTERACTIVE_RETIRED_MESSAGE = (
     "mode='interactive' is retired: Casa no longer holds an open "
     "conversation with a specialist. Delegate the request with mode='sync' "
     "(mode='async' for long work) and tell the person the answer in your own "
-    "words; they carry on by writing to you. A job the specialist owns is "
-    "still started by asking it in mode='sync'.")
+    "words; they carry on by writing to you.")
 _KNOWN_TRANSPORTS = frozenset({"sse", "ws"})
 _OTHER_TOKEN = "<other>"
 
@@ -4713,7 +4199,7 @@ async def _run_delegated_turn(
     # keep it off the shared event loop (H2/M20).
     # Sol #4 residual (documented): this ephemeral delegation client pins the
     # artifacts it resolves here for its (short) lifetime; it is NOT recorded in
-    # runtime.agents or the engagement registry, so a plugin_update landing
+    # runtime.agents, so a plugin_update landing
     # mid-delegation is not disclosed by verify until the delegation ends. This
     # window is transient and self-healing (the next delegation resolves the new
     # artifact); the PERSISTENT stale-binding incident is fully closed. Tracked
@@ -4786,8 +4272,8 @@ async def _run_delegated_turn(
     try:
         options, binding = await asyncio.to_thread(_options_and_binding)
         # One Casa-chosen session per launch — the one its row names — set
-        # HERE and never in `_build_specialist_options`: in_casa engagements
-        # launch and resume through that builder, and a fixed id there would
+        # HERE and never in `_build_specialist_options`: a continuation
+        # resumes on a copy of that builder's options, and a fixed id there would
         # collide with `resume`. The project folder is the launch's own cwd.
         # The cwd is the one the run registered (its row's directory): the
         # retention pass deletes in that folder, so the launch is held to it.
@@ -5331,9 +4817,8 @@ def _record_reply_to(origin: dict) -> dict:
     """``{"_reply_to": address}`` when *origin* holds a stored Telegram address
     under ``_reply_to`` that the narration can reply to: a message of the bot
     the narration goes out through (the origin's ``_tg_bot``), in its chat.
-    Else ``{}``, so a narration told it answers as a reply always does. Unlike
-    :func:`reply_target`, the person's own message (``_tg_request``) is never
-    taken in its place."""
+    Else ``{}``, so a narration told it answers as a reply always does. The
+    person's own message (``_tg_request``) is never taken in its place."""
     value = origin.get("_reply_to")
     try:
         target = TgAddress.from_json(value)
@@ -5574,11 +5059,11 @@ async def wait_for_delegation_slot(chat_id: int, role: str, timeout: float) -> b
     if _specialist_limiter is None:
         return True
     return await _specialist_limiter.wait_until_free(
-        _delegation_scope({"chat_id": chat_id}, role, "sync"), timeout)
+        _delegation_scope({"chat_id": chat_id}, role), timeout)
 
 
-def _delegation_scope(origin: dict, agent_name: str, mode: str = "sync") -> str:
-    """Role-wide for text engagements; calling-session scope for quick work.
+def _delegation_scope(origin: dict, agent_name: str) -> str:
+    """The calling-session scope of a delegation's concurrency cap.
 
     The voice channel's per-turn rate limiter (``channels/voice/channel.py``
     ``_resolve_scope_id`` / ``VoiceRateLimiter``) already keys off a
@@ -5595,8 +5080,6 @@ def _delegation_scope(origin: dict, agent_name: str, mode: str = "sync") -> str:
     empty/missing so an unscoped caller still gets its own bucket instead
     of colliding with every other unscoped caller under one ``"-"`` key.
     """
-    if mode == "interactive" and origin.get("channel") != "voice":
-        return f"{agent_name}:engagement"
     chat_id = str((origin or {}).get("chat_id") or "")
     if not chat_id:
         chat_id = str((origin or {}).get("cid") or "-")
@@ -5612,30 +5095,6 @@ def _missing_required_plugins(required: list[str], plugins) -> list[str]:
     never by matching the scoped registry name directly."""
     names = {plugin_registry.runtime_name(rp) for rp in plugins}
     return [p for p in required if p not in names]
-
-
-def _with_late_assignments(admitted, fresh):
-    """#1179: *admitted* (the requires gate's resolution) plus each plugin in
-    *fresh* (a resolve taken after the launch's earlier awaits) that it lacks
-    by registry name AND by runtime name — two entries sharing a runtime name
-    would share one MCP namespace. Add-only: every admitted entry is kept as
-    the gate's own object and nothing is re-checked, so no denial can follow
-    the gate's admission. With
-    nothing to add, *admitted* itself is returned."""
-    names = {rp.name for rp in admitted.plugins}
-    runtime = {plugin_registry.runtime_name(rp) for rp in admitted.plugins}
-    added = []
-    for rp in fresh.plugins:
-        rt = plugin_registry.runtime_name(rp)
-        if rp.name in names or rt in runtime:
-            continue
-        names.add(rp.name)
-        runtime.add(rt)
-        added.append(rp)
-    if not added:
-        return admitted
-    import dataclasses
-    return dataclasses.replace(admitted, plugins=[*admitted.plugins, *added])
 
 
 def _display_name_for_role(role: str) -> str:
@@ -5945,9 +5404,7 @@ async def _prelaunch(
     task_text: str = "", context_text: str = "",
     internal_context: bool = False, skip_permit: bool = False,
 ) -> tuple[str, Any, Any, "specialist_limits.Permit | None", dict | None]:
-    """The single unified prelaunch pipeline for delegate_to_agent (spec A4)
-    and for a specialist-hosted background job's launch, whose mode here is
-    ``"interactive"`` (the engagement the job runs as).
+    """The single unified prelaunch pipeline for delegate_to_agent (spec A4).
 
     Runs EVERY pre-launch gate, in this order, so no gate is bypassable by
     another and no side effect (engagement/delegation record, task,
@@ -5956,8 +5413,7 @@ async def _prelaunch(
         ACL (Task 1) -> not-initialized -> input-size bounds (Task 6) ->
         depth cap -> mode gate (voice; setup turns sync-only, #1015) ->
         target resolution -> requires (Task 5) ->
-        concurrency (Task 6, spec §4.6; one open engagement per specialist
-        for a job) -> progress -> launch
+        concurrency (Task 6, spec §4.6) -> progress -> launch
 
     The input-size bounds run AFTER the ACL (so an unauthorized caller is
     denied ``delegation_not_declared`` regardless of payload size, and no
@@ -5965,11 +5421,10 @@ async def _prelaunch(
     BEFORE target resolution / concurrency / progress (so an oversized
     payload never resolves plugins, acquires a slot, or speaks).
 
-    The mode gate deliberately precedes target resolution. On voice, a job
-    launch is always denied as ``mode_unsupported_on_voice``; async without a
-    trusted capable route is denied as ``background_delivery_unavailable``.
-    Those denials stay independent of what (or whether) the target resolves
-    to.
+    The mode gate deliberately precedes target resolution. On voice, async
+    without a trusted capable route is denied as
+    ``background_delivery_unavailable``. That denial stays independent of what
+    (or whether) the target resolves to.
 
     Returns ``(cfg, resolution, permit, error)``:
     - ``error`` is a terminal tool-result dict the caller returns
@@ -5989,16 +5444,10 @@ async def _prelaunch(
       Callers with a non-``None`` resolution MUST reuse it verbatim
       (``_build_specialist_options(cfg, resolution=resolution)``) rather
       than re-resolving, so the gate's decision and what actually launches
-      never drift. The one exception is a job's engagement launch,
-      whose session is built after the launch's awaits: it keeps every plugin
-      this resolution admitted and may only ADD plugins assigned since
-      (#1179, ``_with_late_assignments``) — never drop or re-check one. The
-      caller (``delegate_to_agent``) owns the permit's lifetime from here.
-      Legacy sync/non-voice async tasks use ``_permit_release_callback``;
-      accepted async voice jobs transfer the permit to ``JobRegistry`` at
-      ``bind_task``; a job's launch hands it to ``rec.permit`` for release by
-      an ``EngagementRegistry`` terminal transition (or
-      ``_finalize_engagement``).
+      never drift. The caller (``delegate_to_agent``) owns the permit's
+      lifetime from here. Legacy sync/non-voice async tasks use
+      ``_permit_release_callback``; accepted async voice jobs transfer the
+      permit to ``JobRegistry`` at ``bind_task``.
     """
     channel = str((origin or {}).get("channel", ""))
 
@@ -6012,10 +5461,7 @@ async def _prelaunch(
     # execution_role == role (agent.py sets both to self.config.role); on
     # a delegated turn _run_delegated_agent overwrites execution_role with
     # the delegate's role while `role` stays the delegator (read by the
-    # v0.76 provenance/authz system — leave it). The InCasaDriver
-    # interactive-executor inheritance path (in_casa_driver.py:113) is a
-    # tracked residual — unreachable today as no executor grants
-    # delegate_to_agent.
+    # v0.76 provenance/authz system — leave it).
     caller_role = str((origin or {}).get("execution_role")
                       or (origin or {}).get("role", ""))
     caller_cfg = _agent_role_map.get(caller_role) if caller_role else None
@@ -6028,10 +5474,6 @@ async def _prelaunch(
     # raising TypeError out of the authorization boundary.
     if not isinstance(agent_name, str):
         agent_name = ""
-    # S7a: a specialist starting its OWN job targets itself — no delegation,
-    # so neither the ACL nor the depth cap applies; every later gate does.
-    self_host = bool(_self_host_prelaunch.get() and caller_cfg is not None
-                     and agent_name == caller_role)
 
     # #433: accept a delegate's PERSONA DISPLAY NAME as well as its role id.
     # Casa advertises both to the model — `_render_delegates_block` names the
@@ -6047,7 +5489,7 @@ async def _prelaunch(
     # display name happens to be another delegate's role id cannot shadow it.
     # A name matching two declared delegates is REFUSED, not guessed —
     # picking one silently is the failure mode this fix exists to remove.
-    if not self_host and caller_cfg is not None and agent_name not in declared:
+    if caller_cfg is not None and agent_name not in declared:
         candidates = _declared_name_candidates(agent_name, declared)
         if len(candidates) > 1:
             _log_delegation_denial(caller_role, agent_name, "delegation_ambiguous_name")
@@ -6064,7 +5506,7 @@ async def _prelaunch(
             # and launch target uses the role id, never the display name.
             agent_name = candidates[0]
 
-    if not self_host and (caller_cfg is None or agent_name not in declared):
+    if caller_cfg is None or agent_name not in declared:
         _log_delegation_denial(caller_role, agent_name, "delegation_not_declared")
         return None, None, None, None, _result({
             "status": "error", "kind": "delegation_not_declared",
@@ -6151,12 +5593,9 @@ async def _prelaunch(
             ),
         })
 
-    # Depth cap: prevent delegation chains beyond depth=1. #283: read the
-    # EFFECTIVE depth — ambient origin, else the bound engagement record's
-    # origin (interactive children are depth-stamped on the record, and
-    # in_casa turns inherit the parent task's origin_var, not the record's).
+    # Depth cap: prevent delegation chains beyond depth=1.
     current_depth = _effective_delegation_depth(origin)
-    if not self_host and current_depth >= _MAX_DELEGATION_DEPTH:
+    if current_depth >= _MAX_DELEGATION_DEPTH:
         return None, None, None, None, _result({
             "status": "error",
             "kind": "delegation_depth_exceeded",
@@ -6166,29 +5605,17 @@ async def _prelaunch(
             ),
         })
 
-    # A4 mode gate — BEFORE target resolution. A job's engagement needs a
-    # text channel (a scheduled fire on a voice trigger reaches here; the
-    # start_job tool refuses voice itself). Async is accepted only when ingress
+    # A4 mode gate — BEFORE target resolution. Async is accepted only when ingress
     # bound a current acknowledged delivery route on the server-owned WS
     # connection; SSE and route-shaped tool/context spoofing fail here before
     # requires/concurrency/progress or any launch side effect.
-    if channel == "voice" and mode == "interactive":
-        return None, None, None, None, _result({
-            "status": "error",
-            "kind": "mode_unsupported_on_voice",
-            "message": (
-                "A background job cannot start on the voice channel — it "
-                "needs a text channel."
-            ),
-        })
     if (channel == "voice" and mode == "async"
             and not deferred_delivery_available(origin)):
         return None, None, None, None, _background_delivery_unavailable_result(origin)
     # #1015: a Casa-dispatched plugin-setup turn may delegate only in sync
-    # mode. An async delegation or a job launch returns a non-error "pending"
-    # result that the courier's outcome report would count as a delegation
-    # that went through, while a later turn can never carry the setup
-    # identity; an error result here, BEFORE any record exists,
+    # mode. An async delegation returns a non-error "pending" result that the
+    # courier's outcome report would count as a delegation that went through,
+    # while a later turn can never carry the setup identity; an error result here, BEFORE any record exists,
     # returns the courier row to pending under its bounded budget instead of
     # consuming it.
     from provenance import CASA_PLUGIN_TURN_TARGETS
@@ -6228,23 +5655,12 @@ async def _prelaunch(
     # NOT depend on the requires gate having run — see docstring). No
     # limiter wired (`_specialist_limiter is None`) means no cap: `permit`
     # stays None and every downstream release is a guarded no-op.
-    if mode == "interactive" and _engagement_registry is not None:
-        for rec in _engagement_registry.active_and_idle():
-            if rec.kind == "specialist" and rec.role_or_type == agent_name:
-                title = (rec.origin.get("job") or {}).get("title") or rec.task[:80]
-                return None, None, None, None, _result({
-                    "status": "error", "kind": "engagement_busy",
-                    "agent": agent_name, "engagement_id": rec.id,
-                    "message": f"{_display_name_for_role(agent_name)} already has an open "
-                               f"engagement: {title}. Wait for it to finish, or cancel it "
-                               "by asking me.",
-                })
     permit = None
     # The permit is taken here, before the agent's lane: a delegation refused
     # busy creates no task and posts no start line. A caller that takes its
     # own permit says so with ``skip_permit``.
     if _specialist_limiter is not None and not skip_permit:
-        scope = _delegation_scope(origin, agent_name, mode)
+        scope = _delegation_scope(origin, agent_name)
         permit = _specialist_limiter.try_acquire(scope)
         if permit is None:
             if _specialist_telemetry is not None:
@@ -7340,520 +6756,14 @@ async def _start_voice_async_job(
     })
 
 
-async def _launch_interactive_engagement(
-    agent_name: str, task_text: str, context_text: str, origin: dict,
-    *, job: background_jobs.JobDecl,
-    plugin_host: background_jobs.JobHost | None = None,
-    self_host: bool = False,
-    task_birth: "TaskBirth | None" = None,
-) -> dict:
-    """One launch owner for background jobs, hosted on a specialist or run
-    by a resident's plugin worker (``plugin_host``): the job runs as an
-    engagement with its own long session. ``self_host`` (S7a): a specialist starting
-    its own job — the prelaunch skips the ACL and the depth cap, and the
-    record is stamped at depth 1. *task_birth* is the job's birth as its
-    launcher decided it; without one it is decided here, once."""
-    import agent as agent_mod
-
-    if plugin_host is None:
-        _self_tok = _self_host_prelaunch.set(self_host)
-        try:
-            agent_name, cfg, resolution, permit, error = await _prelaunch(
-                agent_name, origin, "interactive", task_text, context_text)
-        finally:
-            _self_host_prelaunch.reset(_self_tok)
-        if error is not None:
-            return error
-    else:
-        cfg = _agent_role_map.get(agent_name)
-        if cfg is None:
-            return _result({"status": "error", "kind": "unknown_agent"})
-        for field, value, limit in (
-            ("task", task_text, specialist_limits._MAX_TASK_CHARS),
-            ("context", context_text, specialist_limits._MAX_CONTEXT_CHARS),
-        ):
-            if not isinstance(value, str):
-                return _result({"status": "error", "kind": "invalid_argument",
-                                "field": field, "message": f"{field} must be a string."})
-            if len(value) > limit:
-                return _result({"status": "error", "kind": "input_too_large",
-                                "field": field, "length": len(value), "limit": limit})
-        if _effective_delegation_depth(origin) >= _MAX_DELEGATION_DEPTH:
-            return _result({"status": "error", "kind": "delegation_depth_exceeded"})
-        if origin.get("channel") == "voice":
-            return _result({"status": "error", "kind": "job_needs_text_channel"})
-        from provenance import CASA_PLUGIN_TURN_TARGETS
-        if origin.get("synthetic") in CASA_PLUGIN_TURN_TARGETS:
-            return _result({"status": "error", "kind": "mode_unsupported_on_setup_turn"})
-        from plugin_grants import withhold_env_unresolved
-        try:
-            resolution = plugin_registry.ResolutionResult(
-                registry_valid=True, plugins=[plugin_host.plugin], issues=[])
-            resolution, _ = withhold_env_unresolved(
-                resolution, context=f"plugin job {agent_name} launch")
-            if not resolution.plugins:
-                return _result({"status": "error", "kind": "plugin_env_unresolved",
-                                "plugin": plugin_host.plugin.name})
-        except Exception as exc:
-            return _result({"status": "error", "kind": "plugin_unavailable",
-                            "message": str(exc)})
-        permit, refusal = background_jobs.acquire_job_permit(
-            plugin_host, _specialist_limiter)
-        if refusal is not None:
-            return _result(refusal)
-    owned = permit
-    spawn_owned = None
-    casa_grants = SPECIALIST_CASA_GRANTS
-    # #1277: who started the job, evaluated once, here, from the launching
-    # origin; both renderers read it from the record, never from markers.
-    origin["job"] = background_jobs.initial_job_state(
-        job, started_by=background_jobs.job_started_by(origin),
-        context=context_text if isinstance(context_text, str) else "",
-        self_host=self_host)
-    casa_grants += background_jobs.JOB_CASA_GRANTS
-    if plugin_host is not None:
-        casa_grants = background_jobs.PLUGIN_JOB_CASA_GRANTS
-        origin["plugin_job"] = {"plugin": plugin_host.plugin.name, "model": cfg.model}
-    try:
-        # #283: agent-spawn cap — before any of the launch's awaits below. Operator-exempt only when positively marked
-        # (_operator_turn); absence = agent context, fail closed.
-        if _agent_spawn_limiter is not None and _is_agent_context(origin):
-            spawn_owned = _agent_spawn_limiter.try_acquire()
-            if spawn_owned is None:
-                return _agent_spawn_cap_refusal()
-            origin["_agent_spawned"] = True
-        # #283 (INV-ENG-004 gap 2): interactive children carry a
-        # delegation depth exactly as ephemeral children do — stamped on
-        # the origin the record persists; the depth gate reads it back
-        # through the engagement-record fallback, so an interactively
-        # engaged specialist cannot delegate onward. Unconditional:
-        # operator-initiated children run at depth 1 too.
-        # S7a: a specialist's own job is never deeper than one, as a
-        # resident-started job is — it cannot delegate onward either way.
-        origin["delegation_depth"] = (
-            1 if self_host else _effective_delegation_depth(origin) + 1)
-        # Task 6 (spec §4.6): the `owned` lexical ownership guard (try/finally
-        # around this whole body) releases `permit` on ANY exit before launch
-        # transfer — including a CancelledError raised at any await below and
-        # every early error return here — so these paths need no inline
-        # release. Ownership transfers to the engagement record only AFTER
-        # driver.start() succeeds (see the `owned = None` there).
-        # A job talks to the operator in their direct chat: it needs the
-        # Telegram channel, and a request that came from elsewhere is refused.
-        if _channel_manager is None:
-            return _result({"status": "error", "kind": "no_channel_manager",
-                            "message": "channel manager missing"})
-        refusal = _job_origin_refusal(origin)
-        if refusal is not None:
-            return refusal
-        # The job talks through the bot of its origin's route, which the
-        # record persists with the origin.
-        transport = _transport()
-        if transport is None:
-            return _result({"status": "error", "kind": "channel_unavailable",
-                            "message": "the Telegram channel is not running"})
-        try:
-            channel = transport.endpoint_for_route(origin, site="job_launch")
-        except (RouteMissing, AddressError, EndpointUnavailable) as exc:
-            logger.error("job launch for %s: no Telegram endpoint for the "
-                         "origin: %s", agent_name, exc)
-            return _result({"status": "error", "kind": "channel_unavailable",
-                            "message": "the Telegram channel is not running"})
-        # §3.8 (Sol #4): record the specialist's plugin binding so verify can
-        # disclose this engagement if a later plugin_update supersedes its
-        # artifact (informational — mirrors the executor-engagement case). The
-        # specialist runs on the same tier:role resolution _build_specialist_
-        # options uses below.
-        # Sol round-3 H7b: resolve ONCE and feed the SAME result to both the
-        # engagement record and the options builder, so a concurrent update can't
-        # make the recorded binding disagree with what actually launches.
-        # A5: when the requires gate (Task 5) already resolved this agent's
-        # plugins (non-empty `cfg.requires`), reuse that SAME ResolutionResult
-        # instead of resolving again — the engagement record's binding must
-        # never disagree with what the requires gate actually validated.
-        # `resolution` (from `_prelaunch`) is None whenever `cfg.requires` is
-        # empty, in which case this resolves fresh exactly as before Task 5.
-        # #1179: the gate resolved before the launch's earlier awaits, and this
-        # session is built after them, so a requires target resolves here too
-        # and ADDS what was assigned in between (`_with_late_assignments`) —
-        # keeping every plugin the gate admitted. Synchronous on purpose, and a
-        # failed resolve keeps the gate's set.
-        if plugin_host is not None:
-            _spec_res = resolution
-        elif resolution is not None:
-            try:
-                _spec_tier = (_agent_registry.tier_for_role(agent_name)
-                              if _agent_registry is not None else None) or "specialist"
-                _spec_res = _with_late_assignments(
-                    resolution,
-                    plugin_registry.resolve_for(f"{_spec_tier}:{agent_name}"))
-            except Exception as exc:  # noqa: BLE001
-                logger.warning(
-                    "specialist %s launch: late plugin resolve failed, "
-                    "launching with the requires gate's set: %s", agent_name, exc)
-                _spec_res = resolution
-        else:
-            _spec_tier = (_agent_registry.tier_for_role(agent_name)
-                          if _agent_registry is not None else None) or "specialist"
-            _spec_res = plugin_registry.resolve_for(f"{_spec_tier}:{agent_name}")
-        # #424 r3 (Terra r3-1 / Sol r3-2): filter ONCE, before the record
-        # is written — the record must pin what the session actually
-        # launches with, or a later resume (after the secret is wired)
-        # loads a plugin mid-engagement that the engagement never started
-        # with. The filtered result feeds BOTH the record and the options
-        # builder below (H7b), whose own filter normally no-ops; a secret
-        # that goes unresolved in between is withheld there, and its row then
-        # records the profile name the build's plan gives it (#1186).
-        from plugin_grants import withhold_env_unresolved
-        if plugin_host is None:
-            _spec_res, _ = withhold_env_unresolved(
-                _spec_res, context=f"specialist {agent_name} engagement")
-        _spec_arts = tuple(
-            {"name": rp.name, "artifact_id": rp.artifact_id, "path": rp.path,
-             # Task 5: recorded so a resumed session reproduces the same
-             # runtime identity via _resolution_from_recorded (above).
-             "manifest_name": rp.manifest_name}
-            for rp in _spec_res.plugins)
-        # Create record. #326: create() persists STRICTLY — a tombstone
-        # write failure raises (no ghost record); the permit is released by
-        # the outer finally (`owned` is still set here).
-        try:
-            rec = await _engagement_registry.create(
-                kind="plugin" if plugin_host is not None else "specialist",
-                role_or_type=agent_name, driver="in_casa",
-                # #1038: the brief's resolved disclosure rides the persisted
-                # origin; the engagement's DM sends inherit it (for_engagement).
-                task=task_text, origin=_launch_note(origin, task_text)[0],
-                plugin_artifacts=_spec_arts,
-                # v0.166.0: pin the specialist's OWN casa-framework grant so
-                # the bridge gate admits exactly what _build_specialist_options
-                # launches with — its declared tools (a specialist config may
-                # grant more than query/completion) plus the launch-mandatory
-                # grants. Without this the record is empty and every framework
-                # tool beyond the two mandatory ones is wrongly rejected.
-                tools_allowed=(tuple(grants_for_resolution(_spec_res))
-                               if plugin_host is not None else tuple(
-                                   t for t in (cfg.tools.allowed or ()) if t != "Skill"
-                               )) + casa_grants,
-                # #283: reservation rides the record from here (r4).
-                agent_spawn_permit=spawn_owned,
-                # a job is a task: born here when its launcher did not
-                **_task_record_fields(task_birth if task_birth is not None
-                                      else _task_birth("", task_text, agent_name, origin)),
-            )
-        except asyncio.CancelledError:
-            # create() already compensated the record.
-            raise
-        except Exception as exc:  # noqa: BLE001
-            return _result({
-                "status": "error", "kind": "record_persist_failed",
-                "message": str(exc)})
-        # Task 6 (spec §4.6): stash the permit on the engagement record so
-        # EVERY registry terminal transition (mark_error, mark_cancelled,
-        # mark_completed, try_transition_terminal) releases it — including
-        # the direct mark_error routes (resume/orphan failures in
-        # channels/telegram.py) that bypass `_finalize_engagement`.
-        # `_finalize_engagement` also releases it as an idempotent fallback.
-        # Ownership is NOT yet transferred here: `owned` stays set until
-        # driver.start() succeeds, so a cancellation/error at any await
-        # before that still releases via the outer finally (all releases
-        # are idempotent).
-        rec.permit = permit
-        # #283 (design r4): the spawn reservation transferred at create —
-        # a cancellation between here and driver-live must NOT release a
-        # token whose durable record stays live; terminal transitions own
-        # it now (release-both in _release_permit). The finally sees None.
-        spawn_owned = None
-        # #678 (Terra, seam rounds 3+4): ONE CancelledError handler
-        # covering the WHOLE interval from the committed create() through
-        # the ownership transfer. Before it, this branch had no
-        # cancellation compensation at all past create(): a cancellation
-        # at _build_specialist_options or inside driver.start() escaped
-        # every handler, the outer finally released the permit, and a
-        # durably-ACTIVE record was left with no client. Per-await handlers were the wrong
-        # answer — the first round of this finding named driver.start()
-        # alone and the second named two more awaits, so the interval is
-        # covered once rather than a third handler added.
-        # #698: enrol this launch with the graceful stop, before the
-        # interval's first await.
-        _launch_handle = _register_launch_safe(rec.id)
-        try:
-            # Build options + start driver (off-loop: registry resolve is file IO,
-            # and so is opening the job's scratchpad with its brief).
-            _applied_plans: list = []
-            _ctx = origin["job"].get("context")
-            _pad_brief = (f"{task_text}\nContext: {_ctx}" if _ctx else task_text,
-                          operator_words(origin))
-
-            def _specialist_job_options():
-                return background_jobs.job_session_options(
-                    _build_specialist_options(
-                        cfg, resolution=_spec_res, extra_casa_tools=casa_grants,
-                        plan_out=_applied_plans, task_id=rec.id),
-                    rec, brief=_pad_brief)
-            try:
-                if plugin_host is not None:
-                    options = await asyncio.to_thread(
-                        _build_plugin_job_options, rec, _spec_res,
-                        plan_out=_applied_plans, brief=_pad_brief)
-                else:
-                    options = await asyncio.to_thread(_specialist_job_options)
-            except Exception as exc:
-                _abort = await _abort_launch_inline(
-                    channel, rec,
-                    kind="options_build_failed", message=str(exc))
-                if _abort is LaunchAbortResult.PERSIST_FAILED:
-                    owned = None
-                return _result({"status": "error", "kind": "options_build_failed",
-                                "message": str(exc)})
-            # S8: the record stores what was BUILT — the plan the builder
-            # handed back through ``plan_out``, persisted before the client
-            # starts; never a re-read (a mutation could move the snapshot
-            # between the build and the read). The profile captured at the
-            # requires gate reaches it only as the plan's own fallback for a
-            # plugin no longer assigned live (S8 §5, #1186).
-            try:
-                _applied = _applied_plans[-1].effective_profiles() if _applied_plans else {}
-                await _engagement_registry.update_plugin_profiles(rec.id, _applied)
-            except Exception as exc:  # noqa: BLE001
-                # A record that cannot say what this build enforces must not
-                # start: the next resume's fallback would read it.
-                _abort = await _abort_launch_inline(
-                    channel, rec,
-                    kind="profile_persist_failed", message=str(exc))
-                if _abort is LaunchAbortResult.PERSIST_FAILED:
-                    owned = None
-                return _result({"status": "error", "kind": "profile_persist_failed",
-                                "message": str(exc)})
-
-            prompt = background_jobs.launch_prompt(
-                job, task_text, context_text,
-                job_id=rec.id, started_by=rec.origin["job"].get("started_by"),
-                can_ask=plugin_host is None)
-
-            driver = getattr(agent_mod, "active_engagement_driver", None)
-            if driver is None:
-                _abort = await _abort_launch_inline(
-                    channel, rec,
-                    kind="no_driver",
-                    message="engagement driver not initialized")
-                # A durable win releases the permit inside the registry
-                # transition; the outer finally releases it again
-                # (idempotent). PERSIST_FAILED is the exception:
-                if _abort is LaunchAbortResult.PERSIST_FAILED:
-                    # #757: the transition rolled back, so the record is
-                    # still LIVE — and a live record keeps its permit. The
-                    # outer `finally` would otherwise free this engagement's
-                    # scope slot while its record is still resumable, the
-                    # hazard engagement_registry warns about at the strict
-                    # release. Transfer it exactly as the record_live arm
-                    # above does; whatever takes the record terminal later
-                    # (reap or cancel, both through _finalize_engagement)
-                    # releases it.
-                    owned = None
-                return _result({"status": "error", "kind": "no_driver",
-                                "message": "engagement driver not initialized"})
-            # Open the job's session: its reader and its delivery worker
-            # start. A failure before the session is registered is a launch
-            # abort; once registered, session loss owns every failure.
-            try:
-                await driver.open(rec, options=options)
-            except Exception as exc:  # noqa: BLE001
-                await _abort_launch_inline(
-                    channel, rec,
-                    kind="driver_start_failed", message=str(exc))
-                return _result({"status": "error", "kind": "driver_start_failed",
-                                "message": str(exc)})
-            if (_engagement_registry is not None
-                    and _engagement_registry.launch_shutdown_active()):
-                _detail = "Casa was stopping when this launch was cancelled"
-                await _report_launch_death_inline(
-                    channel, rec, kind="launch_cancelled",
-                    detail=_detail, driver=driver)
-                return _result({
-                    "status": "error", "kind": "launch_cancelled",
-                    "message": _detail,
-                })
-            # The brief: the job's first and only launch write. The delivery
-            # worker writes it, admitted at write time — a cancel landing
-            # first means it is never written. From here the session's reader
-            # owns the job.
-            driver.enqueue_brief(rec, prompt)
-
-            owned = None  # __TRANSFER_INTERACTIVE__
-            _record_launch_safe(agent_name)
-            return _result({
-                "status": "pending",
-                "engagement_id": rec.id,
-                "agent": agent_name,
-                "mode": "interactive",
-            })
-        except asyncio.CancelledError:
-            _abort_launch_on_cancel(channel, rec)
-            raise
-        finally:
-            _unregister_launch_safe(_launch_handle)
-            # The launch lets go of the job: its delivery worker, which wrote
-            # nothing while the launch was in flight, re-reads the job.
-            _wake = getattr(getattr(agent_mod, "active_engagement_driver", None),
-                            "wake_worker", None)
-            if callable(_wake):
-                _wake(rec.id)
-
-    finally:
-        if owned is not None:
-            owned.release()
-        if spawn_owned is not None:
-            spawn_owned.release()
-
-
-async def _start_job_on_host(host: Any, task: str, context: str, origin: dict,
-                             *, self_host: bool = False) -> dict:
-    """S6 §3.3 — the ONE job launcher, from the resolved host onward: the claim
-    (INV-BGJOB-006), the specialist's plugin pin before any await, the one
-    launch owner with ``plugin_host`` only for a resident host, and the claim's
-    release in ``finally``. ``start_job`` calls it after its own refusals; the
-    scheduled fire (``start_scheduled_job``) calls it with a scheduled origin —
-    one place knows how a job is launched, not two edits that must agree."""
-    role, job = host.role, host.decl
-    # A job reports to the operator (its start, parked, question and ended
-    # lines): a surface of its host, so it starts only where that host's own
-    # chat is open — never falling back to the resident's chat.
-    surface = _host_surface_refusal(role)
-    if surface is not None:
-        return _result({"status": "error", "kind": surface.kind,
-                        "message": surface.text})
-    refusal = background_jobs.claim_job_start(host, _engagement_registry)
-    if refusal is not None:
-        return _result(refusal)
-    if host.kind == "specialist":
-        # S1b: pin the SELECTED plugin's registry identity now, before any
-        # await, so the job guard still sees it when the plugin is unassigned
-        # while the launch awaits (the record's artifact rows come from a later
-        # resolution). No `model`: that key is the resident worker's, and the
-        # record stays a specialist engagement (the worker path keys on kind).
-        origin["plugin_job"] = {"plugin": background_jobs.host_plugin_name(host)}
-    try:
-        return await _launch_interactive_engagement(
-            role, task, context, origin,
-            job=job, plugin_host=host if host.kind == "resident" else None,
-            task_birth=_task_birth("", task, role, origin),
-            **({"self_host": True} if self_host else {}))
-    finally:
-        background_jobs.release_job_start(background_jobs.host_plugin_name(host))
-
-
-def _host_surface_refusal(role: str) -> Any:
-    """The capability rule for a job's host *role*: ``None`` when its own
-    chat is open (the resident's always is), else the typed refusal."""
-    import own_voice
-    return own_voice.require_open_chat(role, label=_display_name_for_role(role))
-
-
-async def start_scheduled_job(role: str, trig: Any) -> None:
-    """S6 §3.3 (INV-TRIG-022): a scheduled trigger whose target is a plugin job.
-    No resident turn: the host is resolved now (it may have changed since the
-    entry was written), the operator's identity and clearance are built exactly
-    as the DM ingress builds them for the authenticated operator, the origin
-    carries what the job's delivered slots and the recall gate read, and the
-    ONE launcher starts the job. A fire that cannot start it tells the operator
-    once — the admission decision as a past event at this occurrence — naming
-    the hosting specialist (the resident when there is no host); with
-    no operator to tell, it only logs. Nothing is retried before the next
-    occurrence."""
-    import authz_grants
-    import background_jobs
-    import chat_notes
-    import ingress_identity as ingress_mod
-    import result_broker as rb
-    from log_cid import new_cid
-    from provenance import scheduled_delivery_markers
-    import scheduled_asks
-
-    cfg = _agent_role_map.get(role)
-    delegates = [d.agent for d in (getattr(cfg, "delegates", None) or [])]
-    host = background_jobs.find_job_host(str(trig.job), role, delegates)
-    identity = authz_grants._live_operator_identity()
-    if identity is None:
-        logger.warning("scheduled job %s for %s: no operator to tell; not started", trig.name, role)
-        return
-    chat_id, user_id = identity
-    title = str(getattr(getattr(host, "decl", None), "title", "") or trig.job)
-    label = rb.post_label(host.role if host is not None else role)
-
-    async def tell(reason: str) -> None:
-        line = chat_notes.bounded_line('{label}: "{title}" did not start — ' + reason,
-                                       label=label, fields={"title": title})
-        # Casa's own notice, through Casa's bot; the chat's agent reads the
-        # same line as a note at its next turn in that bot's chat.
-        channel = _casa_endpoint()
-        try:
-            if channel is not None:
-                await channel.deliver_casa_notice(chat_id, line)
-        except Exception as exc:  # noqa: BLE001 — nothing more is attempted
-            logger.warning("scheduled job notice failed: %s", type(exc).__name__)
-        if channel is not None and channel.has_bot_id:
-            chat_notes.record(channel.bot_id, chat_id, line)
-
-    if host is None:
-        await tell("no host was available at this occurrence.")
-        return
-    try:
-        trusted = ingress_mod.ingress_identity(
-            "telegram", sender_id=str(user_id),
-            sender_display_name="operator",
-            sender_is_operator=True)
-        clearance = trusted.server_origin.clearance
-    except Exception:  # noqa: BLE001 — no identity ⇒ the "no operator" refusal (C2)
-        logger.warning("scheduled job %s for %s: operator identity unavailable; not started",
-                       trig.name, role, exc_info=True)
-        return
-    origin = {
-        "role": role, "execution_role": role, "channel": trig.channel,
-        "source": "scheduler", "message_type": "scheduled",
-        "chat_id": chat_id, "user_id": user_id, "user_name": "operator",
-        "cid": new_cid(), "trigger": trig.name,
-        "_origin_route": "telegram", "_origin_clearance": clearance,
-        **scheduled_delivery_markers(
-            trig.channel, scheduled_asks.epoch_for(role, f"{trig.type}-{trig.name}")),
-        "_scheduled_job": True,
-    }
-    # The job has no parent turn: its route is decided here, once, and
-    # persists with its record, so every later post and question of the job
-    # goes through the same bot whatever the role is bound to later.
-    transport = _transport()
-    if transport is not None:
-        origin["_tg_bot"] = transport.route_for(role)
-    result = await _start_job_on_host(host, str(trig.task or title), str(trig.context or ""), origin)
-    try:
-        payload = json.loads(result["content"][0]["text"])
-    except Exception:  # noqa: BLE001 — an unreadable result is a failed launch
-        payload = {"status": "error", "kind": "unknown"}
-    if payload.get("status") == "error":
-        kind = str(payload.get("kind") or "unknown")
-        if kind.startswith("own_chat_"):
-            # the host's own chat is not open: its job posts nowhere, and the
-            # resident's chat is not its place either
-            logger.info("scheduled job %s for %s not started: %s",
-                        trig.name, role, kind)
-            return
-        reason = {
-            "job_busy": "another job of this plugin held the claim at this occurrence.",
-            "busy": "Casa was at its work limit at this occurrence.",
-            "job_not_declared": "no host was available at this occurrence.",
-        }.get(kind, f"({kind}).")
-        await tell(reason)
-
-
 async def tell_schedule_refusal(owner_role: str, line: str) -> None:
     """Try once to tell the operator that a schedule of *owner_role*'s (an
     entry with ``to``) did not run, or did not finish: *line*, as Casa's own
-    notice through Casa's bot, as ``start_scheduled_job`` tells a job that did
-    not start. One attempt, no retry. Only a notice Telegram took is also kept
-    for the agent of *owner_role*'s chat, which reads it as a note at its next
-    turn there that reads the chat's notes (a line asking it to carry on does
-    not); one that was not delivered was not said. With no operator to tell,
-    it only logs."""
+    notice through Casa's bot. One attempt, no retry. Only a notice Telegram
+    took is also kept for the agent of *owner_role*'s chat, which reads it as
+    a note at its next turn there that reads the chat's notes (a line asking
+    it to carry on does not); one that was not delivered was not said. With
+    no operator to tell, it only logs."""
     import authz_grants
     import chat_notes
 
@@ -7889,110 +6799,6 @@ _TASK_FIELD = {"type": "string", "description": (
     "where it is.")}
 _CONTEXT_FIELD = {"type": "string", "description": (
     f"At most {specialist_limits._MAX_CONTEXT_CHARS:,} characters.")}
-
-
-@tool(
-    "start_job",
-    "Start a background job: one listed in <jobs>, or, for a specialist, one its own "
-    "plugins declare. A job <jobs> lists as a delegate's own is started by delegating the "
-    "request to that delegate. It runs as one long session, and the chat's resident is "
-    "notified when it ends.",
-    {"type": "object",
-     "properties": {
-         "job": {"type": "string"},
-         "task": _TASK_FIELD,
-         "context": _CONTEXT_FIELD,
-     },
-     "required": ["job", "task", "context"]},
-)
-async def start_job(args: dict) -> dict:
-    origin = _snapshot_origin()
-    if origin.get("channel") == "voice":
-        return _result({"status": "error", "kind": "job_needs_text_channel"})
-    caller = str(origin.get("execution_role") or origin.get("role", ""))
-    cfg = _agent_role_map.get(caller)
-    # S7a (INV-BGJOB-008): a specialist's own delegated or pinned turn (no
-    # engagement bound) starts only a job its own plugins declare, hosted on
-    # itself; every other caller resolves hosts exactly as before.
-    self_host = (engagement_var.get(None) is None
-                 and getattr(cfg, "kind", "") == "specialist")
-    if self_host:
-        hosts = background_jobs.own_job_hosts(caller)
-        host = next((h for h in hosts
-                     if h.decl.qualified_name == args.get("job", "")), None)
-        # the work's origin: the calling turn's, without the markers that identify
-        # the calling turn (its quota and echo key, its conversation, its
-        # task's delivery: the job is a task of its own, born at its launch)
-        from provenance import TASK_DELIVERY_KEY
-        origin = {k: v for k, v in origin.items()
-                  if k not in ("_delegation_id", "_delegated_session_id",
-                               TASK_DELIVERY_KEY)}
-    else:
-        # A specialist's list names the colleagues it may ask; it never makes
-        # their jobs startable from the specialist.
-        delegates = ([] if getattr(cfg, "kind", "") == "specialist"
-                     else [d.agent for d in (getattr(cfg, "delegates", None) or [])])
-        host = background_jobs.find_job_host(args.get("job", ""), caller, delegates)
-    if host is None:
-        names = [h.decl.qualified_name for h in (
-            hosts if self_host else background_jobs.startable_jobs(caller, delegates))]
-        return _result({
-            "status": "error", "kind": "job_not_declared",
-            "message": "Startable jobs: " + (", ".join(names) or "none"),
-        })
-    role, job = host.role, host.decl
-    result = await _start_job_on_host(host, args.get("task", ""), args.get("context", "") or "", origin,
-                                      **({"self_host": True} if self_host else {}))
-    payload = json.loads(result["content"][0]["text"])
-    if payload.get("status") == "pending":
-        await _acknowledge_job_start(payload.get("engagement_id"))
-    if self_host:
-        # #1229: a specialist relays its own start to the operator; the id is
-        # Casa's, not theirs — every result names the job instead
-        payload.pop("engagement_id", None)
-    if payload.get("kind") == "busy":
-        payload["message"] = "Casa is at its concurrent-work limit. Try again shortly."
-        return _result(payload)
-    if payload.get("status") == "pending":
-        payload.update(
-            job=job.qualified_name, title=job.title, agent=role,
-            message=f"Started {job.title}.")
-        return _result(payload)
-    return _result(payload) if self_host else result
-
-
-_START_LINE_TIMEOUT_S = 10.0
-
-
-async def _acknowledge_job_start(engagement_id: Any) -> None:
-    """The start of a job the operator started — directly or through an agent
-    acting on their message — acknowledged in the chat: 👍 on his request, or,
-    when that cannot be put there, the silent start line. A job the scheduler
-    started gets neither, and nor does one an agent started on its own: neither
-    was asked for in the chat. Each step is bounded; a failure is logged with
-    its class."""
-    rec = (_engagement_registry.get(engagement_id)
-           if _engagement_registry is not None and isinstance(engagement_id, str)
-           else None)
-    if rec is None or (rec.origin.get("job") or {}).get("started_by") != "operator":
-        return
-    channel = _transport()
-    react = getattr(channel, "react_job_request", None)
-    if callable(react):
-        try:
-            if await asyncio.wait_for(react(rec), _START_LINE_TIMEOUT_S):
-                return
-        except Exception as exc:  # noqa: BLE001 — the start line stands in
-            logger.warning("job %s reaction not set: %s", rec.id[:8],
-                           type(exc).__name__)
-    poster = getattr(channel, "post_job_start_line", None)
-    if not callable(poster):
-        return
-    try:
-        await asyncio.wait_for(poster(rec), _START_LINE_TIMEOUT_S)
-    except Exception as exc:  # noqa: BLE001 — a start line is never the job's fault
-        logger.warning("job %s start line not posted: %s", rec.id[:8],
-                       type(exc).__name__)
 
 
 def _delegation_mode_for(cfg: Any, mode: str) -> str:
@@ -8044,8 +6850,7 @@ async def delegate_to_agent(args: dict) -> dict:
     return ``pending`` immediately.
 
     ``mode="interactive"`` is retired and refused (``interactive_retired``)
-    before any gate; a specialist's background job still runs as an
-    engagement, through ``start_job``.
+    before any gate.
     """
     # TOTAL over arbitrary JSON, exactly as the `mode` coercion below is and
     # for the same reason: `args` can carry any type on the paths that don't
@@ -9330,16 +8135,15 @@ def _operator_chat_refusal(origin: dict, *, changes: bool, not_private: str,
                            not_direct: str) -> dict | None:
     """The refusal of a tool over the operator's private data, or None when
     the turn may use it: the turn's clearance is ``private``; and, for a
-    change, it is a direct turn in the operator's own chat outside any
-    engagement. Synchronous, so a caller runs it before its first await."""
+    change, it is a direct turn in the operator's own chat. Synchronous, so a
+    caller runs it before its first await."""
     if _memory_reader(origin) != "private":
         return {"status": "error", "message": not_private}
     if changes:
         from provenance import turn_provenance
         prov = turn_provenance()
         if (prov.transport not in ("dm", "button")
-                or prov.execution != "direct"
-                or engagement_var.get(None) is not None):
+                or prov.execution != "direct"):
             return {"status": "error", "message": not_direct}
     return None
 
@@ -9347,7 +8151,7 @@ def _operator_chat_refusal(origin: dict, *, changes: bool, not_private: str,
 def _contacts_gate(origin: dict, *, changes: bool = False):
     """``(store, refusal)``: the guards every contact tool runs, in order —
     the turn's clearance is ``private``; for a change, a direct turn in the
-    operator's own chat outside any engagement; the store is available.
+    operator's own chat; the store is available.
     Synchronous, so a caller runs it before its first await."""
     from contacts import service as contacts_service
     refusal = _operator_chat_refusal(
@@ -10769,9 +9573,8 @@ def _effective_caller_role() -> str | None:
     The EXECUTING role first: Casa stamps ``execution_role`` on the origin of
     every delegated run and pinned turn from the loaded config it runs
     (``_run_delegated_turn``, the stored-call settler's origin), while
-    ``origin["role"]`` there is the caller (the resident). Then an active
-    engagement's role (a background job, whose turn inherits the engager's
-    origin), then the origin's own role.
+    ``origin["role"]`` there is the caller (the resident). Then the origin's
+    own role.
 
     Returns None if nothing is bound — caller must refuse rather than fall
     back to a permissive default.
@@ -10783,11 +9586,6 @@ def _effective_caller_role() -> str | None:
     r = (origin or {}).get("execution_role")
     if r:
         return r
-    eng = engagement_var.get(None)
-    if eng is not None:
-        r = getattr(eng, "role_or_type", None)
-        if r:
-            return r
     r = (origin or {}).get("role")
     return r or None
 
@@ -11063,143 +9861,10 @@ async def casa_restart_supervised(_: dict) -> dict:
     return _result(await _post_supervisor_restart())
 
 
-# Strong references to the cancelled-launch owners
-# (``_abort_launch_on_cancel``): the cancelled launcher re-raises at once, so
-# without an anchor the task would be collectable mid-flight. The stop drains
-# it with the launch-death reporters.
-_CANCELLED_LAUNCH_TASKS: set = set()
-
-
-def _launch_cause_of(engagement_id: str) -> str:
-    """#698: the cause the stop recorded against this launch, or ``""``."""
-    if _engagement_registry is None:
-        return ""
-    try:
-        cause = _engagement_registry.launch_cause(engagement_id)
-    except Exception:  # noqa: BLE001 — a missing seam is simply no cause
-        return ""
-    # A non-string is not a cause (a test double's auto-attribute, a corrupt
-    # value): resolve toward "no stop", which is the arm that keeps today's
-    # behaviour rather than the arm that claims retention.
-    return cause if isinstance(cause, str) else ""
-
-
-def _register_launch_safe(engagement_id: str) -> Any:
-    """#698: enrol an in-flight launch with the engagement registry.
-
-    Never raises and never blocks a launch: an enrolment failure costs this
-    launch its shutdown cause, which is strictly the behaviour every launch has
-    today, whereas raising here would abort a launch that was about to succeed.
-    """
-    if _engagement_registry is None:
-        return None
-    try:
-        return _engagement_registry.register_launch(
-            engagement_id, asyncio.current_task())
-    except Exception:  # noqa: BLE001 — enrolment is never worth a launch
-        logger.warning("register_launch(%s) failed", engagement_id[:8],
-                       exc_info=True)
-        return None
-
-
-def _unregister_launch_safe(handle: Any) -> None:
-    """#698: drop the handle by identity. The CAUSE is deliberately kept."""
-    if handle is None or _engagement_registry is None:
-        return
-    try:
-        _engagement_registry.unregister_launch(handle)
-    except Exception:  # noqa: BLE001 — an unwind must complete
-        logger.warning("unregister_launch failed", exc_info=True)
-
-
-async def stop_engagement_launches(registry: Any) -> None:
-    """#698: the graceful stop's engagement-launch step, as ONE production
-    helper so that `casa_core`'s stop block holds a call rather than a copy.
-
-    Cause first, then the cancellation it explains, then wait: the launches
-    unwind while Telegram, the bus, the drivers and the registry are all still
-    up, which is what gives each dying launch's notice a live transport. Every
-    bound here is a no-output condition on a counterparty, never an elapsed
-    budget (D21).
-
-    Never raises: a stop that cannot complete this step still completes.
-    """
-    try:
-        issued = registry.begin_launch_shutdown()
-        if issued:
-            logger.info("graceful stop: cancelled %d in-flight engagement "
-                        "launch(es) with a recorded cause", issued)
-        await registry.drain_launches()
-    except Exception:  # noqa: BLE001 — shutdown must complete
-        logger.warning("graceful stop: draining engagement launches failed",
-                       exc_info=True)
-    # Every anchored reporter, ack, abort and cancelled-launch owner, drained
-    # together to joint quiescence (one anchor's completion can mint into
-    # another).
-    await _drain_anchored(_LAUNCH_DEATH_TASKS, _CANCELLED_LAUNCH_TASKS)
-    try:
-        registry.mark_launch_drains_complete()
-    except Exception:  # noqa: BLE001 — a fake registry without the mark
-        pass
-
-
-async def drain_launch_death_reports() -> None:
-    """#698: wait for every anchored launch-TERMINAL owner to finish.
-
-    Without this the reporters are cancelled by ``asyncio.run``'s final sweep
-    mid-notice — measured: the reporter dies inside its notice ``wait_for`` and
-    the operator is told nothing at all.
-
-    #757: the set now anchors TWO owners — the launch-death reporters and the
-    named-launch-failure aborts (``_spawn_launch_abort``) — so the termination
-    argument is restated for both rather than counted per launch. Every
-    anchored owner is internally bounded (a reporter by the driver-cancel and
-    quiesce timeouts), NONE of them spawns another anchored owner, and a
-    completed task never re-enters a later snapshot — so the loop terminates by
-    construction rather than by a clock, however many owners one launch's
-    unwind produced.
-    """
-    await _drain_anchored(_LAUNCH_DEATH_TASKS)
-
-
-async def _drain_anchored(*anchors: set) -> None:
-    """§2.A, diff r3 (Astra J2): wait for every task in the given anchors,
-    INCLUDING what the done callbacks of just-completed ones are about to mint,
-    and (diff r5, Astra J2) to JOINT quiescence across all of them: a task in
-    one anchor may mint into another (a cancelled-launch owner's completion
-    can mint a telling into the reporter set), so three drains in sequence let work into an already-drained set —
-    measured: the stop marked with 1 reporter pending. One pass that finds
-    nothing pending in ANY anchor, after a yield, is the only exit.
-
-    A task that has completed but whose done callbacks are still queued reads
-    as done to a snapshot, yet one of those callbacks may create the next
-    anchored task (an abandoned inline abort's telling; a never-started
-    owner's compensator). A drain that returned on that snapshot let the
-    stop mark its drains complete with a telling still to be minted —
-    measured: 0 bus messages, 1 pending telling at the stop's return. So an
-    empty snapshot is confirmed only after one yield to the loop, which runs
-    every queued callback; a second empty snapshot is final. Termination
-    holds as before: every anchored task is internally bounded and mints at
-    most one successor, so the chain is finite.
-    """
-    def _pending() -> list:
-        return [t for a in anchors for t in list(a) if not t.done()]
-
-    while True:
-        pending = _pending()
-        if pending:
-            await asyncio.gather(*pending, return_exceptions=True)
-            continue
-        await asyncio.sleep(0)
-        if not _pending():
-            return
-
-
 async def drain_delegation_settlements() -> None:
     """#767: wait for every delegation SETTLE tail whose verdict has landed.
 
-    The job-ledger twin of `drain_launch_death_reports`, with one more thing
-    to look at. A settle tail is minted by a delegation run's done callback
+    A settle tail is minted by a delegation run's done callback
     (`_attach_completion_callback._done`), which asyncio schedules on the loop
     when the run completes — so at any instant a verdict can be in one of two
     places: a PENDING TAIL in `_delegation_settle_tasks`, or a RIPE PRODUCER in
@@ -11242,1804 +9907,6 @@ async def drain_delegation_settlements() -> None:
             logger.warning("graceful stop: draining delegation settlements "
                            "failed", exc_info=True)
             return
-
-
-def _abort_launch_on_cancel(channel: Any, rec: "EngagementRecord") -> None:
-    """Sol r1 (#363 family): background compensation for a launch cancelled
-    AFTER its record was created but BEFORE its driver was confirmed live.
-    Without this, the cancellation unwound the tool call leaving a
-    durably-active record with nothing driving it.
-
-    Terra/Sol r2: the driver may in fact have gone LIVE before the
-    cancellation landed, so the compensation runs the driver's idempotent
-    terminal teardown (``cancel()``) as well as marking the record errored.
-    Fire-and-forget and strong-ref'd, since a cancelled task cannot await.
-
-    #678: the body is the SHARED launch-death reporter. It awaited
-    ``driver.cancel`` UNBOUNDED, ahead of everything else, so a wedged
-    teardown meant the record was never even marked; and it used
-    ``mark_error``, which persists best-effort and so returns True over a
-    swallowed tombstone-write failure. The reporter marks first
-    (strictly), then tells, then tears down under a bound — the finalize
-    funnel's own order, and safer here too: engagement tool authority is bound
-    to ``active``, so flipping first revokes the dying engagement's tools
-    sooner."""
-    import agent as agent_mod
-    driver = getattr(agent_mod, "active_engagement_driver", None)
-    # #698: the cause is READ, never inferred from the cancellation's shape.
-    # A stop wrote it against this exact row before it cancelled it; anything
-    # else — a creator cancel, a barge-in, a role eviction — carries none and
-    # keeps today's byte-identical sentence. The KIND is unchanged on both
-    # arms: `launch_cancelled` is the outcome, and the stop is a separate
-    # signal the registry stamps beside it (D32 — both facts travel, neither
-    # overwrites the other).
-    detail = ("Casa was stopping when this launch was cancelled"
-              if _launch_cause_of(rec.id)
-              else "the tool call was cancelled during launch")
-    if _engagement_registry is not None and _engagement_registry.launch_drains_complete() is True:
-        # Diff r1 (Astra J2): a launcher cancelled after the stop's last drain
-        # (it was not yet enrolled when the ledger was walked) must not mint a task the interpreter's final sweep destroys pending —
-        # the same rule as the owner's done callback. Loud; boot re-idles.
-        logger.error(
-            "launch %s was cancelled after the stop's drains completed — no "
-            "compensation minted; record left live for boot", rec.id[:8])
-        return
-    task = asyncio.ensure_future(_cancelled_launch_owner(
-        channel, rec, detail=detail, driver=driver))
-    _LAUNCH_DEATH_TASKS.add(task)
-    task.add_done_callback(
-        lambda t, _eid=rec.id: _launch_death_done(_eid, t))
-    _CANCELLED_LAUNCH_TASKS.add(task)
-    task.add_done_callback(_CANCELLED_LAUNCH_TASKS.discard)
-
-
-async def _cancelled_launch_owner(
-    channel: Any, rec: "EngagementRecord",
-    *, detail: str, driver: Any | None,
-) -> None:
-    """§2.A: the cancellation owner reports the death with the obligation
-    ARMED and then tells the engager what the report's outcome allows."""
-    outcome = await _report_launch_death(
-        channel, rec, kind="launch_cancelled", detail=detail,
-        driver=driver, owes_terminal_notification=True)
-    # REPORTED: tell live with the acknowledgement. PERSIST_FAILED (Astra
-    # J1.1): the record is live — the bounded uncommitted
-    # notice and the unarmed `launch_outcome_uncommitted` telling. A LOST race
-    # tells nobody: the winner owns its telling, and an armed bit alone is NOT
-    # permission to send — a surviving funnel leaves it armed while its own
-    # delivery is pending (Astra J1.2). An inline arm whose launcher was
-    # cancelled transfers its telling explicitly (`_await_inline_terminal`).
-    await _tell_engager_launch_outcome(
-        rec, outcome, kind="launch_cancelled", detail=detail, channel=channel)
-
-
-class LaunchDeathResult(enum.Enum):
-    """#678: the outcome of reporting a launch that left no terminal artifact.
-
-    Three-way ON PURPOSE (Sol, seam round 4): an untyped ``None`` conflates a
-    LOST terminal race — where the engagement really did report itself and the
-    engager must still be told ``pending`` — with a ROLLED-BACK persist, where
-    the record is still live and the engager must be told the launch failed.
-    Mapping one return value to either envelope lies in the other direction.
-    """
-
-    REPORTED = "reported"                 # durable error + operator told
-    ALREADY_TERMINAL = "already_terminal"  # lost the race; zero side effects
-    PERSIST_FAILED = "persist_failed"      # rolled back; record still LIVE
-
-
-_LAUNCH_DEATH_TASKS: set = set()
-"""#678: anchored launch-death reporters, held so the loop cannot collect one
-mid-flight. Casa-owned ``asyncio.create_task`` — never ``Query.spawn_task`` —
-so an SDK client teardown cannot find or cancel them, exactly as #632's
-detached finalize tail is anchored in ``_finalize_tail_tasks``."""
-
-
-def _launch_death_done(engagement_id: str, task: Any) -> None:
-    """#678: the done-callback is the ONLY observer a reporter has once its
-    launcher has unwound cancelled, so it must retrieve the outcome — an
-    unobserved reporter failure would be a second silent-death mode, which is
-    the very defect this exists to fix (same reasoning as
-    ``_finalize_tail_done``)."""
-    _LAUNCH_DEATH_TASKS.discard(task)
-    if task.cancelled():
-        logger.error(
-            "launch-death report for %s was CANCELLED — the operator may "
-            "not have been told", engagement_id[:8])
-        return
-    exc = task.exception()
-    if exc is not None:
-        logger.error(
-            "launch-death report for %s raised: %r", engagement_id[:8], exc)
-
-
-async def _report_launch_death(
-    channel: Any, rec: "EngagementRecord",
-    *, kind: str, detail: str, driver: Any | None,
-    owes_terminal_notification: bool = False,
-) -> "LaunchDeathResult":
-    """#678: the ONE owner of a launch that ended without a terminal artifact.
-
-    Asks the registry exactly ONE transactional question — flip this record to
-    ``error``, strictly, unless it is already terminal — and lets its three
-    outcomes decide everything. Earlier designs asked two separate questions,
-    "is it terminal?" then "did I win?", and both reads were unsound: a
-    lock-free status read can observe the uncommitted window of a strict
-    transition that a persist failure then rolls back, and ``mark_error``
-    persists BEST-EFFORT, so it returns True over a swallowed tombstone-write
-    failure and would report a death over a record that disk still calls
-    ``active``. ``casa_core.py``'s boot-replay refusal already
-    reasoned to the same conclusion in a committed comment and uses this same
-    primitive with ``strict=True``.
-
-    Deliberately NOT ``_finalize_engagement``: that funnel would double-notify
-    the engager over the bus and overwrite ``error_kind`` with
-    ``emit_completion_error``. Nothing here constructs ``completed``.
-
-    Never raises. Returns a :class:`LaunchDeathResult`.
-    """
-    if _engagement_registry is None:
-        return LaunchDeathResult.PERSIST_FAILED
-
-    try:
-        won = await _engagement_registry.try_transition_terminal(
-            rec.id, "error", strict=True, error_kind=kind,
-            error_message=detail,
-            # §2.A: the detached launch owner and the cancellation owner tell
-            # the engager themselves, so they arm the durable obligation the
-            # live telling then acknowledges; an inline launcher that returns
-            # an envelope passes False.
-            owes_terminal_notification=owes_terminal_notification,
-        )
-    except Exception as exc:  # noqa: BLE001 — strict persist failed + rolled back
-        # The record is STILL LIVE and disk agrees. Report nothing. But RETIRE
-        # the driver client — with no exception out of the driver, start()'s
-        # rollback never ran, so the client is registered over a transport
-        # that may already be dead and ``is_alive`` would hand the next
-        # operator message to an ended client instead of resuming.
-        logger.error(
-            "launch-death report %s: strict terminal transition did not "
-            "persist (rolled back, record left live): %s", rec.id[:8], exc)
-        await _cancel_driver_bounded(driver, rec)
-        return LaunchDeathResult.PERSIST_FAILED
-    if not won:
-        logger.info(
-            "launch-death report %s: record already terminal — the "
-            "engagement reported itself; nothing to tell", rec.id[:8])
-        return LaunchDeathResult.ALREADY_TERMINAL
-
-    # Inbound messages that die with the launch are told by the journal's
-    # terminal branch below, each one once.
-    await _cancel_driver_bounded(driver, rec)
-    await _settle_job_journal(rec, driver)
-    logger.warning(
-        "Engagement %s launch reported dead: kind=%s detail=%s",
-        rec.id[:8], kind, detail)
-    return LaunchDeathResult.REPORTED
-
-
-async def _settle_job_journal(engagement: Any, driver: Any) -> None:
-    """The job's message journal, terminal branch, run by every terminal
-    path after the job's client is closed: each operator message the session
-    transcript lacks is told as lost once, in reply to it;
-    one it holds goes silently, and the journal goes with the record. Each
-    notice is bounded by the channel. Then the job's scratchpad goes, in
-    memory and on disk, whatever the journal's settle did. Never raises."""
-    try:
-        settle = getattr(driver, "settle_journal_terminal", None)
-        if not callable(settle):
-            return
-        transport = _transport()
-
-        async def _tell(_rec: Any, _entry: dict) -> None:
-            # Told in reply to the operator's message, through the bot that
-            # received it: the notice's stored address names it.
-            if transport is None:
-                raise RuntimeError("no channel to tell a lost message")
-            notice = _entry.get("notice")
-            if not isinstance(notice, dict):
-                logger.warning("lost message of %s has no message to reply "
-                               "to; not told", str(getattr(_rec, "id", "?"))[:8])
-                return
-            address = TgAddress.from_json(notice.get("address"))
-            await transport.endpoint(address).tell_journal_lost(_rec, _entry)
-
-        try:
-            await settle(engagement, _tell)
-        except Exception as exc:  # noqa: BLE001 — never stops a terminal path
-            logger.warning("engagement %s: settling the message journal failed: %s",
-                           getattr(engagement, "id", "?")[:8], exc)
-    finally:
-        eid = getattr(engagement, "id", None)
-        if isinstance(eid, str):
-            scratchpad.PADS.discard(eid, path=background_jobs.job_pad_path(eid))
-
-
-async def _cancel_driver_bounded(driver: Any, rec: Any) -> None:
-    """#678: tear the driver client down under the funnel's own bound.
-
-    ``_abort_launch_on_cancel`` awaited ``driver.cancel`` UNBOUNDED ahead of
-    every operator-visible effect, so a wedged teardown meant the operator
-    was never told at all. Same treatment ``_finalize_engagement_tail`` gives it."""
-    if driver is None or not hasattr(driver, "cancel"):
-        return
-    try:
-        await asyncio.wait_for(driver.cancel(rec), _DRIVER_CANCEL_TIMEOUT_S)
-    except asyncio.TimeoutError:
-        logger.error(
-            "launch-death report %s: driver.cancel exceeded %.0fs — "
-            "continuing so the operator is still told", rec.id[:8],
-            _DRIVER_CANCEL_TIMEOUT_S)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning(
-            "launch-death report %s: driver.cancel failed: %s",
-            rec.id[:8], exc)
-
-
-LAUNCH_UNCOMMITTED_KIND = "launch_outcome_uncommitted"
-"""§2.A: the engager's notice when the launch turn ended and the strict
-terminal write did not persist. NOT a terminal outcome: the record is live
-and resumable; the consumer narrates it as such."""
-
-
-def _schedule_terminal_ack(engagement_id: str) -> None:
-    """§2.A (Astra R4/T4): an inline named abort armed the obligation; the
-    launcher is about to return its envelope, which IS the telling. The
-    acknowledgement awaits a persist, so it is SCHEDULED — anchored and
-    drained by the stop — and the envelope returns without awaiting it. A
-    launcher cancelled before this call leaves the obligation armed; one
-    cancelled after it has already returned."""
-    if _engagement_registry is None:
-        return
-
-    async def _ack() -> None:
-        try:
-            await _engagement_registry.ack_terminal_notification(engagement_id)
-        except Exception:  # noqa: BLE001 — a failed ack costs one boot replay
-            logger.warning("terminal-ack for %s failed", engagement_id[:8],
-                           exc_info=True)
-
-    task = asyncio.ensure_future(_ack())
-    _LAUNCH_DEATH_TASKS.add(task)
-    task.add_done_callback(_LAUNCH_DEATH_TASKS.discard)
-
-
-def _spawn_abandoned_inline_telling(
-    task: Any, rec: "EngagementRecord", channel: Any, *, kind: str, detail: str, won: Any,
-) -> None:
-    """§2.A, diff r1 (Astra J1.2/J3): the launcher that awaited this inline
-    terminal was cancelled, so the envelope that IS its telling will never be
-    returned. Ownership of the telling is transferred HERE, explicitly, by the
-    launcher that abandoned it — never inferred later from the record's armed
-    bit, which a surviving funnel also leaves armed while its own delivery is
-    pending. If the arm WON its transition the fact of the outcome is sent
-    live with the acknowledgement that clears it; a lost transition is the
-    winner's to tell; a rolled-back one left the record live."""
-    if task.cancelled() or task.exception() is not None:
-        return
-    if not won(task.result()):
-        return
-    tell = asyncio.ensure_future(_tell_engager_launch_outcome(
-        rec, LaunchDeathResult.REPORTED, kind=kind, detail=detail, channel=channel))
-    _LAUNCH_DEATH_TASKS.add(tell)
-    tell.add_done_callback(_LAUNCH_DEATH_TASKS.discard)
-
-
-async def _await_inline_terminal(
-    task: Any, rec: "EngagementRecord", channel: Any, *, kind: str, detail: str, won: Any,
-) -> Any:
-    """§2.A: await an anchored inline terminal (a named abort or the latch
-    block's death report) on behalf of a launcher that will return its
-    envelope. Acknowledged on return ONLY for a transition this arm won
-    (Astra J3: a losing arm must not clear another writer's obligation); a
-    launcher cancelled inside the await hands the telling to the task's done
-    callback and re-raises."""
-    try:
-        result = await asyncio.shield(task)
-    except asyncio.CancelledError:
-        task.add_done_callback(
-            lambda t, _rec=rec, _ch=channel, _k=kind, _d=detail, _w=won:
-            _spawn_abandoned_inline_telling(t, _rec, _ch, kind=_k, detail=_d, won=_w))
-        raise
-    if won(result):
-        _schedule_terminal_ack(rec.id)
-    return result
-
-
-def _refuse_inline_terminal_after_drains(rec: "EngagementRecord", kind: str) -> None:
-    """Diff r2 (Astra J2): a launcher enrolled after the stop's ledger walk is
-    cancelled at enrolment, but the cancellation is only DELIVERED at its next
-    suspension — and a named-fault arm between the two would spawn its anchored
-    abort first, after the drains that would have awaited it. Nothing is minted
-    after the mark: the launch is treated as what it is, cancelled by the stop,
-    through the arm that already owns that (itself fenced)."""
-    if _engagement_registry is not None and _engagement_registry.launch_drains_complete() is True:
-        logger.error(
-            "launch %s reached a %s abort after the stop's drains completed — no "
-            "abort minted; the launch is cancelled and the record left live for boot",
-            rec.id[:8], kind)
-        raise asyncio.CancelledError()
-
-
-async def _abort_launch_inline(
-    channel: Any, rec: "EngagementRecord",
-    *, kind: str, message: str,
-) -> "LaunchAbortResult":
-    """The 17 named-fault arms: spawn the anchored abort, await it inline."""
-    _refuse_inline_terminal_after_drains(rec, kind)
-    return await _await_inline_terminal(
-        _spawn_launch_abort(channel, rec, kind=kind, message=message),
-        rec, channel, kind=kind, detail=message,
-        won=lambda r: r is LaunchAbortResult.ABORTED)
-
-
-async def _report_launch_death_inline(
-    channel: Any, rec: "EngagementRecord",
-    *, kind: str, detail: str, driver: Any | None,
-) -> "LaunchDeathResult":
-    """The latch blocks: the stop latched during ``open()``; report inline."""
-    _refuse_inline_terminal_after_drains(rec, kind)
-    return await _await_inline_terminal(
-        _spawn_launch_death_report(
-            channel, rec, kind=kind, detail=detail, driver=driver,
-            owes_terminal_notification=True),
-        rec, channel, kind=kind, detail=detail,
-        won=lambda r: r is LaunchDeathResult.REPORTED)
-
-
-def reply_target(origin: dict) -> dict:
-    """The reply target an outcome told for *origin* carries: ``{"_reply_to":
-    address}`` for the first of the origin's ``_reply_to`` and ``_tg_request``
-    (the operator's own message) that is a stored Telegram address, else
-    ``{}``. The channel sends the answer as a reply to it only where that
-    message is its own bot's, in the chat being answered."""
-    for key in ("_reply_to", "_tg_request"):
-        value = origin.get(key)
-        try:
-            TgAddress.from_json(value)
-        except AddressError:
-            continue
-        return {"_reply_to": value}
-    return {}
-
-
-async def send_engagement_outcome(
-    bus: Any, *, complete: "DelegationComplete", origin: dict,
-    ack: Any, context_extra: dict | None = None, source: str | None = None,
-    fallback_role: str = "assistant",
-) -> None:
-    """§2.A: the ONE envelope for an engagement outcome on the bus. Shared by
-    the finalize funnel, the boot replay and the launch owner; each caller
-    builds its OWN ``DelegationComplete`` (they differ in text,
-    result_available, elapsed_s, message and truncation — measured in design
-    review), and this function carries only the routing: target role from the
-    origin with the CALLER'S fallback (the boot replay passes the configured
-    assistant role, as it always did — diff r3, Terra: a hard-coded
-    ``"assistant"`` sent a role-less record's replay to a queue that may not
-    exist, which the bus drops silently), channel, the cid/chat_id/engagement_id
-    context merged with ``context_extra`` (the funnel's ``next_steps``), and
-    the delivery acknowledgement. The context carries the origin's route, so
-    the outcome is told through the bot the engagement came from, and its
-    reply target (:func:`reply_target`), so it answers the request itself."""
-    _role = origin.get("role")
-    target_role = _role if isinstance(_role, str) and _role else fallback_role
-    _channel = origin.get("channel")
-    context = {
-        "cid": origin.get("cid", "-"),
-        "chat_id": origin.get("chat_id", ""),
-        "engagement_id": complete.delegation_id,
-        # the outcome is told through the bot the engagement came from
-        **carry_route(origin),
-        # ... as a reply to the message that asked for the work
-        **reply_target(origin),
-    }
-    if context_extra:
-        context.update(context_extra)
-    await bus.notify(BusMessage(
-        type=MessageType.NOTIFICATION,
-        source=source or complete.agent,
-        target=target_role,
-        content=complete,
-        channel=_channel if isinstance(_channel, str) else "",
-        context=context,
-        on_delivery=ack,
-    ))
-
-
-async def _tell_engager_launch_outcome(
-    rec: "EngagementRecord", outcome: "LaunchDeathResult", *,
-    kind: str, detail: str, channel: Any,
-) -> None:
-    """§2.A: what the detached launch owner tells the engager, live.
-
-    ``REPORTED``: the record is terminal with the obligation armed; send the
-    fact of the outcome (status error, the fault's kind and detail, no result)
-    with the acknowledgement that clears the obligation — a lost live send is
-    replayed at boot. ``PERSIST_FAILED``: the record is LIVE; send an
-    UNARMED notice of kind ``launch_outcome_uncommitted`` (there is no terminal
-    write to carry an obligation). ``ALREADY_TERMINAL``: the winner owns the
-    telling; nothing.
-    """
-    if outcome is LaunchDeathResult.ALREADY_TERMINAL or _bus is None:
-        return
-    origin = dict(getattr(rec, "origin", None) or {})
-    if outcome is LaunchDeathResult.PERSIST_FAILED:
-        complete = DelegationComplete(
-            delegation_id=rec.id, agent=rec.role_or_type, status="error",
-            kind=LAUNCH_UNCOMMITTED_KIND,
-            message=("the launch turn ended and its outcome could not be "
-                     "recorded; the engagement is still open"),
-            result_available=False, origin=origin, elapsed_s=0.0)
-        ack = None
-    else:
-        complete = DelegationComplete(
-            delegation_id=rec.id, agent=rec.role_or_type, status="error",
-            kind=kind, message=detail, result_available=False,
-            origin=origin, elapsed_s=0.0)
-        _registry = _engagement_registry
-
-        async def _ack(_eid=rec.id) -> None:
-            await _registry.ack_terminal_notification(_eid)
-
-        ack = _ack if _registry is not None else None
-    try:
-        await send_engagement_outcome(_bus, complete=complete, origin=origin, ack=ack)
-    except Exception as exc:  # noqa: BLE001 — the obligation stays armed
-        logger.warning("launch outcome notice for %s: bus.notify failed: %s",
-                       rec.id[:8], exc)
-
-
-def _spawn_launch_death_report(
-    channel: Any, rec: "EngagementRecord",
-    *, kind: str, detail: str, driver: Any | None,
-    owes_terminal_notification: bool = False,
-) -> Any:
-    """#678: start the reporter as an ANCHORED Casa-owned task.
-
-    The launcher awaits it through ``asyncio.shield`` so a cancellation
-    unwinds the launcher while the reporter runs to completion; the
-    cancellation compensator spawns it and does not await at all (a cancelled
-    task cannot await). Both need this shape for the same reason: the registry
-    deliberately KEEPS a durable terminal state and re-raises when a
-    cancellation lands after its write committed, so an inline owner could
-    commit the flip and then never settle the job — and a second,
-    compensating reporter would LOSE the transition and correctly do nothing,
-    leaving the durable error with no side-effect owner at all.
-    """
-    task = asyncio.ensure_future(_report_launch_death(
-        channel, rec, kind=kind, detail=detail, driver=driver,
-        owes_terminal_notification=owes_terminal_notification))
-    _LAUNCH_DEATH_TASKS.add(task)
-    task.add_done_callback(
-        lambda t, _eid=rec.id: _launch_death_done(_eid, t))
-    return task
-
-
-class LaunchAbortResult(enum.Enum):
-    """#757: the outcome of a NAMED launch failure's terminal transition.
-
-    Three-way for the reason :class:`LaunchDeathResult` is (see its docstring):
-    a bool reconflates a LOST terminal race — where another writer owns every
-    terminal side effect — with a ROLLED-BACK persist, where the record is
-    still LIVE.
-    """
-
-    ABORTED = "aborted"                    # durable win; job settled
-    ALREADY_TERMINAL = "already_terminal"  # another writer owns the effects
-    PERSIST_FAILED = "persist_failed"      # rolled back; record still LIVE
-
-
-async def _abort_launch_with_fault(
-    channel: Any, rec: "EngagementRecord",
-    *, kind: str, message: str,
-) -> "LaunchAbortResult":
-    """#757: the ONE owner of a launch that failed with a NAMED fault.
-
-    Every one of the named launch-failure arms routes here. It asks the
-    registry exactly ONE transactional question — flip this record to
-    ``error``, strictly — and lets the three outcomes decide whether the job's
-    journal is settled. ``mark_error`` would not do: a LOST race returns False
-    while the winner already owns the terminal side effects (INV-ENG-001), and
-    a swallowed tombstone-write failure still returns True, because it
-    persists best-effort.
-
-    Deliberately NOT ``_report_launch_death``. These arms carry a *named fault*
-    returned synchronously to a live caller (see
-    ``docs/architecture/engagement-failure-and-restart.md``). Nothing here
-    posts, and nothing here touches the bus.
-
-    Never raises. The caller gets its own named fault back on all three
-    outcomes — this launch really did fail for that reason, whoever won the
-    record — so no arm's envelope changes.
-    """
-    if _engagement_registry is None:
-        return LaunchAbortResult.PERSIST_FAILED
-    try:
-        won = await _engagement_registry.try_transition_terminal(
-            rec.id, "error", strict=True, error_kind=kind,
-            error_message=message,
-            # §2.A (Astra R4): ARMED. The launcher acknowledges it in the same
-            # synchronous step that returns the envelope (the envelope
-            # reaching the caller IS the telling); a launcher cancelled before
-            # that step leaves it armed, and the cancellation owner or the boot
-            # replay tells the engager the fact of the outcome.
-            owes_terminal_notification=True,
-        )
-    except Exception as exc:  # noqa: BLE001 — strict persist failed + rolled back
-        # Memory and disk agree that the record is LIVE: settle nothing.
-        logger.error(
-            "launch abort %s (%s): strict terminal transition did not persist "
-            "(rolled back, record left live): %s", rec.id[:8], kind, exc)
-        return LaunchAbortResult.PERSIST_FAILED
-    if not won:
-        logger.info(
-            "launch abort %s (%s): record already terminal — another writer "
-            "owns its end", rec.id[:8], kind)
-        return LaunchAbortResult.ALREADY_TERMINAL
-    await _settle_job_journal(rec, _resolve_engagement_driver(rec))
-    return LaunchAbortResult.ABORTED
-
-
-def _launch_abort_done(engagement_id: str, task: Any) -> None:
-    """#757: the anchored abort's only observer once its launcher has unwound.
-
-    Same reasoning as ``_launch_death_done``, different message: this path
-    posts no notice, so "the operator may not have been told" would be false
-    here. What is at stake is a terminal record whose job was not settled.
-    """
-    _LAUNCH_DEATH_TASKS.discard(task)
-    if task.cancelled():
-        logger.error(
-            "launch abort for %s was CANCELLED — its job may not be settled",
-            engagement_id[:8])
-        return
-    exc = task.exception()
-    if exc is not None:
-        logger.error(
-            "launch abort for %s raised: %r", engagement_id[:8], exc)
-
-
-def _spawn_launch_abort(
-    channel: Any, rec: "EngagementRecord",
-    *, kind: str, message: str,
-) -> Any:
-    """#757: anchor the abort so it outlives its launcher.
-
-    A cancellation delivered between the durable terminal commit and the
-    abort's own side effects would leave them undone: the handler's
-    ``except asyncio.CancelledError`` arm hands off to
-    ``_abort_launch_on_cancel``, whose reporter finds the record already
-    terminal and by contract does nothing at all. Casa-owned
-    ``asyncio.create_task`` — never ``Query.spawn_task``, so an SDK client
-    teardown cannot find or cancel it — anchored in the same set the launch-death
-    reporters use, which ``drain_launch_death_reports`` already waits on at a
-    graceful stop.
-    """
-    task = asyncio.create_task(_abort_launch_with_fault(
-        channel, rec, kind=kind, message=message))
-    _LAUNCH_DEATH_TASKS.add(task)
-    task.add_done_callback(
-        lambda tsk, _eid=rec.id: _launch_abort_done(_eid, tsk))
-    return task
-
-
-# ---------------------------------------------------------------------------
-# _finalize_engagement — shared funnel for completion + cancel
-# ---------------------------------------------------------------------------
-
-
-class FinalizeResult(enum.Enum):
-    """G4 D5 (v0.96.0): typed outcome of ``_finalize_engagement``. Truthiness
-    preserves the historical bool contract for existing callers — only a WON
-    finalize is truthy (Sol g4-r1-6: an untyped falsy return conflated
-    "already terminal" with "persist rolled back, record still LIVE", and
-    emit_completion acked the latter as success)."""
-    FINALIZED = "finalized"
-    ALREADY_TERMINAL = "already_terminal"
-    PRECONDITION_FAILED = "precondition_failed"   # D2 (unread inbound) — v0.96.0
-    PERSIST_FAILED = "persist_failed"
-
-    def __bool__(self) -> bool:
-        return self is FinalizeResult.FINALIZED
-
-
-# #599: how long the finalize funnel gives the whole driver teardown.
-_DRIVER_CANCEL_TIMEOUT_S = 20.0
-
-# #632: detached finalize tails, anchored so the event loop cannot collect
-# them mid-flight. A tail is created only on the in_casa self-emit path (see
-# _finalize_engagement's detach_teardown_tail); the done callback is the only
-# observer a tail severed from its (cancelled) awaiter has, so it must
-# retrieve the outcome — an unobserved tail failure would be a second
-# silent-finalization mode, which is the very defect this exists to fix.
-_finalize_tail_tasks: set[asyncio.Task] = set()
-
-# A job that completes from inside a running turn: its teardown waits, at most
-# this long, for that turn to end, so the end notice carries the completing
-# turn's cost. Past the bound it finalizes with the last cost
-# known.
-_COMPLETION_TURN_END_WAIT_S = 30.0
-
-# Jobs whose end paint (their question and parking keyboards) waits for their
-# completing turn to end: the terminal observer leaves their keyboards to the
-# finalize tail, which retires them once the turn has ended.
-_end_paint_deferred: set[str] = set()
-
-
-def _completing_turn_running(driver: Any, engagement_id: str) -> bool:
-    """A turn is running in the job's session and the driver can wait for
-    its end: the completion came from inside that turn."""
-    probe = getattr(driver, "turn_open", None)
-    if not callable(probe) or not callable(getattr(driver, "wait_turn_end", None)):
-        return False
-    try:
-        return probe(engagement_id) is True
-    except Exception:  # noqa: BLE001 — no reading, nothing to wait for
-        return False
-
-
-async def _await_completing_turn(driver: Any, engagement: Any) -> None:
-    """Wait, bounded, for the turn that completed the job to end, then
-    store the cost its end recorded. Never raises."""
-    try:
-        ended = await driver.wait_turn_end(engagement.id,
-                                           _COMPLETION_TURN_END_WAIT_S)
-    except Exception:  # noqa: BLE001 — the teardown goes on regardless
-        logger.warning("finalize engagement %s: waiting for the completing "
-                       "turn failed", engagement.id[:8], exc_info=True)
-        ended = False
-    if not ended:
-        logger.info("finalize engagement %s: the completing turn did not end "
-                    "within %.0fs; finalizing with the last cost known",
-                    engagement.id[:8], _COMPLETION_TURN_END_WAIT_S)
-    if _engagement_registry is not None:
-        try:
-            await _engagement_registry.persist_origin(engagement.id)
-        except Exception:  # noqa: BLE001 — the in-memory cost still shows
-            logger.warning("finalize engagement %s: storing the final cost "
-                           "failed", engagement.id[:8], exc_info=True)
-
-
-def _paint_job_end(engagement: Any) -> None:
-    """Retire an ended job's keyboards (its questions' and parking line's
-    buttons) — the step the terminal observer left to the finalize tail.
-    Never raises."""
-    _end_paint_deferred.discard(engagement.id)
-    channel = _transport()
-    retire = getattr(channel, "retire_job_keyboards", None)
-    if not callable(retire):
-        return
-    rec = (_engagement_registry.get(engagement.id)
-           if _engagement_registry is not None else None) or engagement
-    try:
-        retire(rec)
-    except Exception:  # noqa: BLE001 — cosmetic
-        logger.warning("retiring job keyboards failed for %s",
-                       engagement.id[:8], exc_info=True)
-
-
-def _finalize_tail_done(engagement_id: str, task: asyncio.Task) -> None:
-    _finalize_tail_tasks.discard(task)
-    if task.cancelled():
-        logger.error(
-            "finalize engagement %s: detached finalize tail was CANCELLED — "
-            "completion side effects may be incomplete", engagement_id[:8])
-        return
-    exc = task.exception()
-    if exc is not None:
-        logger.error(
-            "finalize engagement %s: detached finalize tail raised: %r",
-            engagement_id[:8], exc)
-
-
-async def _finalize_engagement(
-    engagement: EngagementRecord,
-    *,
-    outcome: str,                       # "completed" | "cancelled" | "error"
-    text: str,
-    next_steps: list[dict],
-    driver: Any | None,
-    stale_before: float | None = None,
-    output_truncated: bool = False,     # Task 6 (spec §4.6)
-    inbound_gate: bool = False,         # G4 D1/D2 (v0.96.0): emit/completed only
-    detach_teardown_tail: bool = False,  # #632: in_casa self-emit only
-) -> "FinalizeResult":
-    """End an engagement: update registry, log its end, NOTIFY the assistant.
-
-    Never raises on channel side-effects — logs warnings and continues
-    so the registry always reaches a terminal state.
-
-    ``stale_before`` (reap only): the terminal transition wins ONLY if the
-    record's ``last_user_turn_ts`` is still older than this cutoff — a record
-    revived by a user turn since the reap snapshot is left live.
-
-    Returns a ``FinalizeResult``; only ``FINALIZED`` (truthy) means this
-    call won the terminal transition and ran the finalize side-effects.
-    ``ALREADY_TERMINAL`` covers already-terminal AND a lost ``stale_before``
-    guard; ``PERSIST_FAILED`` means the tombstone write rolled back and the
-    record is STILL LIVE (retryable).
-    """
-    last_summary = engagement.origin.get("job", {}).get("last_summary")
-    if outcome in ("cancelled", "error") and last_summary:
-        text += f"\nLast progress: {last_summary}"
-    now = time.time()
-
-    # 1. Registry transition — atomic and authoritative. Only the first
-    #    caller to flip the record terminal runs the finalize side effects
-    #    below (L75/L24: guards against a concurrent /cancel racing this
-    #    call across a real suspension point, which the naive check-then-act
-    #    in emit_completion cannot).
-    #    v0.79.0 (§3, Sol r6-2): STRICT persistence — a tombstone-write failure
-    #    rolls the record back (full-field) and re-raises rather than leaving an
-    #    ended job with no terminal record; treat that as "did not win" so
-    #    the record stays live for a retry / boot replay instead of a torn end.
-    # G4 D2/D4 (v0.96.0): SYNCHRONOUS terminal hook, evaluated inside the
-    # registry's terminal critical section (no suspension between check and
-    # flip): the completion inbound GATE (inbound_gate=True: veto on unread
-    # depth or a pending ingress reservation). Accessor failures fail OPEN
-    # with a warning: a driver bug must not wedge termination forever. #807:
-    # open for THAT accessor only — each read below is guarded on its own and
-    # contributes only its own value. Inbound messages that die with the
-    # engagement are not listed here: each one's ticket holder tells it once,
-    # in reply to the message.
-
-    def _terminal_hook():
-        if driver is None or not inbound_gate:
-            return None
-        try:
-            _ut = (driver.inbound_unread_texts(engagement.id)
-                   if hasattr(driver, "inbound_unread_texts") else [])
-            texts = [t for t in list(_ut) if isinstance(t, str)]
-        except Exception:  # noqa: BLE001 — fail open, WITHOUT losing the below
-            logger.warning(
-                "finalize engagement %s: inbound_unread_texts failed — the "
-                "reservation and depth arms still stand",
-                engagement.id[:8], exc_info=True)
-            texts = []
-        # #740: the RAW reservation count is read in its OWN try, so an
-        # unread-accessor failure can never skip the reservation arm — the arm
-        # that survives a session teardown.
-        try:
-            _hr = (driver.inbound_reservations(engagement.id)
-                   if hasattr(driver, "inbound_reservations") else 0)
-            resv = _hr if type(_hr) is int else 0
-        except Exception:  # noqa: BLE001 — fail open, WITHOUT losing the above
-            logger.warning(
-                "finalize engagement %s: reservation accessor failed — the "
-                "unread gate below still stands", engagement.id[:8],
-                exc_info=True)
-            resv = 0
-        # #740: the VETO reads the DEPTH, not len(texts): a population read
-        # from the durable file must never refuse a completion, because
-        # nothing the gate can force could clear it. An ABSENT depth accessor
-        # falls back to the texts read above (empty when that read failed —
-        # a population the gate could not read must not veto); a PRESENT one
-        # that raises contributes zero.
-        try:
-            _du = (driver.inbound_unread_depth(engagement.id)
-                   if hasattr(driver, "inbound_unread_depth") else len(texts))
-            depth = _du if type(_du) is int else 0
-        except Exception:  # noqa: BLE001 — fail open, WITHOUT losing the above
-            logger.warning(
-                "finalize engagement %s: unread-depth accessor failed — the "
-                "reservation arm still stands",
-                engagement.id[:8], exc_info=True)
-            depth = 0
-        if depth or resv:
-            return f"unread_inbound depth={depth} reservations={resv}"
-        return None
-
-    # The terminal notification is owed unless a quiet scheduled run
-    # completed. Decided INSIDE the transition, from the record as it
-    # commits: an operator's interaction ends a run's quietness under the
-    # same lock, so the decision and the stamp cannot disagree.
-    _owes: dict[str, bool] = {}
-
-    def _owes_notification(rec: Any) -> bool:
-        _owes["notify"] = not _told_nowhere(rec.origin, outcome)
-        return _owes["notify"]
-
-    # A completion from inside a running turn: the teardown waits for that
-    # turn to end (bounded), so the end notice carries that turn's cost, and
-    # the terminal observer leaves the end paint to it.
-    await_turn_end = (detach_teardown_tail
-                      and _completing_turn_running(driver, engagement.id))
-    if await_turn_end:
-        _end_paint_deferred.add(engagement.id)
-
-    if _engagement_registry is not None:
-        try:
-            won = await _engagement_registry.try_transition_terminal(
-                engagement.id, outcome,
-                completed_at=now if outcome == "completed" else None,
-                error_kind="emit_completion_error", error_message=text,
-                stale_before=stale_before,
-                strict=True,
-                terminal_hook=_terminal_hook,
-                # #766: THIS funnel is the one terminal writer that announces
-                # the outcome to the party that asked for the work, so it is
-                # the one that arms the durable obligation to do so — in the
-                # same write that commits the terminal, never after it. Every
-                # other terminal writer leaves the default and owes nothing.
-                # #1301: a quiet run's completed end is told nowhere.
-                owes_terminal_notification=_owes_notification,
-            )
-        except TerminalPreconditionFailed as exc:
-            _end_paint_deferred.discard(engagement.id)
-            logger.info(
-                "Engagement %s completion vetoed by inbound gate: %s",
-                engagement.id[:8], exc)
-            return FinalizeResult.PRECONDITION_FAILED
-        except BaseException as exc:
-            _end_paint_deferred.discard(engagement.id)
-            if not isinstance(exc, Exception):
-                raise
-            logger.warning(
-                "Engagement %s terminal transition failed to persist "
-                "(rolled back, left live): %s",
-                engagement.id[:8], exc,
-            )
-            return FinalizeResult.PERSIST_FAILED
-        if not won:
-            _end_paint_deferred.discard(engagement.id)
-            logger.info(
-                "Engagement %s not finalized — already terminal or revived "
-                "since snapshot (outcome=%s)",
-                engagement.id[:8], outcome,
-            )
-            return FinalizeResult.ALREADY_TERMINAL
-
-    # Task 6 (spec §4.6): THIS call just won the terminal flip — release
-    # the specialist concurrency permit (if any; executor engagements and
-    # any engagement created before a SpecialistLimiter was wired never
-    # have one) unconditionally, before any of the best-effort side effects
-    # below that might raise. Idempotent — safe even if something else
-    # already released it via the pre-finalize failure paths in
-    # the job launch owner, ``_launch_interactive_engagement`` (which also null it out).
-    if engagement.permit is not None:
-        engagement.permit.release()
-
-    # #632: freeze the tail's payload inputs NOW — before the first await
-    # after the flip. This funnel suspends (the driver teardown, the
-    # journal's settle) between the flip and the notification's reads, and the live record's
-    # ``origin`` can still be written meanwhile; without this snapshot such a
-    # post-terminal write lands in the DelegationComplete payload. The completion notice carries the values
-    # that won the flip.
-    frozen: dict[str, Any] = {
-        "id": engagement.id,
-        "kind": engagement.kind,
-        "driver": engagement.driver,
-        "role_or_type": engagement.role_or_type,
-        "started_at": engagement.started_at,
-        "origin": dict(engagement.origin),
-        # Whether the transition owed the engager a telling — the decision it
-        # made under the registry lock; without a registry, the record's.
-        "notify": _owes.get("notify",
-                            not _told_nowhere(engagement.origin, outcome)),
-    }
-
-    # #632: everything from driver teardown to the finalized log runs in
-    # _finalize_engagement_tail. On the in_casa self-emit path this funnel's
-    # host task is one of the SDK client's own child tasks, and the teardown
-    # below closes that very client: Query._close_impl cancels _child_tasks
-    # (pinned SDK query.py:998-999), and on the container's CPython 3.11
-    # (where asyncio.wait_for task-wraps) the CancelledError re-raises past
-    # the except clauses around driver.cancel and severs the bus
-    # notification and finalized log — permanently, since the record is
-    # already terminal. emit_completion
-    # opts in to detaching the tail into a Casa-owned task
-    # (asyncio.create_task — never Query.spawn_task, so _close_impl cannot
-    # find or cancel it), anchored in _finalize_tail_tasks and awaited
-    # through asyncio.shield: the SDK handler still unwinds cancelled (and
-    # the SDK then correctly skips the control-response write — the tool
-    # result is documented-lost on this path) while the tail completes every
-    # side effect. Every other caller awaits the same helper inline:
-    # identical task, ordering and cancellation semantics as before.
-    #
-    # A completion from inside a running turn does not await its tail: the
-    # tail waits for that turn to end, and the turn cannot end until this
-    # tool call has returned. The transition is committed, so the result is
-    # already FINALIZED; the Casa-owned tail finishes the side effects.
-    if detach_teardown_tail:
-        tail = asyncio.create_task(_finalize_engagement_tail(
-            engagement, outcome=outcome, text=text,
-            next_steps=next_steps, driver=driver, now=now,
-            output_truncated=output_truncated, frozen=frozen,
-            await_turn_end=await_turn_end,
-        ))
-        _finalize_tail_tasks.add(tail)
-        tail.add_done_callback(
-            lambda t, _eid=engagement.id: _finalize_tail_done(_eid, t))
-        if await_turn_end:
-            return FinalizeResult.FINALIZED
-        return await asyncio.shield(tail)
-    return await _finalize_engagement_tail(
-        engagement, outcome=outcome, text=text,
-        next_steps=next_steps, driver=driver, now=now,
-        output_truncated=output_truncated, frozen=frozen,
-    )
-
-
-#: what the narration of a job's end is asked to do with its time and cost line
-JOB_COST_NOTE = "(Casa: mention how long the job ran and what it cost, in your own words.)"
-
-
-def _with_job_cost(text: str, frozen: dict, now: float,
-                   cost_job: dict | None = None) -> str:
-    """A job's end notice to its resident carries how long it ran and its
-    cost as of its last turn end, and asks the narration to mention both.
-    ``cost_job`` is the live job state to read the cost from when the
-    completing turn's end recorded it after the terminal flip."""
-    job = (frozen.get("origin") or {}).get("job")
-    if not isinstance(job, dict):
-        return text
-    line = "Job ran " + background_jobs.format_elapsed(
-        max(0.0, now - float(frozen.get("started_at") or now)))
-    cost = (cost_job if isinstance(cost_job, dict) else job).get("cost_usd")
-    if isinstance(cost, (int, float)) and not isinstance(cost, bool):
-        line += f" · ${cost:.2f}"
-    line += " " + JOB_COST_NOTE
-    return f"{text}\n\n{line}" if text else line
-
-
-def _told_nowhere(origin: Any, outcome: str) -> bool:
-    """#1301: a quiet scheduled run that completed is told to no one — no
-    resident notification, so no resident turn. A cancelled or failed one is
-    told as any engagement's end is."""
-    return outcome == "completed" and background_jobs.is_quiet_origin(origin)
-
-
-async def _finalize_engagement_tail(
-    engagement: EngagementRecord,
-    *,
-    outcome: str,
-    text: str,
-    next_steps: list[dict],
-    driver: Any | None,
-    now: float,
-    output_truncated: bool,
-    frozen: dict[str, Any],
-    await_turn_end: bool = False,
-) -> "FinalizeResult":
-    """#632: the finalize funnel's tail — driver teardown, the
-    completion notification and the finalized log, in that order.
-
-    ``await_turn_end`` (a completion from inside a running turn): first wait,
-    bounded, for that turn to end so its cost is recorded; after the teardown,
-    paint the job's end (which the terminal observer left to this tail).
-
-    Payload reads come from ``frozen`` (snapshotted at the terminal flip,
-    before the funnel's first post-flip await) — never from the live record,
-    whose ``origin`` may still be written post-terminal. The live
-    ``engagement`` is passed for ``driver.cancel`` (drivers key off the
-    record) and for log lines reading immutable identity only.
-    """
-    eng_id: str = frozen["id"]
-    if await_turn_end:
-        await _await_completing_turn(driver, engagement)
-    # 3. Tear down driver client
-    if driver is not None:
-        try:
-            # #599: bound the teardown. The in_casa driver's ``cancel`` closes
-            # the engagement's SDK client, an unbounded await that sits ahead
-            # of the bus notification below; a timeout costs only a client
-            # left to close on its own.
-            await asyncio.wait_for(
-                driver.cancel(engagement), _DRIVER_CANCEL_TIMEOUT_S)
-        except asyncio.TimeoutError:
-            logger.error(
-                "finalize engagement %s: driver.cancel exceeded %.0fs — "
-                "continuing so the notification still runs",
-                engagement.id[:8], _DRIVER_CANCEL_TIMEOUT_S)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning(
-                "finalize engagement %s: driver.cancel failed: %s",
-                engagement.id[:8], exc,
-            )
-    await _settle_job_journal(engagement, driver)
-    if await_turn_end:
-        _paint_job_end(engagement)
-    # The job's host's own conversation learns how a job it did not start
-    # ended; the result itself goes to the job's requester, below.
-    _job_birth = _record_birth(engagement)
-    if _job_birth is not None:
-        try:
-            _note_task(_job_birth, "started your job",
-                       "it finished" if outcome == "completed" else f"it ended ({outcome})")
-        except Exception:  # noqa: BLE001 — a note never holds the finalize
-            logger.warning("finalize engagement %s: note not recorded",
-                           engagement.id[:8], exc_info=True)
-
-    # 4. NOTIFY the assistant (via existing DelegationComplete-shaped pathway).
-    # #1301: not for a quiet run's completed end — its plugin already posted
-    # whatever the operator needs to see.
-    tell = _bus is not None and frozen.get(
-        "notify", not _told_nowhere(frozen["origin"], outcome))
-    # A job its own host started for someone else: the host hears the end
-    # first, in a turn of its own, and that turn decides what the requester is
-    # told (``job_owner_turn``). The owed notice is settled only when that
-    # turn has ended: an answer is sent in the job's place and acknowledged on
-    # delivery as any notice is; a turn that closes silent has more work
-    # coming back to the host, so nothing is sent and nothing stays owed; a
-    # turn that did not run, failed or was cancelled sends the job's own
-    # result with a line saying so.
-    owner_cancelled: asyncio.CancelledError | None = None
-    if tell and job_owner_turn.owner_role(frozen, outcome) is not None:
-        try:
-            owner = await job_owner_turn.run_owner_turn(frozen, text)
-        except asyncio.CancelledError as exc:
-            owner, owner_cancelled = job_owner_turn.OwnerResult("failed"), exc
-        if owner.kind == "answer":
-            text = owner.text
-        elif owner.kind == "silent":
-            if _engagement_registry is not None:
-                await _engagement_registry.ack_terminal_notification(eng_id)
-            logger.info(
-                "Engagement %s: %s has more work coming back to it; "
-                "its requester is not told yet",
-                engagement.id[:8], frozen["role_or_type"])
-            tell = False
-        else:
-            text = text + "\n\n" + job_owner_turn.FOLLOW_UP_FAILED_LINE
-    if tell:
-        # S3 §6: a specialist's or job's proven posts, as body-free Casa
-        # lines after the terminal text — the one announcement the creator
-        # is owed (INV-JOB-010) carries them.
-        text = _with_post_echo(text, eng_id)
-        live = (_engagement_registry.get(eng_id)
-                if await_turn_end and _engagement_registry is not None else None)
-        text = _with_job_cost(
-            text, frozen, now,
-            cost_job=((live.origin or {}).get("job") if live is not None else None))
-        complete = DelegationComplete(
-            delegation_id=eng_id,
-            agent=frozen["role_or_type"],
-            status="ok" if outcome == "completed" else "error",
-            text=text,
-            kind="" if outcome == "completed" else outcome,
-            message=text,
-            origin=dict(frozen["origin"]),
-            elapsed_s=now - frozen["started_at"],
-            output_truncated=output_truncated,  # Task 6 (spec §4.6)
-        )
-        # #766: the durable obligation armed at the flip is discharged HERE,
-        # and only by the consuming resident reporting that its turn reached
-        # the transport. `bus.notify` reports that a message was ACCEPTED onto
-        # a queue: an unregistered target is dropped with no exception and no
-        # log line, an enqueued message dies with the process at shutdown, and
-        # a dispatched turn can still fail to deliver. None of those is a
-        # telling, and none of them clears the bit — the boot owner replays it.
-        _registry = _engagement_registry
-
-        def _ack_for(engagement_id: str):
-            """A FACTORY, not a closure over a loop variable: the callback must
-            capture THIS engagement's id. The same shape is required in the
-            boot replay owner, where an inline closure binds the last record
-            and acknowledges the wrong one."""
-            async def _ack() -> None:
-                await _registry.ack_terminal_notification(engagement_id)
-            return _ack
-
-        try:
-            sending = send_engagement_outcome(
-                _bus, complete=complete, origin=dict(frozen["origin"]),
-                ack=(_ack_for(eng_id) if _registry is not None else None),
-                context_extra={"next_steps": next_steps},
-                source=frozen["role_or_type"])
-            # a cancelled owner's turn still tells the requester: the send
-            # is finished before the cancellation goes on
-            await (asyncio.shield(sending) if owner_cancelled is not None
-                   else sending)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning(
-                "finalize engagement %s: bus.notify failed: %s",
-                engagement.id[:8], exc,
-            )
-    if owner_cancelled is not None:
-        raise owner_cancelled
-
-    # G-4 (v0.33.0): surface the cause when outcome=error so operators
-    # have a starting point for triage. Pre-fix the only log line for
-    # this path was an unconditional `logger.info(... outcome=error)`
-    # with no reason — exploration2 found a configurator engagement
-    # finalized error 24s after system_init with zero log evidence of
-    # *why*. Upgrade to WARNING and pull whatever reason fields exist
-    # off the registry origin (mark_error stashes kind/message there)
-    # plus the text that the emit_completion caller (or the cancel
-    # path) passed in.
-    if outcome == "error":
-        error_kind = frozen["origin"].get("error_kind") or "unknown"
-        error_message = frozen["origin"].get("error_message") or ""
-        reason_from_text = (text or "").strip()
-        # Prefer registry-stored kind/message (set by mark_error before
-        # finalize), then fall back to the text the model emitted.
-        composite_reason = (
-            error_message or reason_from_text or "no_reason_provided"
-        )
-        logger.warning(
-            "Engagement %s finalized outcome=error kind=%s reason=%s",
-            engagement.id[:8], error_kind, composite_reason,
-        )
-    else:
-        logger.info(
-            "Engagement %s finalized outcome=%s",
-            engagement.id[:8], outcome,
-        )
-    return FinalizeResult.FINALIZED
-
-
-# ---------------------------------------------------------------------------
-# Stale-engagement reap (D-4, v0.69.0)
-# ---------------------------------------------------------------------------
-
-
-_ENGAGEMENT_REAP_DAYS_DEFAULT = 7.0
-
-
-def _engagement_reap_days() -> float:
-    """Reap TTL in days from the ``engagement_reap_days`` add-on option
-    (env ``ENGAGEMENT_REAP_DAYS``); 0 disables the reap."""
-    raw = os.environ.get("ENGAGEMENT_REAP_DAYS", "")
-    try:
-        return float(raw)
-    except (TypeError, ValueError):
-        return _ENGAGEMENT_REAP_DAYS_DEFAULT
-
-
-def _resolve_engagement_driver(rec: Any) -> Any | None:
-    """Resolve the driver that owns ``rec``'s engagement lifecycle (the
-    in-casa driver)."""
-    import agent as agent_mod
-    return getattr(agent_mod, "active_engagement_driver", None)
-
-
-async def reap_stale_engagements(*, ttl_days: float | None = None) -> int:
-    """Cancel engagements with no user turn for ``ttl_days`` (D-4, v0.69.0).
-
-    Interrupted/abandoned engagements used to linger active/idle forever
-    (25-day-stale engagement, 2026-07-10; restart orphan reaped manually,
-    2026-07-11). Runs in the daily engagement sweep BEFORE the idle-reminder
-    pass so a to-be-reaped record doesn't get a pointless reminder in the
-    same run. Goes through ``_finalize_engagement`` — the same funnel as a
-    manual cancel — so the RIGHT driver stops the process and the
-    assistant is notified.
-    ``stale_before=cutoff`` makes the staleness check part of the
-    locked terminal transition, so a record revived by a user turn between
-    the snapshot below and the transition is NOT cancelled. Returns the
-    number actually reaped.
-    """
-    if _engagement_registry is None:
-        return 0
-    if ttl_days is None:
-        ttl_days = _engagement_reap_days()
-    if ttl_days <= 0:
-        return 0
-    now = time.time()
-    cutoff = now - ttl_days * 86400
-    reaped = 0
-    for rec in list(_engagement_registry.active_and_idle()):
-        if rec.last_user_turn_ts >= cutoff:
-            continue
-        if background_jobs.session_in_use(
-                _resolve_engagement_driver(rec), rec, now):
-            # A turn is running (one can run for hours with no turn end, with
-            # or without activity), or Casa is recovering the job's session:
-            # a job whose session is in use is never stale.
-            continue
-        idle_days = int((now - rec.last_user_turn_ts) // 86400)
-        logger.info(
-            "reaping stale engagement %s (%s/%s, idle %dd > ttl %gd)",
-            rec.id[:8], rec.kind, rec.role_or_type, idle_days, ttl_days,
-        )
-        try:
-            won = await _finalize_engagement(
-                rec, outcome="cancelled",
-                text=(
-                    f"Auto-closed after {idle_days} days with no activity "
-                    f"(reap TTL {ttl_days:g}d). Start a new engagement to "
-                    "continue this work."
-                ),
-                next_steps=[],
-                driver=_resolve_engagement_driver(rec),
-                stale_before=cutoff,
-            )
-            if won:
-                reaped += 1
-        except Exception:  # noqa: BLE001 — one bad record must not stop the sweep
-            logger.warning("reap of engagement %s failed", rec.id[:8], exc_info=True)
-    return reaped
-
-
-# ---------------------------------------------------------------------------
-# emit_completion — called by the engaged agent
-# ---------------------------------------------------------------------------
-
-
-# B-3 (v0.69.3): the doctrine's status vocabulary (completion.md:31), each
-# mapped to its TRUE registry outcome. "error" kept as a legacy alias — the
-# tool historically treated any non-ok status as error, so agents may pass it.
-_COMPLETION_STATUS_TO_OUTCOME = {
-    "ok": "completed",
-    "partial": "completed",   # objectives partly met — text carries the marker
-    "failed": "error",
-    "error": "error",
-    "cancelled": "cancelled",
-}
-_COMPLETION_TEXT_MAX = 8000
-
-# The completion gate's refusal. In a job's continuous session the refusal is
-# itself the delivery: it is a tool result, so the message waiting for the job
-# is taken up right after it.
-_UNREAD_REFUSAL = ("An operator message reaches you at your next step. Read "
-                   "it, then call emit_completion again.")
-
-@tool(
-    "report_job_progress",
-    "Record a one-line progress note for this background job, any time "
-    "something is worth telling; Casa keeps the latest note and reports it if "
-    "the job is cancelled or fails. Optional: the job runs and finishes "
-    "whether or not you call it. `done`/`remaining` are optional: pass them "
-    "when this work has a real unit and a known total; Casa adds them to "
-    "the saved note.",
-    {"type": "object", "properties": {
-        "summary": {"type": "string"},
-        "done": {"type": "integer", "minimum": 0},
-        "remaining": {"type": "integer", "minimum": 0}},
-     "required": ["summary"]},
-)
-async def report_job_progress(args: dict) -> dict:
-    rec = engagement_var.get(None)
-    rec = _engagement_registry.get(rec.id) if rec and _engagement_registry else None
-    if rec is None or rec.status not in ("active", "idle") or not rec.origin.get("job"):
-        return _result({"ok": False, "kind": "not_a_job"})
-    summary = args.get("summary")
-    done, remaining = args.get("done"), args.get("remaining")
-    # `type(...) is not int` keeps booleans out of the counts.
-    if not isinstance(summary, str) or any(
-        value is not None and (type(value) is not int or value < 0)
-        for value in (done, remaining)
-    ):
-        return _result({"ok": False, "kind": "invalid_arguments"})
-    # Recorded before any await: a cancelled or failed end reads it as the
-    # job's "Last progress". A note and nothing more: no rule of the
-    # turn-end guard depends on whether the job reported.
-    rec.origin["job"]["last_summary"] = background_jobs.progress_note(
-        summary, done, remaining)
-    await _engagement_registry.persist_origin(rec.id)
-    return _result({"ok": True})
-
-
-@tool(
-    "ask_operator",
-    "Ask the operator something this job cannot settle on its own: a decision, a "
-    "choice, missing information. Casa posts the question in the operator's direct "
-    "chat, under your name, with one button per option and a Cancel job button; their "
-    "answer — a tap, or a reply in words — reaches you as a message. Carry on with "
-    "other work if there is any; if there is none, end your turn and wait. Casa does "
-    "not prompt you while the question is open. Asking again posts the question "
-    "again; either copy answers it. Only a specialist's background job can ask.",
-    {"type": "object", "properties": {
-        "question": {"type": "string"},
-        "options": {"type": "array", "items": {"type": "string"}}},
-     "required": ["question"]},
-)
-async def ask_operator(args: dict) -> dict:
-    rec = engagement_var.get(None)
-    rec = _engagement_registry.get(rec.id) if rec and _engagement_registry else None
-    if (rec is None or rec.kind != "specialist" or not rec.origin.get("job")
-            or not _engagement_registry.counts_as_live(rec.id)):
-        return _result({"status": "error", "kind": "not_a_job"})
-    question = args.get("question")
-    options = args.get("options")
-    options = [] if options is None else options
-    if (not isinstance(question, str) or not question.strip()
-            or len(question) > _ASK_QUESTION_MAX
-            or not isinstance(options, list) or len(options) > _ASK_OPTIONS_MAX
-            or any(not isinstance(o, str) or not o.strip()
-                   or len(o) > _ASK_OPTION_LABEL_MAX for o in options)):
-        return _result({
-            "status": "error", "kind": "invalid_arguments",
-            "message": (f"question: a non-empty string of at most "
-                        f"{_ASK_QUESTION_MAX} characters; options: at most "
-                        f"{_ASK_OPTIONS_MAX} non-empty strings of at most "
-                        f"{_ASK_OPTION_LABEL_MAX} characters each")})
-    if getattr(rec, "delivery", None) is None:
-        # a job that posts nothing has no chat to ask in
-        refusal = _surface_refusal(str(getattr(rec, "executor", "") or rec.role_or_type))
-        return _result({"status": "error", "kind": refusal.kind,
-                        "message": refusal.text})
-    channel = _transport()
-    if channel is None or not hasattr(channel, "post_job_question"):
-        return _result({"status": "error", "kind": "delivery_failed",
-                        "message": "the operator's chat is not available"})
-    scope = _current_scope(_snapshot_origin())
-    if scope is None:
-        return _result({"status": "error", "kind": "unsupported_origin",
-                        "message": _NO_SCOPE_MESSAGE})
-    # A quiet run that asks stops being quiet, durably, before it asks — so
-    # its end is told like any job's. Entered for any run carrying the stamp:
-    # one another promotion cleared in memory may still roll back, and the
-    # registry decides under its lock.
-    if (background_jobs.was_quiet_run(rec)
-            and not await _engagement_registry.promote_from_quiet(rec.id)):
-        return _result({"status": "error", "kind": "not_asked",
-                        "message": "the question could not be recorded; ask again"})
-    import result_broker
-    from channels.telegram import render_ask_body, resolve_button_labels
-    captions = resolve_button_labels(list(options))
-    # credited to the agent except in its own chat, where the chat is the agent
-    body = result_broker.compose_operator_message(
-        render_ask_body(None, question, list(options), captions),
-        result_broker.label_at(rec.role_or_type, rec.delivery))
-    qid = _engagement_registry.new_job_question(rec.id, question, options)
-    if qid is None:
-        return _result({"status": "error", "kind": "not_a_job"})
-    # Posted at the job's delivery. A job that posts nothing, or a delivery
-    # whose bot Casa no longer runs, is reported like a post that failed:
-    # nothing reached the operator.
-    try:
-        message_id = await channel.post_job_question(
-            rec, qid, scope.admit(IntentKind.KEYBOARD, body), list(options),
-            captions)
-    except (RouteMissing, AddressError, EndpointUnavailable) as exc:
-        logger.error("job %s question not posted: %s", rec.id[:8], exc)
-        message_id = None
-    if message_id is None:
-        return _result({"status": "error", "kind": "delivery_failed",
-                        "message": "the question was not posted; you may ask again"})
-    # The job now waits for the operator: a turn that ends from here is not
-    # nudged, and a restart resumes it only when the operator answers.
-    background_jobs.mark_awaiting(rec.id, background_jobs.AWAITING_ASKED)
-    return _result({"status": "asked", "message_id": message_id})
-
-
-@tool(
-    "emit_completion",
-    "End this engagement: the job ends, and the user's messages no longer "
-    "reach you. The agent that started the engagement receives the "
-    "summary. Must be called "
-    "from inside an active engagement. status: 'ok' | 'partial' | 'failed' | "
-    "'cancelled'.",
-    # Explicit schema: next_steps and status are optional in the handler and
-    # in every recipe's example call; the shorthand would make all three
-    # required.
-    {"type": "object",
-     "properties": {"text": {"type": "string"},
-                    "next_steps": {"type": "array"},
-                    "status": {"type": "string"}},
-     # Round 2 E3: recipes/executor/scaffold.md's `emit_completion(status="partial")`
-     # carries no text; the handler defaults every field, so none is required.
-     "required": []},
-)
-async def emit_completion(args: dict) -> dict:
-    engagement = engagement_var.get(None)
-    if engagement is None:
-        return _result({
-            "status": "error",
-            "kind": "not_in_engagement",
-            "message": "emit_completion called outside an engagement",
-        })
-
-    # Bug 9 (v0.14.6): idempotency. Re-emitting completion (e.g. SDK
-    # retry, hook misfire) used to re-run _finalize_engagement, which
-    # double-NOTIFYs the assistant. Re-read the
-    # live registry
-    # state so we catch transitions that happened on another in-flight
-    # turn since this engagement_var snapshot was taken.
-    if _engagement_registry is not None:
-        live = _engagement_registry.get(engagement.id)
-        if live is not None and live.status in (
-            "completed", "cancelled", "error",
-        ):
-            return _result({
-                "status": "acknowledged",
-                "kind": "already_terminal",
-                "message": (
-                    f"engagement is already {live.status!r}; "
-                    "emit_completion is a no-op."
-                ),
-            })
-
-    # B-3 (v0.69.3): validate BEFORE any side effect. The old mapping sent
-    # EVERY status other than exactly "ok" — including the doctrine's own
-    # "partial"/"cancelled", or a model writing "success" — into a terminal
-    # outcome=error kind=emit_completion_error, failing fully-successful
-    # engagements (2026-07-12 00:14Z incident). A malformed call now comes
-    # back as a TOOL error the agent can correct; the engagement stays live.
-    status_in = args.get("status", "ok") or "ok"
-    if not isinstance(status_in, str) or status_in not in _COMPLETION_STATUS_TO_OUTCOME:
-        return _result({
-            "status": "error", "kind": "invalid_status",
-            "message": (
-                f"status={status_in!r} is not a valid completion status; use "
-                "'ok' | 'partial' | 'failed' | 'cancelled' (completion.md). "
-                "The engagement is still active — call emit_completion again "
-                "with a valid status."
-            ),
-        })
-    text = args.get("text", "") or ""
-    if not isinstance(text, str):
-        return _result({
-            "status": "error", "kind": "invalid_args",
-            "message": ("text must be a string (got "
-                        f"{type(text).__name__}). The engagement is still "
-                        "active — call emit_completion again."),
-        })
-    next_steps = args.get("next_steps") or []
-    if not isinstance(next_steps, list):
-        return _result({
-            "status": "error", "kind": "invalid_args",
-            "message": ("next_steps must be a list (got "
-                        f"{type(next_steps).__name__}). The engagement is "
-                        "still active — call emit_completion again."),
-        })
-    # Task 6 (spec §4.6): the interactive output bound. This ALSO records
-    # the `output_truncated` flag that flows to the DelegationComplete
-    # notification, so a clipped engagement answer is disclosed to the
-    # narrating resident (mirrors the sync/async truncation flag).
-    output_truncated = len(text) > _COMPLETION_TEXT_MAX
-    if output_truncated:
-        logger.warning(
-            "emit_completion text truncated (%d > %d chars) for engagement %s",
-            len(text), _COMPLETION_TEXT_MAX, engagement.id[:8],
-        )
-        text = text[:_COMPLETION_TEXT_MAX] + " … [truncated]"
-    if status_in == "partial":
-        text = f"[partial] {text}" if text else "[partial]"
-    outcome = _COMPLETION_STATUS_TO_OUTCOME[status_in]
-
-    # Driver is discovered via the agent singleton accessible through the
-    # agent module (plan-1 pattern).
-    driver = None
-    try:
-        import agent as agent_mod  # noqa: F401
-        driver = getattr(agent_mod, "active_engagement_driver", None)
-    except Exception:
-        pass
-
-    # G4 D1 (v0.96.0): completion inbound gate (INV-ENG-003) — an operator
-    # message admitted, or written and not yet taken up, refuses a successful
-    # completion; the refusal's tool result is where the job reads it. Gates
-    # ONLY successful outcomes; failed/error exits stay ungated (a broken
-    # engagement must be able to die) and rely on the D4 annotation.
-    if (outcome == "completed" and driver is not None
-            and hasattr(driver, "inbound_unread_depth")):
-        try:
-            _d = driver.inbound_unread_depth(engagement.id)
-            _r = (driver.inbound_reservations(engagement.id)
-                  if hasattr(driver, "inbound_reservations") else 0)
-        except Exception:  # noqa: BLE001 — fail open, never wedge completion
-            _d = _r = 0
-        # STRICT int typing (fail open otherwise): a duck/mock driver whose
-        # accessors return non-ints must read as "no unread input", never as
-        # a fabricated depth (int(MagicMock()) == 1 bit us in the gate).
-        _depth = _d if type(_d) is int else 0
-        _resv = _r if type(_r) is int else 0
-        if _depth > 0 or _resv > 0:
-            return _result({
-                "status": "error", "kind": "unread_inbound",
-                "retryable": True,
-                "message": _UNREAD_REFUSAL,
-            })
-
-    finalization = _finalize_engagement(
-        engagement,
-        outcome=outcome,
-        text=text,
-        next_steps=next_steps,
-        driver=driver,
-        output_truncated=output_truncated,  # Task 6 (spec §4.6)
-        inbound_gate=(outcome == "completed"),   # G4 D1/D2
-        # #632: an in_casa emit_completion runs inside a child task of the
-        # very client the funnel's teardown closes — the one topology in
-        # which the teardown cancels the funnel's own host. Detach the tail
-        # so the completion side effects survive that self-cancel. Every
-        # other caller (cancel/reap) keeps the default fully-synchronous path.
-        detach_teardown_tail=(driver is not None),
-    )
-    # The WHOLE finalization — the terminal transition and every side effect
-    # after it — runs in a Casa-owned task created before the transition; this
-    # callback only awaits it shielded. Retiring the job's session disconnects
-    # its client, which cancels the client's outstanding tool callbacks, this
-    # one included: a committed completion must still reach its notification.
-    from drivers.in_casa_driver import InCasaDriver
-    if isinstance(driver, InCasaDriver):
-        fin = await asyncio.shield(driver.spawn_owned(finalization))
-    else:
-        fin = await finalization
-    # G4 D2 (v0.96.0): the registry-internal gate vetoed the flip (a message
-    # landed between the handler gate above and the terminal critical
-    # section). Refuse with the same retryable contract.
-    if fin is FinalizeResult.PRECONDITION_FAILED:
-        return _result({
-            "status": "error", "kind": "unread_inbound", "retryable": True,
-            "message": _UNREAD_REFUSAL,
-        })
-    # G4 D5 (v0.96.0): a persist rollback leaves the record LIVE — surface a
-    # retryable error instead of acking a completion that did not happen.
-    if fin is FinalizeResult.PERSIST_FAILED:
-        return _result({
-            "status": "error", "kind": "finalize_persist_failed",
-            "retryable": True,
-            "message": ("completion could not be persisted; the engagement "
-                        "is still active — call emit_completion again"),
-        })
-    return _result({"status": "acknowledged"})
-
-
-# ---------------------------------------------------------------------------
-# query_engager — retrieval + bounded synthesis
-# ---------------------------------------------------------------------------
-
-
-_QUERY_ENGAGER_SYSTEM = (
-    "You answer factually using ONLY the provided context. If the context "
-    "does not answer the question, reply with exactly: UNKNOWN"
-)
-
-
-async def _synthesize_answer(
-    question: str, context: str, max_tokens: int,
-) -> str:
-    """Run a constrained Anthropic pass via the SDK. Returns the synthesized
-    answer, or the literal string 'UNKNOWN' if the context is insufficient.
-
-    Runs on Haiku (#1353: pinned through ``resolve_model``, never a bare CLI
-    alias). No tools. No streaming — the caller needs a single string.
-    """
-    model = resolve_model("haiku")
-    # The pinned claude-agent-sdk's ClaudeAgentOptions has no
-    # max_tokens/max_output_tokens field; cap output via the documented
-    # Claude Code CLI env knob instead (env merges over the inherited
-    # environment for this one CLI subprocess only).
-    options = ClaudeAgentOptions(
-        model=model,
-        effort=effort_for(model),
-        cli_path=CLAUDE_CLI_PATH,
-        max_buffer_size=SDK_MAX_BUFFER_SIZE,
-        system_prompt=_QUERY_ENGAGER_SYSTEM,
-        max_turns=1,
-        mcp_servers={},
-        tools=[],
-        disallowed_tools=with_cross_session_tools_denied(()),
-        settings=cli_session_settings(),
-        setting_sources=ephemeral_setting_sources(),
-        extra_args=ephemeral_extra_args(),
-        env={"CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(max(1, max_tokens))},
-    )
-    prompt = (
-        f"Context:\n{context}\n\nQuestion: {question}\n\n"
-        f"Answer concisely, in at most about {max_tokens} tokens."
-    )
-    out = ""
-    _api_error = None      # #568
-    _synth_result = None
-    eng = engagement_var.get(None)
-    eng_id = eng.id[:8] if eng is not None else None
-    async with ClaudeSDKClient(with_system_prompt_file(
-        sdk_logging.with_stderr_callback(options, engagement_id=eng_id)),
-    ) as client:
-        await client.query(prompt)
-        async for msg in client.receive_response():
-            if isinstance(msg, AssistantMessage):
-                # #568: the CLI's own error prose is not a synthesized answer.
-                # Folding it here would hand the caller an "answer" that is a
-                # CLI error string; skipping it alone would hand back "" and be
-                # reported as a successful empty answer. Neither is honest —
-                # raise so the caller reports the synthesis as unavailable.
-                _kind = api_error_kind(msg)
-                if _kind is not None:
-                    _api_error = _api_error or _kind
-                    continue
-                for b in getattr(msg, "content", []):
-                    if isinstance(b, TextBlock):
-                        out += b.text
-            elif isinstance(msg, ResultMessage):
-                _synth_result = msg
-    # The second carrier, as in every other read loop: a refusal reported only
-    # on the terminal result must not come back as a successful empty answer.
-    if _api_error is None:
-        _api_error = result_api_error_kind(_synth_result)
-    if _api_error is not None:
-        raise ApiErrorTurn(_api_error)
-    out = out.strip()
-    # Belt-and-braces hard stop in case the CLI/model still overshoots.
-    from tokens import estimate_tokens
-    if estimate_tokens(out) > max_tokens:
-        out = out[: max_tokens * 4].rstrip()
-    return out
-
-
-#: Tokens of the engager's view handed to the synthesizer.
-_ENGAGER_VIEW_TOKENS = 2000
-
-
-def _engager_context(store, question: str, clearance: str) -> str:
-    """What the engager knows that bears on *question*, read at *clearance*
-    (blocking): its view of the ledger that clearance reads, within
-    :data:`_ENGAGER_VIEW_TOKENS`, then the first page of a search of the
-    saved conversation. ``""`` when neither holds anything."""
-    from memory import note as memory_note
-    from memory import search as memory_search
-    view, _ = memory_note.with_view(
-        store, clearance=clearance, budget=_ENGAGER_VIEW_TOKENS)
-    parts = [view.text] if view is not None and view.text else []
-    if memory_search.terms(question):
-        found = memory_search.search(store, question, clearance=clearance)
-        lines = [f"[{h['date']} {h['time']}] {h['speaker']}: {h['text']}"
-                 for h in found.hits]
-        if lines:
-            parts.append("Saved conversation matching the question:\n"
-                         + "\n".join(lines))
-    return "\n\n".join(parts)
-
-
-@tool(
-    "query_engager",
-    "Ask the engaging agent a question. status=ok returns the answer "
-    "synthesized from the engager's clearance-filtered memory; status=unknown "
-    "means the search of readable memory found nothing — NOT proof of "
-    "absence, since entries above this engagement's clearance are never "
-    "searched; status=unavailable means "
-    "memory could not be checked (do not conclude the information doesn't "
-    "exist). Callable only from inside an active engagement.",
-    {"question": str, "max_tokens": int},
-)
-async def query_engager(args: dict) -> dict:
-    engagement = engagement_var.get(None)
-    if engagement is None:
-        return _result({"status": "error", "kind": "not_in_engagement",
-                        "message": "query_engager called outside an engagement"})
-    question = args.get("question", "") or ""
-    # #201 (Sol + Terra, Blocking): a blank question performed no search, yet
-    # fell through to `status=unknown` — which this tool's own description
-    # defines as "the memory was searched and holds nothing relevant". An
-    # executor asking a malformed question was told the engager remembers
-    # nothing. Reject it at the boundary, exactly as `search_memory` does.
-    if not question.strip():
-        return _result({
-            "status": "error", "kind": "empty_query",
-            "message": (
-                "query_engager requires a non-blank question. Nothing was "
-                "searched, so this is not a statement about what the engager "
-                "remembers — ask again with a real question."
-            ),
-        })
-    max_tokens = max(1, min(int(args.get("max_tokens") or 500), 4000))
-
-    # Retrieve engager-side context: the engager's view of its ledger plus a
-    # search of the saved conversation, at the clearance of the turn that
-    # created the engagement (#336: the record's own persisted markers).
-    store = _memory_store()
-    context = ""
-    memory_unavailable = store is None
-    if store is not None:
-        try:
-            # #369: the record is live and the clamp monotonic — a downgrade
-            # landing while the read runs re-reads at the new floor.
-            _q_clearance = engagement.origin.get("_origin_clearance")
-            context = await _read_memory(
-                engagement.origin,
-                lambda clearance: _engager_context(store, question, clearance))
-        except Exception:  # noqa: BLE001 — never a fake "unknown"
-            logger.warning("query_engager: memory could not be read",
-                           exc_info=True)
-            memory_unavailable = True
-
-    if memory_unavailable:
-        return _result({
-            "status": "unavailable", "text": "",
-            "message": (
-                "The engager's memory could not be checked (store "
-                "unavailable). Do not conclude the information doesn't exist."
-            ),
-        })
-    # #472: "unknown" is a statement about the READABLE slice only — an
-    # empty context cannot distinguish "never told" from "not readable at
-    # this engagement's clearance". Say so, or the executor asserts absence.
-    _unknown_note = (
-        "The engager's readable memory returned nothing for this question. "
-        "NOT proof of absence: entries above this engagement's clearance "
-        "are never searched. Do not conclude the information doesn't exist."
-    )
-    if not context:
-        return _result({"status": "unknown", "text": "", "message": _unknown_note})
-    # #369: synthesis awaits too — a downgrade landing mid-synthesis means the
-    # answer was drawn from context above the engagement's new floor. Discard
-    # and re-run recall+synthesis at the current markers (bounded: the clamp
-    # is one-way over a handful of tiers).
-    from sensitivity import TIERS as _ALL_TIERS_SYN
-    answer = ""
-    for _ in range(len(_ALL_TIERS_SYN)):
-        try:
-            answer = await _synthesize_answer(question, context, max_tokens)
-        except ApiErrorTurn as exc:
-            # #568: synthesis was refused or faulted upstream. Saying
-            # "unknown" here would assert the engager's memory holds no
-            # answer — a claim this run never established.
-            logger.warning("query_engager synthesis api error kind=%s",
-                           exc.kind.value)
-            return _result({
-                "status": "unavailable", "text": "",
-                "message": (
-                    "The engager's answer could not be synthesized (the "
-                    "model call did not complete). Do not conclude the "
-                    "information doesn't exist."
-                ),
-            })
-        if engagement.origin.get("_origin_clearance") == _q_clearance:
-            break
-        _q_clearance = engagement.origin.get("_origin_clearance")
-        try:
-            context = await _read_memory(
-                engagement.origin,
-                lambda clearance: _engager_context(store, question, clearance))
-        except Exception:  # noqa: BLE001 — never a fake "unknown"
-            logger.warning("query_engager: memory could not be read",
-                           exc_info=True)
-            return _result({
-                "status": "unavailable", "text": "",
-                "message": (
-                    "The engager's memory could not be checked. Do not "
-                    "conclude the information doesn't exist."
-                ),
-            })
-        if not context:
-            return _result(
-                {"status": "unknown", "text": "", "message": _unknown_note})
-    if answer.strip().upper().startswith("UNKNOWN"):
-        return _result({"status": "unknown", "text": "", "message": _unknown_note})
-    return _result({"status": "ok", "text": answer})
-
-
-@tool(
-    "cancel_engagement",
-    "Cancel an in-flight engagement by id and NOTIFY the engager.",
-    {"engagement_id": str},
-)
-async def cancel_engagement(args: dict) -> dict:
-    engagement_id = args.get("engagement_id", "") or ""
-    if _engagement_registry is None:
-        return _result({"status": "error", "kind": "not_initialized",
-                        "message": "engagement registry not initialized"})
-    rec = _engagement_registry.get(engagement_id)
-    if rec is None:
-        return _result({"status": "error", "kind": "unknown_engagement",
-                        "message": f"no engagement named {engagement_id!r}"})
-    if rec.status in ("completed", "cancelled", "error"):
-        # L75/L24: a late cancel against an engagement that already
-        # finalized (e.g. it raced emit_completion and lost) gets a
-        # truthful reply instead of a silent no-op / duplicate finalize.
-        return _result({"status": "acknowledged", "kind": "already_terminal",
-                        "message": f"engagement is already {rec.status!r}"})
-
-    driver = None
-    try:
-        import agent as agent_mod  # noqa: F401
-        driver = getattr(agent_mod, "active_engagement_driver", None)
-    except Exception:
-        pass
-
-    fin = await _finalize_engagement(
-        rec, outcome="cancelled", text="Engagement cancelled.",
-        next_steps=[], driver=driver,
-    )
-    # #289: mirror emit_completion's contract instead of acking
-    # unconditionally — a persist rollback leaves the record LIVE, and a
-    # lost race means something else already finalized it.
-    if fin is FinalizeResult.ALREADY_TERMINAL:
-        return _result({"status": "acknowledged", "kind": "already_terminal",
-                        "message": "engagement was already terminal"})
-    if not fin:  # PERSIST_FAILED (no other non-won outcome is reachable
-        #          here: the inbound gate only arms for outcome="completed")
-        return _result({
-            "status": "error", "kind": "finalize_persist_failed",
-            "retryable": True,
-            "message": ("cancellation could not be persisted; the "
-                        "engagement is still active — call "
-                        "cancel_engagement again"),
-        })
-    return _result({"status": "ok", "engagement_id": engagement_id})
 
 
 # ---------------------------------------------------------------------------
@@ -13085,10 +9952,6 @@ _TRIGGER_ENTRY_FIELDS = {
     "prompt_file": {"type": "string"},
     "clearance": {"type": "string",
                   "enum": ["public", "friends", "family"]},
-    # S6: a scheduled entry that starts a plugin job instead of a resident turn
-    "job": {"type": "string"},
-    "task": {"type": "string"},
-    "context": {"type": "string"},
     # A scheduled entry whose request goes into that agent's own chat session
     "to": {"type": "string"},
     "auth": {"type": "object", "properties": {
@@ -13132,11 +9995,7 @@ def _resident_triggers_path(role: str) -> "tuple[str | None, dict | None]":
     "against the triggers schema and leaves every other entry untouched — this "
     "is the ONLY way to write that file; hand-editing it is denied, because a "
     "resident's reminder tools write the same file from another writer and a "
-    "hand edit silently discards whatever landed since you read it. A `job` "
-    "entry (`<plugin manifest name>:<job name>`, no prompt) is checked here: "
-    "the call refuses a job the resident cannot start (`job_not_declared`, "
-    "listing the jobs it can), and its ok result names where each fire starts "
-    "the job (`job_host`). A `to` entry (interval or cron, telegram, with a "
+    "hand edit silently discards whatever landed since you read it. A `to` entry (interval or cron, telegram, with a "
     "prompt) writes each fire's request into that agent's own chat session "
     "instead of a turn of the resident; the call refuses an agent without a "
     "chat (`to_has_no_chat`, listing the ones it can name). Does NOT "
@@ -13156,23 +10015,13 @@ async def config_trigger_upsert(args: dict) -> dict:
     if err is not None:
         return err
 
+    # Judged on the arguments as given: projected onto the entry fields, a
+    # call naming a job with a valid prompt would be written as a prompt entry.
+    if any(k in args for k in ("job", "task", "context")):
+        return _result({"status": "error", "kind": "jobs_are_gone",
+                        "message": ("Background jobs no longer exist. A schedule "
+                                    "for another agent names it with `to`.")})
     entry = {k: args[k] for k in _TRIGGER_ENTRY_FIELDS if k in args}
-    host = None
-    if entry.get("job"):
-        # S6 §3.2: a job entry is judged here, at the write — the launcher's own
-        # text-channel rule, then startability by THIS resident now (the fire
-        # judges it again at every occurrence; registration never does, R1-2)
-        if str(entry.get("channel") or "") != "telegram":
-            return _result({"status": "error", "kind": "job_needs_text_channel",
-                            "message": "A scheduled job runs only on telegram."})
-        import background_jobs
-        cfg = _agent_role_map.get(role)
-        delegates = [d.agent for d in (getattr(cfg, "delegates", None) or [])]
-        host = background_jobs.find_job_host(str(entry["job"]), role, delegates)
-        if host is None:
-            names = [h.decl.qualified_name for h in background_jobs.startable_jobs(role, delegates)]
-            return _result({"status": "error", "kind": "job_not_declared",
-                            "message": "Startable jobs: " + (", ".join(names) or "none")})
     to_name = None
     if "to" in entry:
         # The agent whose chat session gets each fire's request: a role
@@ -13200,37 +10049,21 @@ async def config_trigger_upsert(args: dict) -> dict:
         return _result({"status": "error", "kind": "trigger_write_refused",
                         "message": str(exc)})
     out = {"status": "ok", "outcome": outcome, "role": role, "name": entry["name"]}
-    host_ref = None
-    if host is not None:
-        host_ref = f"{host.kind}:{host.role}"
-        out["job_host"] = host_ref
     out["message"] = _upsert_ok_message(entry["name"], outcome, role,
-                                        job=entry.get("job"), host=host_ref,
                                         to_name=to_name)
     return _result(out)
 
 
 def _upsert_ok_message(name: str, outcome: str, role: str, *,
-                       job: "str | None" = None, host: "str | None" = None,
                        to_name: "str | None" = None) -> str:
-    """The ok message of ``config_trigger_upsert``. #1437: for a job entry it
-    states where the job starts, so the configurator never reports a startable
-    job as one that will not run, nor a plugin grant to the resident as needed.
-    For an entry with ``to`` it names the agent whose chat session each fire
-    writes into (*to_name*)."""
+    """The ok message of ``config_trigger_upsert``. For an entry with ``to``
+    it names the agent whose chat session each fire writes into
+    (*to_name*)."""
     msg = (f"{name} {outcome} in {role}/triggers.yaml — now commit it: "
            "config_git_commit, which reloads the role's triggers")
     if to_name:
         msg += (f". Each fire writes the request into {to_name}'s own chat session. "
                 f"{to_name} posts only when there is something to tell.")
-    if job and host:
-        if host.startswith("specialist:"):
-            where = (f"{host}, one of {role}'s delegates, which holds the plugin; "
-                     f"{role} needs no assignment of that plugin for it")
-        else:
-            where = f"{role} itself, through its own assignment of that plugin"
-        msg += (f". Job {job} is startable now, on {where}. Each fire resolves "
-                f"the host again and starts the job if it still can.")
     return msg
 
 
@@ -14094,34 +10927,6 @@ def plugins_under_live_install() -> set:
     """Names a configurator run holding the lease is installing."""
     import configurator_run
     return configurator_run.installing()
-
-
-def _on_engagement_terminal(rec) -> None:
-    """EngagementRegistry terminal observer.
-
-    #1049: an ended engagement retires its own unanswered authorization
-    challenges — a later tap could only mint a grant bound to an engagement
-    nothing will ever resume. Synchronously, in this same step: a deferred
-    retirement left a window after the transition in which a tap still
-    committed. ``cancel_matching`` never awaits; the keyboard edits it causes
-    run later on the broker's own hook tasks.
-
-    An ended job's keyboards in the direct chat (its questions, its parking
-    line) are retired on every terminal winner too: the channel takes them
-    off the record in this step and edits their buttons away on a task of
-    its own — except for a job that completed from inside a running turn,
-    whose finalize tail retires them once that turn has ended."""
-    CHALLENGES.cancel_matching(engagement=rec.id, reason="engagement_ended")
-    if rec.id in _end_paint_deferred:
-        return                  # the finalize tail paints it after the turn ends
-    channel = _transport()
-    retire = getattr(channel, "retire_job_keyboards", None)
-    if callable(retire):
-        try:
-            retire(rec)
-        except Exception:  # noqa: BLE001 — never fail a terminal transition
-            logger.warning("retiring job keyboards failed for %s", rec.id[:8],
-                           exc_info=True)
 
 
 def _specialist_target_pending(runtime, role: str) -> bool:
@@ -15531,50 +12336,6 @@ def _resolved_observability(name: str, *, manifest: dict | None = None) -> dict:
     return {"granted_tools": [], "required_env_vars": [], "setup_tool": None}
 
 
-# #1095's acknowledgement input, shared by the specialist tools below and the
-# plugin mutation tools (#1145). Defined here, before the first tool that
-# declares it, because a tool's schema is evaluated when it is decorated.
-_ACKNOWLEDGED_SCHEMA = {
-    "type": "array", "items": {"type": "string"},
-    "description": ("the engagement ids of the open conversations the operator "
-                    "confirmed, exactly as a previous call's "
-                    "open_conversations_unconfirmed result listed them")}
-
-# #1145 (ruling #1255, option 2): what a plugin change means for a specialist's
-# open conversations, one sentence per kind of change. The ONE source for each
-# tool description and result that carries it. ``<plugin>`` is the plugin's
-# name in a result and "the plugin" in a description; the ruled leading "…" is
-# the add/assign sentence's subject, "Its open conversations".
-PLUGIN_ADDED_CONVERSATION_NOTICE = (
-    "Its open conversations keep the plugins they started with and will not "
-    "get <plugin>.")
-PLUGIN_REMOVED_CONVERSATION_NOTICE = (
-    "Its open conversations keep <plugin> loaded but lose its approvals, so a "
-    "protected call asks again and earlier references to it stop working.")
-PLUGIN_UPDATED_CONVERSATION_NOTICE = (
-    "Its open conversations keep the previous version and lose its approvals.")
-_PLUGIN_CONVERSATION_NOTICES = {
-    "added": PLUGIN_ADDED_CONVERSATION_NOTICE,
-    "removed": PLUGIN_REMOVED_CONVERSATION_NOTICE,
-    "updated": PLUGIN_UPDATED_CONVERSATION_NOTICE,
-}
-
-
-def _plugin_notice(kind: str, plugin: str) -> str:
-    return _PLUGIN_CONVERSATION_NOTICES[kind].replace("<plugin>", plugin)
-
-
-def _plugin_change_tool_note(kind: str, *, removal: bool = False) -> str:
-    return (" If a specialist this call changes has open conversations, a call "
-            "without acknowledged_conversations changes nothing and returns kind "
-            "'open_conversations_unconfirmed' with a warning to relay to the "
-            "operator verbatim, which says of each such specialist: "
-            + _plugin_notice(kind, "the plugin")
-            + " Only on the operator's yes, call again with the same arguments"
-            + (" (the same erase_data choice)" if removal else "")
-            + " plus acknowledged_conversations.")
-
-
 @tool(
     "plugin_add",
     "Add a plugin to the registry: publish its pinned artifact, install any "
@@ -15585,8 +12346,7 @@ def _plugin_change_tool_note(kind: str, *, removal: bool = False) -> str:
     "stores it. "
     "is derived from the plugin manifest (never supplied). Targets are "
     "resident: or specialist: roles; for now a plugin cannot be given to a "
-    "worker (executor:) — workers use only the plugins Casa ships with them."
-    + _plugin_change_tool_note("added"),
+    "worker (executor:) — workers use only the plugins Casa ships with them.",
     # Sol #15: an explicit JSON Schema — the shorthand {key: type} form marks
     # EVERY key required, so a root-plugin call omitting `subdir` (defaulted by
     # the handler) is rejected by the MCP input validator before the handler
@@ -15602,45 +12362,30 @@ def _plugin_change_tool_note(kind: str, *, removal: bool = False) -> str:
          "expected_revision": {"type": "string"},
          # Sol round-3 M: constrain items so a non-string target (`[1]`) is
          # rejected by the MCP validator, not by an uncaught TARGET_RE.match.
-         "targets": {"type": "array", "items": {"type": "string"}},
-         "acknowledged_conversations": _ACKNOWLEDGED_SCHEMA},
+         "targets": {"type": "array", "items": {"type": "string"}}},
      "required": ["name", "repo", "ref", "targets"]},
 )
 @_off_the_ceiling
 async def plugin_add(args: dict) -> dict:
-    def reached() -> list:
-        refusal, state = _plugin_add_local(
-            name=args["name"], subdir=args.get("subdir", ""),
-            targets=args.get("targets") or [])
-        return [] if refusal is not None else _specialist_slugs(state["targets"])
-
     from drivers.turn_progress import plugin_label
     name = plugin_label(args.get("name"))
     async with _PLUGIN_TOOLS_LOCK:
-        # #1145: warn first when the new plugin reaches a specialist with open
-        # conversations; the core (looked up here, so a test's double is used)
-        # then runs exactly as before.
-        core, ack, seen = await _plugin_gate_phase("plugin_add", "added", args, reached)
-        if core is None:
-            # The step line's rows: this first one names the agents the call
-            # asks for; the later ones name none, since the reload can skip
-            # an agent that is not installed yet.
-            with _Stage(_plugin_add_stage_label(args)):
-                core = await _to_thread_settled(
-                    _plugin_add_sync, name=args["name"], repo=args["repo"],
-                    ref=args["ref"], subdir=args.get("subdir", ""),
-                    targets=args.get("targets") or [],
-                    expected_revision=args.get("expected_revision"))
-        elif core.get("kind") == OPEN_CONVERSATIONS_PENDING:
-            return _result(core)
+        # The step line's rows: this first one names the agents the call
+        # asks for; the later ones name none, since the reload can skip
+        # an agent that is not installed yet.
+        with _Stage(_plugin_add_stage_label(args)):
+            core = await _to_thread_settled(
+                _plugin_add_sync, name=args["name"], repo=args["repo"],
+                ref=args["ref"], subdir=args.get("subdir", ""),
+                targets=args.get("targets") or [],
+                expected_revision=args.get("expected_revision"))
         if core.get("ok") is not True:
             # Spec §E: the pinned payload shape holds on EVERY path.
             core.setdefault("kind", "unknown")
             core.setdefault("activation_committed", False)
             core.setdefault("runtime_ready", False)
             core.setdefault("verify", {})
-            return _result(_after_plugin_change(
-                core, "added", args["name"], [], ack, seen))
+            return _result(core)
         with _Stage(f"Get {name} ready to use"):
             seq = await _reload_and_verify_targets(
                 core["name"], core["targets"], expect="present")
@@ -15661,9 +12406,7 @@ async def plugin_add(args: dict) -> dict:
             core["requirement_candidates"] = await _to_thread_settled(
                 _requirement_candidates_for, core["name"], list(core["targets"]),
                 manifest=published_manifest)
-        return _result(_after_plugin_change(
-            core, "added", core["name"], _specialist_slugs(core["targets"]),
-            ack, seen))
+        return _result(core)
 
 
 @tool(
@@ -15678,57 +12421,38 @@ async def plugin_add(args: dict) -> dict:
     "point at, when the operator gives one) so a tag that moved aborts before "
     "activation. A plugin Casa ships to a worker is not updated here — it is "
     "updated by updating Casa; updating any other plugin makes it the "
-    "operator's, so it is no longer part of what Casa ships."
-    + _plugin_change_tool_note("updated"),
+    "operator's, so it is no longer part of what Casa ships.",
     {"type": "object",
      "properties": {
          "name": {"type": "string"},
          "new_ref": {"type": "string"},
-         "expected_revision": {"type": "string"},
-         "acknowledged_conversations": _ACKNOWLEDGED_SCHEMA},
+         "expected_revision": {"type": "string"}},
      "required": ["name", "new_ref"]},
 )
 @_off_the_ceiling
 async def plugin_update(args: dict) -> dict:
-    def reached() -> list:
-        refusal, state = _plugin_update_local(name=args["name"])
-        return ([] if refusal is not None
-                else _specialist_slugs(state["entry"].get("targets")))
-
     from drivers.turn_progress import plugin_label
     name = plugin_label(args.get("name"))
     async with _PLUGIN_TOOLS_LOCK:
-        # #1145: warn first when the plugin is assigned to a specialist with
-        # open conversations. The revision guard and the rest of the network
-        # phase stay in the core, after this: a confirmed call can still be
-        # refused there, with nothing committed.
-        core, ack, seen = await _plugin_gate_phase(
-            "plugin_update", "updated", args, reached)
-        if core is None:
-            with _Stage(f"Update {name}"):
-                core = await _to_thread_settled(
-                    _plugin_update_sync, name=args["name"], new_ref=args["new_ref"],
-                    expected_revision=args.get("expected_revision"))
-        elif core.get("kind") == OPEN_CONVERSATIONS_PENDING:
-            return _result(core)
+        with _Stage(f"Update {name}"):
+            core = await _to_thread_settled(
+                _plugin_update_sync, name=args["name"], new_ref=args["new_ref"],
+                expected_revision=args.get("expected_revision"))
         if core.get("ok") is not True:
             # Spec §E: the pinned payload shape holds on EVERY path.
             core.setdefault("kind", "unknown")
             core.setdefault("activation_committed", False)
             core.setdefault("runtime_ready", False)
             core.setdefault("verify", {})
-            return _result(_after_plugin_change(
-                core, "updated", args["name"], [], ack, seen))
+            return _result(core)
         if core.get("unchanged") is True:
-            # Nothing moved, so nothing was activated: no reload, and no
-            # open-conversation notice for a change that did not happen. Verify
+            # Nothing moved, so nothing was activated: no reload. Verify
             # still reports the plugin's real state.
             core["activation_committed"] = False
             core["verify"] = await _to_thread_settled(
                 _tool_verify_plugin_state, plugin_name=core["name"])
             core["runtime_ready"] = core["verify"].get("ready") is True
-            return _result(_after_plugin_change(
-                core, "updated", core["name"], [], ack, seen))
+            return _result(core)
         # A:§3.3 (r1-B8): when the artifact just changed under this plugin,
         # invalidate the OLD artifact's grants/challenges right after the
         # mutation commits, before the first post-commit await (reload). A
@@ -15755,9 +12479,7 @@ async def plugin_update(args: dict) -> dict:
             _secret_candidates, core["name"],
             list(core.get("required_env_vars") or []),
             manifest=published_manifest))
-        return _result(_after_plugin_change(
-            core, "updated", core["name"], _specialist_slugs(core["targets"]),
-            ack, seen))
+        return _result(core)
 
 
 @tool(
@@ -16184,113 +12906,6 @@ async def _settle_install_consent_post(handle) -> "dict | None":
                        "the inspect tool to be prompted again")}
 
 
-# ---------------------------------------------------------------------------
-# #1095: a change to a specialist that has open conversations warns first;
-# removing a specialist closes them
-# ---------------------------------------------------------------------------
-#
-# A persona apply, an upgrade, a rollback and an uninstall commit on the call,
-# so the warning can only precede the change as a PENDING-FIRST result: the
-# call lists the specialist's open conversations and changes nothing, the
-# configurator relays the warning verbatim and asks, and on yes calls again
-# with `acknowledged_conversations` naming them. Nothing about the
-# acknowledgement is kept server-side — the ids live in the configurator's
-# context, exactly as INV-PERS-018's notice lives in the tool result.
-
-# Ruling-1095-4's sentence, verbatim. The ONE source for every tool
-# description and result that carries it (pinned by
-# tests/test_pin_1095_warn_then_act.py), so no entry point can drift.
-# #1409: the ruling named the default persona; the sentence names the
-# CONFIGURED assistant through ``specialist_open_conversation_notice()``.
-# Tool descriptions are built at import, before any persona is known, so
-# they carry the neutral "the assistant".
-SPECIALIST_OPEN_CONVERSATION_NOTICE_TEMPLATE = (
-    "When it resumes, it picks up Casa's updated settings, but it keeps its "
-    "personality and the plugin versions it started with. To get everything "
-    "new, cancel it (ask {assistant}) and start it "
-    "again."
-)
-
-
-def specialist_open_conversation_notice() -> str:
-    """Ruling-1095-4's sentence naming the configured assistant (#1409)."""
-    return SPECIALIST_OPEN_CONVERSATION_NOTICE_TEMPLATE.format(
-        assistant=persona_name())
-
-
-SPECIALIST_OPEN_CONVERSATION_NOTICE = specialist_open_conversation_notice()
-SPECIALIST_UNINSTALL_CONVERSATION_NOTICE = (
-    "Uninstalling it closes each of these conversations once the specialist is "
-    "removed; a turn still running in one of them is stopped."
-)
-OPEN_CONVERSATIONS_PENDING = "open_conversations_unconfirmed"
-_ORDINARY_CHANGE_TOOL_NOTE = (
-    " If the specialist has open conversations, a call without "
-    "acknowledged_conversations changes nothing and returns kind "
-    "'open_conversations_unconfirmed' with a warning to relay to the operator "
-    "verbatim, which says of each open conversation: "
-    + SPECIALIST_OPEN_CONVERSATION_NOTICE
-    + " Only on the operator's yes, call again with the same arguments plus "
-    "acknowledged_conversations.")
-_UNINSTALL_TOOL_NOTE = (
-    " If the specialist has open conversations, a call without "
-    "acknowledged_conversations naming them all removes nothing (it only "
-    "withdraws a pending erase-data question) and returns kind "
-    "'open_conversations_unconfirmed' with a warning to relay verbatim: "
-    + SPECIALIST_UNINSTALL_CONVERSATION_NOTICE
-    + " Only on the operator's yes, call again with the same erase_data choice "
-    "plus acknowledged_conversations.")
-
-
-def _open_specialist_engagements(slug: str) -> list:
-    """The specialist's open conversations: its specialist-kind engagements
-    that are active or idle — delegated conversations, background jobs and
-    launches still in flight. Executors (the configurator itself) and plugin
-    jobs are another kind and never listed. The registry is set at boot before
-    any tool can be called; unset (a unit harness) reads as none open."""
-    reg = _engagement_registry
-    if reg is None:
-        return []
-    return [r for r in reg.active_and_idle()
-            if r.kind == "specialist" and r.role_or_type == slug]
-
-
-def specialist_roles_with_open_engagements() -> set:
-    """Every specialist role that has an open specialist-kind engagement."""
-    reg = _engagement_registry
-    if reg is None:
-        return set()
-    return {r.role_or_type for r in reg.active_and_idle() if r.kind == "specialist"}
-
-
-def _acknowledged(args: dict) -> "tuple[list[str] | None, dict | None]":
-    """``(ids, None)`` — ``ids`` None when no acknowledgement was given — or
-    ``(None, refusal)`` for a malformed one, refused before anything runs."""
-    raw = args.get("acknowledged_conversations")
-    if raw is None:
-        return None, None
-    if not isinstance(raw, list) or not all(isinstance(i, str) for i in raw):
-        return None, {"ok": False, "kind": "invalid_argument",
-                      "detail": ("acknowledged_conversations must be a list of the "
-                                 "engagement ids a previous warning listed")}
-    return list(dict.fromkeys(raw)), None
-
-
-def _names_this_specialist(ack: "list | None", slug: str) -> bool:
-    """True when the acknowledgement names at least one engagement of *slug*
-    the registry knows — open or since closed — i.e. ids a warning could have
-    listed. A made-up id, or another specialist's, acknowledges nothing (diff
-    review r2: any non-empty list used to let an ordinary change through)."""
-    reg = _engagement_registry
-    if not ack or reg is None:
-        return False
-    for i in ack:
-        rec = reg.get(i)
-        if rec is not None and rec.kind == "specialist" and rec.role_or_type == slug:
-            return True
-    return False
-
-
 def _operator_user_id() -> "int | None":
     """The operator's Telegram user id (one per deployment, the same on
     every bot), or ``None`` without Telegram or a valid operator chat."""
@@ -16299,259 +12914,6 @@ def _operator_user_id() -> "int | None":
         return transport.operator_user_id() if transport is not None else None
     except Exception:  # noqa: BLE001 — the identity only refines a line
         return None
-
-
-def _conversation_row(rec, operator_id: "int | None") -> dict:
-    task = " ".join(str(rec.task or "").split())
-    if len(task) > 80:
-        task = task[:79] + "…"
-    job = bool((rec.origin or {}).get("job"))
-    line = f"{task or '(no task)'}" + (" (background job)" if job else "")
-    started_by = (rec.origin or {}).get("user_id")
-    if (started_by not in (None, "") and operator_id is not None
-            and str(started_by) != str(operator_id)):
-        line += " — started by someone else"
-    return {"engagement_id": rec.id, "task": task,
-            "background_job": job, "line": line}
-
-
-def _open_conversations_pending(tool: str, slug: str, recs: list, *,
-                                removal: bool, withdrew: bool = False) -> dict:
-    op = _operator_user_id()
-    rows = [_conversation_row(r, op) for r in recs]
-    n = len(rows)
-    notice = (SPECIALIST_UNINSTALL_CONVERSATION_NOTICE if removal
-              else specialist_open_conversation_notice())
-    warning = (f"The specialist {slug} has {n} open conversation"
-               f"{'' if n == 1 else 's'}:\n"
-               + "\n".join(f"- {row['line']}" for row in rows) + "\n" + notice)
-    ids = [row["engagement_id"] for row in rows]
-    detail = ("Nothing was changed. " if not withdrew else
-              "Nothing was removed; the pending erase-data question was withdrawn. ")
-    detail += ("Relay `warning` to the operator verbatim and ask whether to go "
-               f"ahead. On yes, call {tool} again with the same arguments"
-               + (" (the same erase_data choice)" if removal else "")
-               + f" plus acknowledged_conversations={ids!r}; on no, stop — a "
-               "declined warning voids these ids.")
-    return {"ok": False, "kind": OPEN_CONVERSATIONS_PENDING, "slug": slug,
-            "conversations": rows, "warning": warning, "detail": detail}
-
-
-def _ordinary_change_gate(tool: str, slug: str,
-                          args: dict) -> "tuple[dict | None, list | None, set]":
-    """The warn-first check of an ORDINARY change (persona, upgrade, rollback):
-    ``(refusal, acknowledgement, seen)``. While conversations are open a call
-    with no acknowledgement is refused with the warning; any acknowledgement
-    lets it commit — a conversation opened after the operator confirmed is
-    named in the result, never a reason to refuse (ruling-1095-3). An
-    acknowledgement counts only when it names an engagement of this specialist
-    (``_names_this_specialist``). ``seen`` is what the result does NOT name
-    afterwards."""
-    ack, bad = _acknowledged(args)
-    if bad is not None:
-        return bad, None, set()
-    recs = _open_specialist_engagements(slug)
-    if recs and not _names_this_specialist(ack, slug):
-        return _open_conversations_pending(tool, slug, recs, removal=False), None, set()
-    return None, ack, (set(ack) if ack else {r.id for r in recs})
-
-
-def _after_ordinary_change(out: Any, slug: str, ack: "list | None",
-                           seen: set) -> Any:
-    """Echo the acknowledgement (the pending-configuration follow-up and the
-    kept re-run carry it), and name each conversation open after a committed
-    change that the operator was not told about."""
-    if not isinstance(out, dict):
-        return out
-    if ack:
-        out.setdefault("acknowledged_conversations", list(ack))
-    if out.get("ok") is True:
-        new = [r for r in _open_specialist_engagements(slug) if r.id not in seen]
-        if new:
-            op = _operator_user_id()
-            key = "opened_after_confirmation" if ack else "opened_while_this_change_ran"
-            out[key] = [_conversation_row(r, op) for r in new]
-            out["open_conversation_notice"] = specialist_open_conversation_notice()
-    return out
-
-
-# #1145: the plugin mutation tools warn the same way, for every specialist the
-# change reaches — one call can reach several (an update or a removal reaches
-# every specialist the plugin is assigned to). Built from the per-specialist
-# pieces above, which stay as they are; the sentence is the one ruled for the
-# kind of change (#1255), and an acknowledgement naming an engagement of ANY
-# reached specialist confirms the change (#1263) — the rule above, applied to
-# each reached specialist in turn.
-
-def _specialist_slugs(targets: Any) -> list:
-    """The specialists among plugin *targets*, in order, each once."""
-    out: list = []
-    for t in targets or []:
-        if isinstance(t, str) and t.startswith("specialist:"):
-            slug = t.partition(":")[2]
-            if slug and slug not in out:
-                out.append(slug)
-    return out
-
-
-def _plugin_conversation_blocks(by_slug: dict, kind: str,
-                                plugin: str) -> "tuple[list, str]":
-    """One block per specialist — its open conversations, then the sentence for
-    this kind of change — so the sentence's "Its" always names one specialist."""
-    op = _operator_user_id()
-    notice = _plugin_notice(kind, plugin)
-    rows: list = []
-    blocks: list = []
-    for slug, recs in by_slug.items():
-        mine = [{**_conversation_row(r, op), "slug": slug} for r in recs]
-        rows.extend(mine)
-        n = len(mine)
-        blocks.append(f"The specialist {slug} has {n} open conversation"
-                      f"{'' if n == 1 else 's'}:\n"
-                      + "\n".join(f"- {row['line']}" for row in mine)
-                      + "\n" + notice)
-    return rows, "\n".join(blocks)
-
-
-def _plugin_change_gate(tool: str, kind: str, plugin: str, slugs: list,
-                        ack: "list | None", *, removal: bool = False,
-                        withdrew: bool = False) -> "tuple[dict | None, set]":
-    """The warn-first check of a plugin change reaching *slugs*:
-    ``(refusal, seen)``. While any of them has open conversations, a call whose
-    acknowledgement names no engagement of any of them is refused with the
-    warning; otherwise it goes ahead, and ``seen`` is what the result does NOT
-    name afterwards (``_ordinary_change_gate``'s rule)."""
-    by_slug = {}
-    for slug in slugs:
-        recs = _open_specialist_engagements(slug)
-        if recs:
-            by_slug[slug] = recs
-    if by_slug and not any(_names_this_specialist(ack, s) for s in slugs):
-        rows, warning = _plugin_conversation_blocks(by_slug, kind, plugin)
-        ids = [row["engagement_id"] for row in rows]
-        detail = ("Nothing was changed. " if not withdrew else
-                  "Nothing was removed; the pending erase-data question was withdrawn. ")
-        detail += ("Relay `warning` to the operator verbatim and ask whether to go "
-                   f"ahead. On yes, call {tool} again with the same arguments"
-                   + (" (the same erase_data choice)" if removal else "")
-                   + f" plus acknowledged_conversations={ids!r}; on no, stop — a "
-                   "declined warning voids these ids.")
-        # INV-TOOL-003's pinned envelope is set here, for every plugin tool:
-        # plugin_remove's refusal leaves through the erase gate, which never
-        # reaches the handlers' own envelope defaults.
-        return {"ok": False, "kind": OPEN_CONVERSATIONS_PENDING,
-                "slug": next(iter(by_slug)), "slugs": list(by_slug),
-                "conversations": rows, "warning": warning, "detail": detail,
-                "activation_committed": False, "runtime_ready": False,
-                "verify": {}}, set()
-    seen = set(ack) if ack else {r.id for recs in by_slug.values() for r in recs}
-    return None, seen
-
-
-def _after_plugin_change(out: Any, kind: str, plugin: str, slugs: list,
-                         ack: "list | None", seen: set) -> Any:
-    """``_after_ordinary_change`` for a plugin change: echo the acknowledgement,
-    and on a committed change — ready or not (INV-TOOL-004) — name each open
-    conversation of the specialists it reached that the operator was not told
-    about, with the sentence for this kind of change."""
-    if not isinstance(out, dict):
-        return out
-    if ack:
-        out.setdefault("acknowledged_conversations", list(ack))
-    if out.get("ok") is True or out.get("activation_committed") is True:
-        by_slug = {}
-        for slug in slugs:
-            new = [r for r in _open_specialist_engagements(slug) if r.id not in seen]
-            if new:
-                by_slug[slug] = new
-        if by_slug:
-            rows, text = _plugin_conversation_blocks(by_slug, kind, plugin)
-            key = "opened_after_confirmation" if ack else "opened_while_this_change_ran"
-            out[key] = rows
-            out["open_conversation_notice"] = text
-    return out
-
-
-async def _plugin_gate_phase(tool: str, kind: str, args: dict,
-                             reached: Callable[[], list],
-                             ) -> "tuple[dict | None, list | None, set]":
-    """The handler's warn-first step, under ``_PLUGIN_TOOLS_LOCK``:
-    ``(refusal, acknowledgement, seen)``. *reached* runs the tool's LOCAL guards
-    (one source with its core) in a thread and returns the specialists the
-    change reaches — none when a guard would refuse or the call changes nothing,
-    so the core then returns its own result as it always did. The check itself
-    runs here, on the event loop, which owns the engagement registry. With no
-    specialist conversation open anywhere there is nothing to warn about, and
-    the guards are not run twice."""
-    ack, bad = _acknowledged(args)
-    if bad is not None:
-        return bad, None, set()
-    if not specialist_roles_with_open_engagements():
-        return None, ack, set(ack or ())
-    slugs = await _to_thread_settled(reached)
-    refusal, seen = _plugin_change_gate(tool, kind, args["name"], slugs, ack)
-    return refusal, ack, seen
-
-
-def _engagement_driver_for(rec) -> Any:
-    try:
-        import agent as agent_mod
-        return getattr(agent_mod, "active_engagement_driver", None)
-    except Exception:  # noqa: BLE001
-        return None
-
-
-async def close_specialist_engagements(slug: str, *, reason: str,
-                                       acknowledged: "list | None" = None) -> list:
-    """Close every open conversation of *slug* through the terminal funnel
-    (outcome ``cancelled``; the funnel ends it and notifies the engager). Read now, never from a copied list. Awaited inline, one at a
-    time: the funnel takes no reload or plugin-tools lock, so a caller holding
-    either may await this. One row per conversation —
-    ``closed`` / ``already_closed`` / ``close_failed`` — and one failure never
-    stops the rest."""
-    rows = []
-    for rec in _open_specialist_engagements(slug):
-        row = {"engagement_id": rec.id}
-        if acknowledged is not None:
-            row["opened_after_confirmation"] = rec.id not in acknowledged
-        try:
-            fin = await _finalize_engagement(
-                rec, outcome="cancelled", text=reason,
-                next_steps=[], driver=_engagement_driver_for(rec))
-        except Exception:  # noqa: BLE001 — reported per conversation
-            logger.exception("closing engagement %s of %s failed", rec.id[:8], slug)
-            fin = None
-        if fin is FinalizeResult.ALREADY_TERMINAL:
-            row["outcome"] = "already_closed"
-        elif fin:
-            row["outcome"] = "closed"
-        else:
-            row["outcome"] = "close_failed"
-        rows.append(row)
-    return rows
-
-
-async def close_disabled_specialist_engagements(role: str) -> list:
-    """The disable close (ruling-1095-3: closed when the disable takes effect,
-    and the operator told at once): the funnel ends each one; a close
-    that failed leaves that conversation open, so the operator is told here.
-    Shared by the reload's retirement step and the boot pass."""
-    rows = await close_specialist_engagements(
-        role, reason=f"Closed: the specialist {role} was disabled.")
-    failed = [r for r in rows if r["outcome"] == "close_failed"]
-    if failed:
-        names = ", ".join(str(r["engagement_id"]) for r in failed)
-        text = (f"The specialist {role} was disabled, but Casa could not close "
-                f"{len(failed)} of its open conversation"
-                f"{'' if len(failed) == 1 else 's'}: {names}. Casa retries on the "
-                "next reload of the agents.")
-        try:
-            import casa_core
-            await casa_core.operator_notify(_channel_manager, text)
-        except Exception:  # noqa: BLE001 — the failure is also named and retried
-            logger.warning("could not tell the operator about %s's failed closes",
-                           role, exc_info=True)
-    return rows
 
 
 def _pending_resume_inputs(inspection, receipt, *, tool_name: str) -> dict:
@@ -16754,14 +13116,13 @@ async def specialist_install_commit(args: dict) -> dict:
     "already has, passing new config, to change its settings — the current install keeps "
     "running until the new version validates+compiles successfully. Supply component_id/version/"
     "root_digest/staged_dir exactly as returned by specialist_install_inspect(mode='upgrade', "
-    "target_slug=<slug>)." + _ORDINARY_CHANGE_TOOL_NOTE,
+    "target_slug=<slug>).",
     {"type": "object", "properties": {
         "slug": {"type": "string"}, "component_id": {"type": "string"},
         "version": {"type": "string"}, "root_digest": {"type": "string"},
         "staged_dir": {"type": "string"}, "receipt_id": {"type": "string"},
         "config": {"type": "object", "additionalProperties": {"type": "string"}},
-        "secret_names_provided": {"type": "array", "items": {"type": "string"}},
-        "acknowledged_conversations": _ACKNOWLEDGED_SCHEMA},
+        "secret_names_provided": {"type": "array", "items": {"type": "string"}}},
      "required": ["slug", "component_id", "version", "root_digest", "staged_dir", "receipt_id"]},
 )
 @_off_the_ceiling
@@ -16795,12 +13156,6 @@ async def specialist_upgrade(args: dict) -> dict:
     inspection = _inspection_from_checked(checked, staged_dir)
     approval = _run_approval()
     refusal, approved, identity = _install_fence("specialist_upgrade", inspection, approval)
-    if refusal is not None:
-        return _result(refusal)
-    # #1095: warn first, before the transaction — the receipt, the staging tree
-    # and the consent are untouched by a refused call (validation above only
-    # reads them).
-    refusal, ack, seen = _ordinary_change_gate("specialist_upgrade", args["slug"], args)
     if refusal is not None:
         return _result(refusal)
 
@@ -16891,8 +13246,7 @@ async def specialist_upgrade(args: dict) -> dict:
                 **_swap_removal_disclosure(txn)}
 
     persona_before = await asyncio.to_thread(_bound_persona, str(args["slug"]))
-    out = _after_ordinary_change(
-        await _run_bundle_transaction(_txn), args["slug"], ack, seen)
+    out = await _run_bundle_transaction(_txn)
     if isinstance(out, dict) and out.get("ok") is True:
         await _after_own_chat_change(out, str(args["slug"]), "on_upgrade_committed",
                                      persona_before)
@@ -16905,10 +13259,9 @@ async def specialist_upgrade(args: dict) -> dict:
     "upgrade OR persona override (a first persona override rotates the component-default "
     "binding into that prior, so this is also the way back to the bundled persona). The "
     "rollback exchanges the active tuple with the retained prior, owned plugin set included; "
-    "fails with no_prior_tuple if nothing was retained." + _ORDINARY_CHANGE_TOOL_NOTE,
+    "fails with no_prior_tuple if nothing was retained.",
     {"type": "object", "properties": {
-        "slug": {"type": "string"},
-        "acknowledged_conversations": _ACKNOWLEDGED_SCHEMA}, "required": ["slug"]},
+        "slug": {"type": "string"}}, "required": ["slug"]},
 )
 async def specialist_rollback(args: dict) -> dict:
     from specialist_install import SpecialistInstallError, rollback_specialist
@@ -16916,10 +13269,6 @@ async def specialist_rollback(args: dict) -> dict:
     import specialist_bundle_journal
 
     slug = args["slug"]
-    # #1095: warn first, before the transaction.
-    refusal, ack, seen = _ordinary_change_gate("specialist_rollback", slug, args)
-    if refusal is not None:
-        return _result(refusal)
 
     async def _txn() -> dict:
         try:
@@ -16948,8 +13297,7 @@ async def specialist_rollback(args: dict) -> dict:
                 **_swap_removal_disclosure(txn)}
 
     persona_before = await asyncio.to_thread(_bound_persona, slug)
-    out = _after_ordinary_change(
-        await _run_bundle_transaction(_txn), slug, ack, seen)
+    out = await _run_bundle_transaction(_txn)
     if isinstance(out, dict) and out.get("ok") is True:
         await _after_own_chat_change(out, slug, "on_rollback_committed", persona_before)
     return _result(out)
@@ -16961,12 +13309,9 @@ async def specialist_rollback(args: dict) -> dict:
     "Does not affect a hand-authored (non-installed) specialist of the same name. When a bundled "
     "plugin declares an eraser the operator is asked first, in the DM, with the options Casa "
     "offers for this uninstall: call without erase_data and wait for Casa to continue with "
-    "their choice. After the uninstall, Casa closes the specialist's conversations still open "
-    "and lists each in closed_conversations; any it could not close are also listed in "
-    "conversations_still_open." + _UNINSTALL_TOOL_NOTE,
+    "their choice.",
     {"type": "object", "properties": {
-        "slug": {"type": "string"}, "erase_data": {"type": "boolean"},
-        "acknowledged_conversations": _ACKNOWLEDGED_SCHEMA},
+        "slug": {"type": "string"}, "erase_data": {"type": "boolean"}},
      "required": ["slug"]},
 )
 async def specialist_uninstall(args: dict) -> dict:
@@ -16979,21 +13324,6 @@ async def specialist_uninstall(args: dict) -> dict:
     reports: list = []
     cleared: list = []
     not_cleared: list = []
-    ack, bad = _acknowledged(args)
-    if bad is not None:
-        return _result(bad)
-
-    def _confirm(withdrew: bool) -> "dict | None":
-        # #1095: run by the erase gate, inside this transaction (which owns
-        # the mutation lock), at the point where the base call would open or
-        # close the erase question — so a refused call does exactly that
-        # question step and nothing else, linearized with every other
-        # uninstall of this slug. Never on an erase_data=true call.
-        recs = _open_specialist_engagements(slug)
-        if all(r.id in (ack or ()) for r in recs):
-            return None
-        return _open_conversations_pending("specialist_uninstall", slug, recs,
-                                           removal=True, withdrew=withdrew)
 
     async def _txn() -> dict:
         import plugin_erasure
@@ -17014,8 +13344,7 @@ async def specialist_uninstall(args: dict) -> dict:
             tool="specialist_uninstall", arg="slug", name=slug,
             subject=f"specialist:{slug}", what=f"the specialist {slug}",
             specs=_erase_specs_for(_owned_entries_now(slug)),
-            erase=args.get("erase_data"), held=held, confirm=_confirm,
-            call_extra=(f", acknowledged_conversations={ack!r}" if ack else ""))
+            erase=args.get("erase_data"), held=held)
         if gate is not None:
             return gate
         reports.extend(taken)
@@ -17046,14 +13375,6 @@ async def specialist_uninstall(args: dict) -> dict:
         if not seq.get("ok", True):
             return await _bundle_seq_failure(txn, seq, slug=slug)
         await asyncio.to_thread(specialist_bundle_journal.complete, txn.journal_path)
-        # #1095: the uninstall committed and the reload removed the
-        # specialist, so its open conversations are closed now — read here,
-        # never copied from the warning, so one opened since the operator
-        # confirmed is closed too and named. In this shielded child, so a
-        # cancelled handler still closes them (its result is then lost).
-        closed = await close_specialist_engagements(
-            slug, reason=f"Closed: the specialist {slug} was uninstalled.",
-            acknowledged=ack)
         done, failed = await _clear_env_references(clear)
         cleared.extend(done)
         not_cleared.extend(failed)
@@ -17067,11 +13388,6 @@ async def specialist_uninstall(args: dict) -> dict:
         # one way an upgrade and a rollback can share.
         payload = {"ok": True, "slug": slug, "reloaded": seq["reloaded"],
                    "verify": seq["verify"]}
-        if closed:
-            payload["closed_conversations"] = closed
-            still = [r["engagement_id"] for r in closed if r["outcome"] == "close_failed"]
-            if still:
-                payload["conversations_still_open"] = still
         payload.update(_swap_removal_disclosure(txn))
         return payload
 
@@ -17409,13 +13725,12 @@ RESIDENT_CONVERSATION_RESET_NOTICE = (
     "activated — it takes effect on that resident's next restart. For a specialist it is "
     "committed and loaded now — this tool reloads the specialist itself (its reply carries "
     "the reload) — so new conversations with it use it from then on; a conversation already "
-    "open with it keeps its personality." + _ORDINARY_CHANGE_TOOL_NOTE
-    + " FOR A RESIDENT, say this when you report the staging: "
+    "open with it keeps its personality."
+    " FOR A RESIDENT, say this when you report the staging: "
     + RESIDENT_CONVERSATION_RESET_NOTICE,
     {"type": "object", "properties": {
         "target_role_id": {"type": "string"}, "persona_id": {"type": "string"},
-        "persona_version": {"type": "string"},
-        "acknowledged_conversations": _ACKNOWLEDGED_SCHEMA},
+        "persona_version": {"type": "string"}},
      "required": ["target_role_id", "persona_id", "persona_version"]},
 )
 async def persona_apply(args: dict) -> dict:
@@ -17552,14 +13867,8 @@ async def persona_apply(args: dict) -> dict:
         role_dirs = index.installed_component_role_dirs()
         if slot not in role_dirs:
             return _result({"ok": False, "kind": "not_installed", "slug": slot})
-        # #1095: warn first — the apply below is the commit. Residents never
-        # reach this (their binding is staged, INV-PERS-018's notice).
-        refusal, ack, seen = _ordinary_change_gate("persona_apply", slot, args)
-        if refusal is not None:
-            return _result(refusal)
-        out = _after_ordinary_change(await _materialize_and_apply(
-            role_dirs[slot] / "role", Path("/config/specialists") / slot, bundle=True),
-            slot, ack, seen)
+        out = await _materialize_and_apply(
+            role_dirs[slot] / "role", Path("/config/specialists") / slot, bundle=True)
     if isinstance(out, dict) and out.get("ok") is True:
         out.update(await _reload_after_untracked_write("agent", slot))
         # the agent's own bot takes on the new persona (its name, its avatar)
@@ -17810,7 +14119,6 @@ async def guest_access(args: dict) -> dict:
 # is logged and never turns a committed change into a failed one (the next
 # boot reconciles the chat against the committed state).
 # ---------------------------------------------------------------------------
-
 
 
 async def _own_chat_hook(name: str, role: str) -> bool:
@@ -18218,43 +14526,26 @@ def _tool_plugin_list() -> dict:
     "of the plugin's declared access profiles for a NEW assignment (omit it "
     "for full access); an existing assignment is never changed and the "
     "result reports the access the target already holds. A profile applies "
-    "to the target's sessions built from now on."
-    + _plugin_change_tool_note("added"),
+    "to the target's sessions built from now on.",
     {"type": "object",
      "properties": {
          "name": {"type": "string"},
          "target": {"type": "string"},
-         "profile": {"type": "string"},
-         "acknowledged_conversations": _ACKNOWLEDGED_SCHEMA},
+         "profile": {"type": "string"}},
      "required": ["name", "target"]},
 )
 async def plugin_assign(args: dict) -> dict:
-    def reached() -> list:
-        refusal, state = _plugin_assign_local(
-            name=args["name"], target=args["target"], profile=args.get("profile"))
-        if refusal is not None or state["was_assigned"]:
-            return []                     # the core refuses, or changes nothing
-        return _specialist_slugs([args["target"]])
-
     async with _PLUGIN_TOOLS_LOCK:
-        # #1145: warn first when a NEW assignment reaches a specialist with
-        # open conversations; a refused or no-op call is the core's as before.
-        core, ack, seen = await _plugin_gate_phase(
-            "plugin_assign", "added", args, reached)
-        if core is None:
-            core = await _to_thread_settled(
-                _plugin_assign_sync, name=args["name"], target=args["target"],
-                profile=args.get("profile"))
-        elif core.get("kind") == OPEN_CONVERSATIONS_PENDING:
-            return _result(core)
+        core = await _to_thread_settled(
+            _plugin_assign_sync, name=args["name"], target=args["target"],
+            profile=args.get("profile"))
         if core.get("ok") is not True:
             # Spec §E: the pinned payload shape holds on EVERY path.
             core.setdefault("kind", "unknown")
             core.setdefault("activation_committed", False)
             core.setdefault("runtime_ready", False)
             core.setdefault("verify", {})
-            return _result(_after_plugin_change(
-                core, "added", args["name"], [], ack, seen))
+            return _result(core)
         seq = await _reload_and_verify_targets(
             core["name"], [core["target"]], expect="present")
         core.update(seq)
@@ -18264,51 +14555,29 @@ async def plugin_assign(args: dict) -> dict:
             _profile_tools_denied_by_config, core["name"], core["target"],
             None if core.get("profile") == plugin_registry.FULL_PROFILE
             else core.get("profile"))
-        return _result(_after_plugin_change(
-            core, "added", core["name"],
-            [] if core.get("was_assigned") else _specialist_slugs([core["target"]]),
-            ack, seen))
+        return _result(core)
 
 
 @tool(
     "plugin_unassign",
-    "Remove a plugin's assignment to one target (the plugin stays registered)."
-    + _plugin_change_tool_note("removed"),
-    # #1145: an explicit JSON Schema, so acknowledged_conversations is optional
-    # (the shorthand {key: type} form marks every key required).
+    "Remove a plugin's assignment to one target (the plugin stays registered).",
     {"type": "object",
      "properties": {
          "name": {"type": "string"},
-         "target": {"type": "string"},
-         "acknowledged_conversations": _ACKNOWLEDGED_SCHEMA},
+         "target": {"type": "string"}},
      "required": ["name", "target"]},
 )
 async def plugin_unassign(args: dict) -> dict:
-    def reached() -> list:
-        refusal, state = _plugin_unassign_local(
-            name=args["name"], target=args["target"])
-        if refusal is not None or not state["was_assigned"]:
-            return []                     # the core refuses, or changes nothing
-        return _specialist_slugs([args["target"]])
-
     async with _PLUGIN_TOOLS_LOCK:
-        # #1145: warn first when the unassigned target is a specialist with
-        # open conversations; a refused or no-op call is the core's as before.
-        core, ack, seen = await _plugin_gate_phase(
-            "plugin_unassign", "removed", args, reached)
-        if core is None:
-            core = await _to_thread_settled(
-                _plugin_unassign_sync, name=args["name"], target=args["target"])
-        elif core.get("kind") == OPEN_CONVERSATIONS_PENDING:
-            return _result(core)
+        core = await _to_thread_settled(
+            _plugin_unassign_sync, name=args["name"], target=args["target"])
         if core.get("ok") is not True:
             # Spec §E: the pinned payload shape holds on EVERY path.
             core.setdefault("kind", "unknown")
             core.setdefault("activation_committed", False)
             core.setdefault("runtime_ready", False)
             core.setdefault("verify", {})
-            return _result(_after_plugin_change(
-                core, "removed", args["name"], [], ack, seen))
+            return _result(core)
         # A:§3.3 (r2-B5): invalidate by the (normalized) unassigned role only
         # — the plugin/artifact stays valid for its OTHER targets. A NO-OP
         # unassign (plugin was never assigned to this target) invalidates
@@ -18322,10 +14591,7 @@ async def plugin_unassign(args: dict) -> dict:
         # the consequence is stated once; nothing blocks.
         core["dependents"] = await _to_thread_settled(
             _dependents_for, core["name"], [core["target"]])
-        return _result(_after_plugin_change(
-            core, "removed", core["name"],
-            _specialist_slugs([core["target"]]) if core.get("was_assigned") else [],
-            ack, seen))
+        return _result(core)
 
 
 # --- #1046: erasing a plugin's data at uninstall -----------------------------------
@@ -18542,22 +14808,18 @@ def _configurator_deliverer(question: str, asked: str):
     return _deliver
 
 
-def _erase_call(tool: str, arg: str, name: str, erase: bool, extra: str = "") -> str:
-    # #1095: *extra* carries the specialist uninstall's acknowledged
-    # conversations into every call a continuation tells the model to make, so
-    # a confirmed uninstall is not warned again on its Keep or finishing call.
-    return f"{tool}({arg}={name!r}, erase_data={'true' if erase else 'false'}{extra})"
+def _erase_call(tool: str, arg: str, name: str, erase: bool) -> str:
+    return f"{tool}({arg}={name!r}, erase_data={'true' if erase else 'false'})"
 
 
-def _choice_continuation(tool: str, arg: str, name: str, choice: int,
-                         extra: str = "") -> str:
+def _choice_continuation(tool: str, arg: str, name: str, choice: int) -> str:
     import plugin_erase_consent as pec
     if choice == pec.KEEP:
-        return (f"The operator chose Keep data. Call {_erase_call(tool, arg, name, False, extra)} "
+        return (f"The operator chose Keep data. Call {_erase_call(tool, arg, name, False)} "
                 "now to uninstall and keep the data, then finish the recipe.")
     if choice in (pec.ERASE, pec.ERASE_DATA_ONLY):
         label = pec.LABELS[choice]
-        return (f"The operator chose {label}. Call {_erase_call(tool, arg, name, True, extra)} "
+        return (f"The operator chose {label}. Call {_erase_call(tool, arg, name, True)} "
                 "now: it starts the plugin's eraser and removes nothing yet. Then "
                 "end your turn with one short line saying the data is being "
                 "erased; Casa continues you with the eraser's result.")
@@ -18566,7 +14828,7 @@ def _choice_continuation(tool: str, arg: str, name: str, choice: int,
 
 
 async def _deliver_erasure_outcome(tool: str, name: str, outcomes: list,
-                                   deliver, extra: str = "") -> None:
+                                   deliver) -> None:
     """Continue the configurator with what the eraser(s) said; if it cannot
     be started, tell the operator directly. Never raises."""
     arg = "slug" if tool == "specialist_uninstall" else "name"
@@ -18576,7 +14838,7 @@ async def _deliver_erasure_outcome(tool: str, name: str, outcomes: list,
             model_text = (
                 f"The eraser reported the erasure complete. Its report, to relay "
                 f"to the operator verbatim: {reports}. Now call "
-                f"{_erase_call(tool, arg, name, True, extra)} to finish the uninstall.")
+                f"{_erase_call(tool, arg, name, True)} to finish the uninstall.")
             # Casa's own words only: this DM is a Casa notice, and the
             # plugin's report is plugin-authored text.
             operator_text = (
@@ -18594,7 +14856,7 @@ async def _deliver_erasure_outcome(tool: str, name: str, outcomes: list,
                 f"{report} — Relay it verbatim, then ask the operator whether to "
                 "try again later (run the uninstall again, which asks again) or "
                 "uninstall anyway keeping whatever is left "
-                f"({_erase_call(tool, arg, name, False, extra)}).")
+                f"({_erase_call(tool, arg, name, False)}).")
             operator_text = (
                 f"Erasing {plugin}'s data did not complete, so nothing was "
                 "removed, and the configurator could not be resumed to relay "
@@ -18638,8 +14900,6 @@ _ERASE_UNAVAILABLE = {
 async def _erase_gate(*, tool: str, arg: str, name: str, subject: str,
                       what: str, specs: list, erase,
                       held: "list | None" = None,
-                      confirm: "Callable[[bool], dict | None] | None" = None,
-                      call_extra: str = "",
                       ) -> "tuple[dict | None, list]":
     """The erase step in front of an uninstall. The caller holds the mutation
     lock the removal commits under, and computed *specs* from the registry
@@ -18647,25 +14907,15 @@ async def _erase_gate(*, tool: str, arg: str, name: str, subject: str,
     land between the two. Returns ``(payload, reports)``: a payload is the
     refusal / pending result to return with nothing removed; ``None`` means
     proceed, with *reports* ``[(plugin, report, kind, unrecorded)]`` of the
-    complete erasures it consumed (empty when nothing was erased).
-
-    #1095: *confirm* (a specialist uninstall's open-conversation check,
-    synchronous) runs where the call would otherwise go on to remove or ask:
-    after the close of the Keep and no-eraser branches, and in place of opening
-    the question — which it voids instead — on the asking branch. A refusal
-    therefore has exactly the base call's effect on erase state: never on an
-    erase_data=true call, and never where the operator's DM is unavailable
-    (that refusal comes first, unchanged)."""
+    complete erasures it consumed (empty when nothing was erased)."""
     import plugin_erase_consent as pec
     import plugin_erasure
     questions = plugin_erasure.QUESTIONS
     if erase is False:
         # Keep data: today's removal. It answers — and so closes — whatever
         # question is open, voiding every tap, run and record of it.
-        had = questions.current(subject) is not None
         questions.close(subject)
-        refusal = confirm(had) if confirm is not None else None
-        return refusal, []
+        return None, []
     if not specs:
         if erase is True:
             # #1070: nothing can finish this question's erasure now.
@@ -18674,10 +14924,8 @@ async def _erase_gate(*, tool: str, arg: str, name: str, subject: str,
         # An ordinary removal answers — and so closes — whatever question is
         # open (#1070 diff r1: a complete erasure's fence must not survive
         # into a reinstall).
-        had = questions.current(subject) is not None
         questions.close(subject)
-        refusal = confirm(had) if confirm is not None else None
-        return refusal, []
+        return None, []
     if erase is True:
         open_q = questions.current(subject)
         taken = _take_complete_erasures(specs, open_q) if open_q else None
@@ -18704,15 +14952,6 @@ async def _erase_gate(*, tool: str, arg: str, name: str, subject: str,
     origin = _snapshot_origin() or {}
     asked = str(origin.get("user_text") or "")
     if erase is None:
-        if confirm is not None:
-            had = questions.current(subject) is not None
-            refusal = confirm(had)
-            if refusal is not None:
-                # #1095: base would replace the question here — voiding every
-                # tap, run and record of the old one; the refusal voids it the
-                # same way and asks nothing (no new question, no DM).
-                questions.close(subject)
-                return refusal, []
         # A fresh question replaces any open one: every tap, run and record of
         # an earlier question — or of an earlier installation of the same
         # artifact — is void, so only the answer to THIS question decides.
@@ -18739,7 +14978,7 @@ async def _erase_gate(*, tool: str, arg: str, name: str, subject: str,
                 # approved and queued must not run behind them.
                 questions.close(subject, question)
             return deliver(
-                _choice_continuation(tool, arg, name, choice, call_extra),
+                _choice_continuation(tool, arg, name, choice),
                 f"The configurator could not be resumed with your choice about {name}'s "
                 f"data; nothing was removed — ask it to uninstall {name} again.")
         try:
@@ -18802,7 +15041,7 @@ async def _erase_gate(*, tool: str, arg: str, name: str, subject: str,
         finally:
             if not complete:
                 fence.lift(fenced, question)
-        await _deliver_erasure_outcome(tool, name, outcomes, deliver, call_extra)
+        await _deliver_erasure_outcome(tool, name, outcomes, deliver)
     task = asyncio.get_running_loop().create_task(_run())
     _ERASE_TASKS.add(task)
     task.add_done_callback(_ERASE_TASKS.discard)
@@ -18872,12 +15111,10 @@ def _erased_everything(reports: list) -> bool:
     "authorizations such as OAuth tokens: that data survives and a reinstall re-attaches to it. "
     "Performs no provider-side revocation. A plugin that declares an eraser asks the operator "
     "first, in the DM, with the options Casa offers for this uninstall: call without "
-    "erase_data and wait for Casa to continue with their choice."
-    + _plugin_change_tool_note("removed", removal=True),
+    "erase_data and wait for Casa to continue with their choice.",
     {"type": "object", "properties": {
         "name": {"type": "string"},
-        "erase_data": {"type": "boolean"},
-        "acknowledged_conversations": _ACKNOWLEDGED_SCHEMA},
+        "erase_data": {"type": "boolean"}},
      "required": ["name"]},
 )
 async def plugin_remove(args: dict) -> dict:
@@ -18895,25 +15132,7 @@ async def plugin_remove(args: dict) -> dict:
 
 
 async def _plugin_remove_erasing(args: dict, held: list) -> dict:
-    ack, bad = _acknowledged(args)
-    if bad is not None:
-        return _result({**bad, "activation_committed": False,
-                        "runtime_ready": False, "verify": {}})
-    # #1145: what the removal's result names afterwards; `confirm` below
-    # replaces it, and an erase_data=true call (which never confirms) keeps it.
-    after = {"seen": set(ack or ())}
     name = args["name"]
-
-    def _named(result: dict) -> dict:
-        payload = json.loads(result["content"][0]["text"])
-        committed = (payload.get("ok") is True
-                     or payload.get("activation_committed") is True)
-        keys = set(payload)
-        _after_plugin_change(
-            payload, "removed", name,
-            _specialist_slugs(payload.get("targets")) if committed else [],
-            ack, after["seen"])
-        return result if set(payload) == keys else _result(payload)
 
     async with _PLUGIN_TOOLS_LOCK:
         # #1046: the erase step runs under the same lock as the removal, on the
@@ -18923,23 +15142,11 @@ async def _plugin_remove_erasing(args: dict, held: list) -> dict:
         entry = _find_entry(data, name) if data.valid else None
         reports: list = []
         if entry is not None and plugin_registry.entry_owner(entry) is None:
-            slugs = _specialist_slugs(entry.get("targets"))
-
-            def _confirm(withdrew: bool) -> "dict | None":
-                # #1145: run by the erase gate where the call would go on to
-                # remove or ask — never on an erase_data=true call — under
-                # this lock, on the event loop.
-                refusal, after["seen"] = _plugin_change_gate(
-                    "plugin_remove", "removed", name, slugs, ack,
-                    removal=True, withdrew=withdrew)
-                return refusal
-
             gate, reports = await _erase_gate(
                 tool="plugin_remove", arg="name", name=name,
                 subject=f"plugin:{name}", what=f"the plugin {name}",
                 specs=_erase_specs_for([entry]), erase=args.get("erase_data"),
-                held=held, confirm=_confirm,
-                call_extra=(f", acknowledged_conversations={ack!r}" if ack else ""))
+                held=held)
             if gate is not None:
                 return _result(gate)
         # #1067: after an Erase everything, the names to clear are computed
@@ -18949,16 +15156,16 @@ async def _plugin_remove_erasing(args: dict, held: list) -> dict:
                  if reports and _erased_everything(reports) else [])
         result = await _plugin_remove_unit(args)
         if not reports:
-            return _named(result)
+            return result
         payload = json.loads(result["content"][0]["text"])
         if payload.get("ok") is not True:
-            return _named(result)
+            return result
         cleared, not_cleared = await _clear_env_references(clear)
     # The reload takes the plugin guard itself, so it runs after the lock.
     if cleared and not await _reload_plugin_env_after_clear():
         payload["env_reload_ok"] = False
     _apply_erasure_to_disclosure(payload, reports, cleared, not_cleared)
-    return _named(_result(payload))
+    return _result(payload)
 
 
 async def _plugin_remove_unit(args: dict) -> dict:
@@ -19351,7 +15558,7 @@ def _open_keyboard_label(kind: str) -> str:
     "Re-issue the operator's pending plugin-consent DM keyboards (trigger, "
     "callback, and event consents) whose original prompt expired or was "
     "missed. This is the ONLY way to re-surface a consent on demand — a "
-    "question asked any other way (ask_user, an engagement ask) commits "
+    "question asked any other way (ask_user, for one) commits "
     "nothing however it is answered. Posts nothing for consents the "
     "operator explicitly DENIED (those re-prompt only on the next plugin "
     "mutation or casa_reload) and reports each pending consent's outcome. "
@@ -19721,7 +15928,7 @@ def _tool_verify_plugin_state(
     registry's DESIRED state? Constructed residents/specialists must have the
     desired artifact bound (else reload_required); dormant targets report
     configured readiness only (an `executor:` target is always dormant: no
-    executor loads plugins); running engagements on a previous artifact are informational.
+    executor loads plugins).
     Verification can never report active agreement while a running consumer
     executes different code (FR3).
 
@@ -19733,9 +15940,8 @@ def _tool_verify_plugin_state(
     resolve the current registry snapshot before use, or its coherently
     recorded binding equals the desired artifact. A stale binding remains
     `reload_required` while idle because that Agent can reuse it on its next
-    bus or trigger turn. Artifacts retained only by already-started, pinned,
-    or draining engagements are informational, provided no new turn can enter
-    them.
+    bus or trigger turn. Artifacts retained only by draining turns are
+    informational, provided no new turn can enter them.
     """
     import agent as agent_mod
     from plugin_env_conf import read_entries
@@ -20090,20 +16296,7 @@ def _tool_verify_plugin_state(
             row["state"] = "dormant"
         target_rows.append(row)
 
-    # Running executor engagements on a PREVIOUS artifact — informational.
     sessions = []
-    if _engagement_registry is not None:
-        try:
-            running = _engagement_registry.active_and_idle()
-        except Exception:  # noqa: BLE001
-            running = []
-        for rec in running:
-            for pa in getattr(rec, "plugin_artifacts", ()) or ():
-                if (pa.get("name") == plugin_name
-                        and pa.get("artifact_id") != artifact_id):
-                    sessions.append({"engagement_id": rec.id,
-                                     "artifact_id": pa.get("artifact_id")})
-
     # Draining resident/specialist turns still on the PREVIOUS artifact —
     # informational (Sol #4): after a reload swaps an agent, its in-flight turn
     # keeps executing the old artifact until aclose drains it (≤ pool drain
@@ -20631,7 +16824,6 @@ CASA_TOOLS: tuple = (
     send_media,
     ask_user,
     delegate_to_agent,
-    start_job,
     voice_job_status,
     cancel_voice_job,
     continue_voice_job,
@@ -20657,11 +16849,6 @@ CASA_TOOLS: tuple = (
     set_reminder,                  # #396 — durable reminders
     cancel_reminder,               # #396
     ack_event,                     # #419 — plugin-events delivery receipt
-    emit_completion,
-    report_job_progress,
-    ask_operator,                  # a specialist's job asks the operator
-    cancel_engagement,
-    query_engager,
     config_git_commit,
     casa_reload,
     casa_restart_supervised,            # NEW — Task D.2
@@ -20716,74 +16903,6 @@ CASA_TOOLS: tuple = (
 )
 
 
-# #369 (Terra diff-gate r1): the context-rebuild fence is enforced CENTRALLY,
-# by wrapping every Casa tool handler at registry definition — not by
-# per-tool calls a new (or overlooked) tool can silently omit.
-# create_casa_tools iterates CASA_TOOLS, so one wrap covers every tool. Only
-# the terminal-binding completion tool is exempt — its output is in-flight-turn
-# residual and its idempotency check needs the record.
-_REBUILD_FENCE_EXEMPT = frozenset({"emit_completion"})
-
-# #541 layer 3 — the dispatch-time specialist ceiling. Applied in the SAME
-# central wrapper as the #369 fence, so it covers every casa tool by
-# construction — including engagement records
-# PINNED before the install/load ceilings existed (a pre-fix bundle's
-# self-granted spawn tool stays in record.tools_allowed and would otherwise
-# still be honored; design r2, Sol S2a + Terra S1). Union with the
-# launch-mandatory grants so the two universal tools can never fall out of
-# the ceiling if the allowlist and MANDATORY_BRIDGE_CASA_GRANTS drift.
-from specialist_component import SPECIALIST_CASA_TOOL_ALLOWLIST
-
-_SPECIALIST_DISPATCH_CEILING: frozenset[str] = frozenset(
-    SPECIALIST_CASA_TOOL_ALLOWLIST
-    | {"report_job_progress", "ask_operator"}
-    | {g.rsplit("__", 1)[-1] for g in MANDATORY_BRIDGE_CASA_GRANTS}
-)
-
-
-def _specialist_ceiling_refusal(tool_name: str) -> "dict | None":
-    """Refuse a casa tool outside the ceiling when the bound engagement is a
-    SPECIALIST. Executor records are not ceilinged (their definitions are
-    image-owned, not third-party); unbound callers (resident/operator
-    in-process turns, ephemeral delegations) are governed by their own
-    loaded config, which layers 1-2 already clamp."""
-    eng = engagement_var.get(None)
-    if eng is None or getattr(eng, "kind", "") != "specialist":
-        return None
-    if tool_name in _SPECIALIST_DISPATCH_CEILING:
-        return None
-    return {
-        "status": "error", "kind": "specialist_tool_ceiling",
-        "message": (
-            f"{tool_name} is not grantable to a specialist engagement "
-            "(consumer-safe ceiling, #541)."
-        ),
-    }
-
-
-def _fence_wrapped(tool_obj) -> None:
-    inner = tool_obj.handler
-    _name = tool_obj.name
-
-    async def fenced(args: dict) -> dict:
-        refusal = _engagement_rebuild_fence()
-        if refusal is not None:
-            return _result(refusal)
-        ceiling = _specialist_ceiling_refusal(_name)
-        if ceiling is not None:
-            return _result(ceiling)
-        return await inner(args)
-
-    fenced.__name__ = getattr(inner, "__name__", tool_obj.name)
-    tool_obj.handler = fenced
-
-
-for _tool_obj in CASA_TOOLS:
-    if _tool_obj.name not in _REBUILD_FENCE_EXEMPT:
-        _fence_wrapped(_tool_obj)
-del _tool_obj
-
-
 # #1075: the tools that send model text to the operator. Every CALL leaves a
 # SendAttempt on the scope it commits under, because a send refused before
 # admission opens no OperatorSend at all — and a buffered turn that closes in
@@ -20792,11 +16911,10 @@ _ACCOUNTED_SENDS = frozenset({"send_message", "send_media", "ask_user"})
 
 
 def _account_send_attempts(tool_obj) -> None:
-    """Wrap a send tool's REGISTERED handler, outermost (outside the fence
-    above, so every refusal the entry point returns is seen): open an attempt
-    at entry, on the scope the handler's entry snapshot resolves to (the same
-    resolution the body uses — an engagement's, else the turn's), and resolve
-    it from the tool's own error flag. Nothing here changes a result, and
+    """Wrap a send tool's REGISTERED handler, outermost (so every refusal the
+    entry point returns is seen): open an attempt at entry, on the scope the
+    handler's entry snapshot resolves to (the same resolution the body uses),
+    and resolve it from the tool's own error flag. Nothing here changes a result, and
     accounting never fails a send."""
     inner = tool_obj.handler
     _name = tool_obj.name

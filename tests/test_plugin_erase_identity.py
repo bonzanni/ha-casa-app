@@ -14,7 +14,6 @@ fails here.
 """
 from __future__ import annotations
 
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -86,7 +85,7 @@ async def test_the_dispatched_erase_turn_carries_its_stamps_and_has_an_identity(
     assert why is None
     assert identity == GrantIdentity(operator_id=OP, bot_id=CASA_BOT, chat_id=OP,
                                      enforcement_role="assistant",
-                                     artifact_id="", engagement_id="")
+                                     artifact_id="")
 
 
 @pytest.mark.asyncio
@@ -119,21 +118,12 @@ def test_the_erase_stamps_are_reserved():
     assert "plugin_erase_artifact" not in cleaned
 
 
-def test_an_erase_marked_engagement_yields_nothing(live_operator):
-    stored = _erase_origin(target="finance")
-    rec = SimpleNamespace(id="eng-9", kind="specialist", status="active",
-                          role_or_type="finance", origin=stored)
-    with _Origin(None, engagement=rec):
-        assert resolve_grant_identity("finance") == (None, "setup_engagement")
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", ["async"])
 async def test_an_erase_turn_delegates_only_in_sync_mode(monkeypatch, mode):
-    tm, tch, eng_reg = _wire(monkeypatch)
+    tm, tch = _wire(monkeypatch)
     origin = _erase_origin(target="finance")
     payload, is_error = await _delegate(tm, origin, mode)
     assert payload["kind"] == "mode_unsupported_on_setup_turn" and is_error is True
-    assert eng_reg.create.await_count == 0
     payload, is_error = await _delegate(tm, origin, "sync")
     assert payload["status"] == "ok" and not is_error

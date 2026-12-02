@@ -1878,27 +1878,6 @@ async def test_updating_a_plugin_no_agent_has(step_rows, monkeypatch):
     assert await step_rows() == "- [x] Update Gmail\n- [ ] Get Gmail ready to use"
 
 
-async def test_the_open_conversations_warning_opens_no_row(step_rows, monkeypatch):
-    tools_mod, _ = _staged(monkeypatch)
-
-    async def pending(*a, **kw):
-        return {"ok": False, "kind": tools_mod.OPEN_CONVERSATIONS_PENDING}, None, set()
-
-    monkeypatch.setattr(tools_mod, "_plugin_gate_phase", pending)
-    await tools_mod.plugin_add.handler(dict(_ADD_GMAIL))
-    await tools_mod.plugin_update.handler({"name": "gmail", "new_ref": "v2"})
-    assert await step_rows() == ""
-
-
-async def test_a_call_refused_before_its_core_opens_no_row(step_rows, monkeypatch):
-    tools_mod, _ = _staged(monkeypatch)
-    bad = {"acknowledged_conversations": "not-a-list"}
-    r = await tools_mod.plugin_add.handler({**_ADD_GMAIL, **bad})
-    assert json.loads(r["content"][0]["text"])["kind"] == "invalid_argument"
-    await tools_mod.plugin_update.handler({"name": "gmail", "new_ref": "v2", **bad})
-    assert await step_rows() == ""
-
-
 async def test_a_core_that_raises_ends_its_stage_and_still_raises(step_rows, monkeypatch):
     def boom(**kw):
         raise RuntimeError("core broke")

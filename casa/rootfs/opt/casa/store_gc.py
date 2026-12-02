@@ -7,9 +7,9 @@ one. This module removes the entries nothing names any more.
 Three rules carry the whole design:
 
 * **Naming is textual.** A store entry is *named* when its id (64 lowercase
-  hex) occurs in the bytes of a reference file: the plugin registry, any
+  hex) occurs in the bytes of a reference file: the plugin registry and any
   regular file directly inside the specialists root or inside one of its child
-  directories, and the engagement records. No field is parsed, so a file or a
+  directories. No field is parsed, so a file or a
   field added later that names an artifact is covered without a change here.
 * **Deletion waits.** The registry is tracked in the config git repository and
   can be restored to name a superseded artifact again, while git holds no
@@ -45,7 +45,6 @@ logger = logging.getLogger(__name__)
 REGISTRY_PATH = Path("/config/plugins/registry.json")
 PLUGIN_STORE = Path("/config/plugins/store")
 SPECIALISTS_DIR = Path("/config/specialists")
-ENGAGEMENTS_PATH = Path("/data/engagements.json")
 LEDGER_PATH = Path("/config/plugins/.store-gc.json")
 
 WAIT_SECONDS = 30 * 86400
@@ -65,7 +64,6 @@ class Paths:
     registry: Path = REGISTRY_PATH
     plugin_store: Path = PLUGIN_STORE
     specialists_dir: Path = SPECIALISTS_DIR
-    engagements: Path = ENGAGEMENTS_PATH
     ledger: Path = LEDGER_PATH
 
     @property
@@ -112,7 +110,7 @@ def _reference_bytes(paths: Paths) -> bytes:
             valid = False
         if not valid:
             raise ReferencesUnavailable(f"{paths.registry}: not a JSON object")
-    blobs = [registry, _read(paths.engagements)]
+    blobs = [registry]
     for child in _listdir(paths.specialists_dir):
         if child.is_file():
             blobs.append(_read(child))

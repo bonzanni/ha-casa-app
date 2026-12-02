@@ -51,7 +51,7 @@ def _writes(conv, text):  # noqa: F811
 
 def _ident():
     return GrantIdentity(operator_id=100, bot_id=111, chat_id=42, enforcement_role="browser",
-                         artifact_id="1" * 64, engagement_id="")
+                         artifact_id="1" * 64)
 
 
 def _mint(store, *, turn="d-1", plugin="browser", session=SID):

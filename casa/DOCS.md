@@ -37,7 +37,7 @@ A fresh install ships with no specialists installed; see [Installing a specialis
 | Option | Description |
 |--------|-------------|
 | `telegram_bot_token` | Telegram bot token from @BotFather. Enables the Telegram channel. |
-| `telegram_chat_id` | Telegram chat ID to restrict messages to. Leave empty to accept all chats. **Setting it is a security control**, not just a filter: this id is the operator identity, so only the sender whose Telegram user id matches it is attributed as the operator and reads memory at private clearance — any other accepted sender is recorded under its own `telegram:<id>` identity and reads at public clearance only, as does any engagement they start. Protected plugin tools (v0.139.0) can only be authorized by the configured operator: a non-operator sender's protected call is denied outright, and with the option empty (accept-all) no sender is the operator, so protected tools are denied for everyone — the add-on logs a warning at startup in that mode. Set this id unless you specifically want an open bot. |
+| `telegram_chat_id` | Telegram chat ID to restrict messages to. Leave empty to accept all chats. **Setting it is a security control**, not just a filter: this id is the operator identity, so only the sender whose Telegram user id matches it is attributed as the operator and reads memory at private clearance — any other accepted sender is recorded under its own `telegram:<id>` identity and reads at public clearance only. Protected plugin tools (v0.139.0) can only be authorized by the configured operator: a non-operator sender's protected call is denied outright, and with the option empty (accept-all) no sender is the operator, so protected tools are denied for everyone — the add-on logs a warning at startup in that mode. Set this id unless you specifically want an open bot. |
 
 ### Memory
 
@@ -62,13 +62,13 @@ no option to set: Casa keeps its own memory store under `/data/memory`.
   butler as shipped, and a specialist given one, when Ellen delegates to it)
   starts with them: all of them while they fit that budget, and past that an
   index of them that the agent can open. Within one conversation that view
-  does not change. An agent whose budget is 0 (the concierge as shipped), a
-  conversation with someone other than you at `public` clearance, and a
-  specialist's background job start with no notes.
+  does not change. An agent whose budget is 0 (the concierge as shipped) and a
+  conversation with someone other than you at `public` clearance start with
+  no notes.
 - **Correct me.** When you tell Ellen that something she remembers is wrong,
   she marks your message as a correction. Her notes are refiled from it in the
   background, and from its next turn every open conversation of a
-  memory-enabled agent — a specialist's background job included — is told
+  memory-enabled agent is told
   about the correction, where that conversation's clearance may read it (the
   butler is not told a private one).
 - **Search, browse and open.** Ellen can search what was said by its words,
@@ -88,12 +88,12 @@ no option to set: Casa keeps its own memory store under `/data/memory`.
 
 Conversation transcripts on disk are kept for a while after their
 conversation ends: an assistant or butler conversation's for 30 days after it
-can no longer be resumed, a delegation's for 30 days after its run ended, and
-an in-Casa specialist engagement's for 30 days after the
-engagement ends. A transcript is deleted only once
-every run recorded in its folder is confirmed — that is, once everything Casa
-captured from those runs is durably stored — so it can be kept longer, never
-shorter.
+can no longer be resumed, and a delegation's for 30 days after its run ended.
+When a later request continues the same delegated conversation, the 30 days
+count from its first run: the transcript can go then, and the next request
+starts a fresh conversation. A transcript is deleted only once every run
+recorded in its folder is confirmed — that is, once everything Casa captured
+from those runs is durably stored — which can keep it longer.
 
 **Wiping memory.** From the add-on terminal, run `casactl memory-wipe --yes`
 (without the flag it refuses and prints what it would erase). Casa records the
@@ -101,8 +101,7 @@ request and restarts itself; the wipe runs as Casa starts, before anything else,
 and erases everything Casa remembers: saved conversations, its notes, the
 search index, the memory exports kept under `/data/memory/exports/`,
 conversation transcripts and conversation pointers, so every conversation
-starts fresh. A background job that was open cannot pick up where it was — its
-conversation is gone — so it ends and you are told. **Your reminders,
+starts fresh. **Your reminders,
 triggers, settings and prompts, pending tasks, plugin data and logs stay, and
 so do your files** — though a kept item can
 still mention something that was forgotten. Anything said between the request and the
@@ -145,7 +144,6 @@ just its name inside `/data/memory/exports/`.
 |--------|-------------|
 | `enable_terminal` | Enable a web terminal accessible via the ingress panel. Default: `false`. |
 | `webhook_secret` | Optional manual override for the HMAC secret that authenticates webhook, invoke and voice requests. Leave empty and Casa generates one in `/data/webhook_secret`, retrievable through the web terminal. Authentication is always on. |
-| `engagement_reap_days` | Auto-close background jobs after this many days without activity (a daily sweep cancels them; the assistant is told). Set `0` to disable. Default: `7`. |
 | `contacts_default_region` | The country to assume for phone numbers in your contacts written without a country code, as a two-letter code such as `NL` (see [Contacts](#contacts)). Leave empty to skip such numbers. Default: empty. |
 | `phone_enabled` | Let Casa answer your phone line (see [Phone](#phone)). Default: `false`. |
 | `phone_transfer_number` | The number Casa may put callers through to, with country code (or without one, using `contacts_default_region`). Leave empty and nobody is put through. Default: empty. |
@@ -161,13 +159,13 @@ just its name inside `/data/memory/exports/`.
 
 1. **Startup**: The app validates your OAuth token, copies default agent configs (if first boot), and starts nginx + the Casa core process.
 2. **Message flow**: Incoming messages (Telegram, webhook, voice) are routed through an async message bus to the appropriate agent based on the originating channel.
-3. **Agent processing**: Each agent builds a system prompt (personality + memory context), queries the Claude Agent SDK, stores the conversation in memory, and sends the response back through the originating channel. In a private Telegram chat you watch the reply to a message you send being written, word by word, with Telegram's **Stop** button under it; the finished reply then arrives as an ordinary message. The bubble and its Stop are there from the moment the agent starts working, empty until the first word, so you can stop a turn before it has written anything; nothing then arrives. Stop ends the reply and keeps what was already written, and the agent remembers it. It stops only the reply: an approval card, a background job or a browsing request the agent had already started keeps running; to stop a job or a browsing request, ask the agent. The agent's own helpers are the exception (see *Agents asking each other*): stopping a reply the agent is writing also ends every helper it has running, and the agent is told which ones, so it can start again what is still wanted. A reply in a group arrives whole, and so do scheduled messages, reminders and an agent's greeting. When an agent answers out of order, or answers one part of a longer message, it can send its answer as a reply to your message, quoting the part it answers. Dates and times an agent writes in its chat messages are tappable; the words stay the agent's own.
+3. **Agent processing**: Each agent builds a system prompt (personality + memory context), queries the Claude Agent SDK, stores the conversation in memory, and sends the response back through the originating channel. In a private Telegram chat you watch the reply to a message you send being written, word by word, with Telegram's **Stop** button under it; the finished reply then arrives as an ordinary message. The bubble and its Stop are there from the moment the agent starts working, empty until the first word, so you can stop a turn before it has written anything; nothing then arrives. Stop ends the reply and keeps what was already written, and the agent remembers it. It stops only the reply: an approval card or a browsing request the agent had already started keeps running; to stop a browsing request, ask the agent. The agent's own helpers are the exception (see *Agents asking each other*): stopping a reply the agent is writing also ends every helper it has running, and the agent is told which ones, so it can start again what is still wanted. A reply in a group arrives whole, and so do scheduled messages, reminders and an agent's greeting. When an agent answers out of order, or answers one part of a longer message, it can send its answer as a reply to your message, quoting the part it answers. Dates and times an agent writes in its chat messages are tappable; the words stay the agent's own.
 4. **Home Assistant integration**: Agents interact with HA via the official HA MCP server, allowing them to control devices, read states, and create automations.
 5. **Per-agent triggers**: Each agent declares scheduled triggers (cron, interval or a one-off date) in its own `agents/<role>/triggers.yaml`. The TriggerRegistry registers them at boot, and fires them via the agent's normal turn loop. A schedule can also be addressed to another agent (see *A schedule for another agent*, below).
 6. **Reminders**: Ellen can set her own reminders, which are ordinary triggers written to her `triggers.yaml` — so they survive restarts and updates. One-off reminders remove themselves after firing, and any reminder whose time fell while Casa was down is delivered on the next sweep rather than lost.
 7. **Weekday morning briefing**: Ellen's 08:00 weekday briefing is meant to be silent on most days. It sends a message only for something you must act on today and have not already been told, checked against a live source that morning or marked as unverified. Memory and Casa's own schedule are not treated as confirmation of today's state, and an empty or failed check is not a reason to message you. These are instructions to the model, so an occasional stray line is still possible.
 8. **Dated, marked memories**: When Ellen searches or browses memory, each saved message comes with the day, weekday and time it was said, who said it, and whether one of Casa's scheduled tasks (a trigger or a reminder) started that turn. Memory is still history, not confirmation of how things are now: Ellen is told to check changeable state live, or say it is unchecked, before stating it as current.
-9. **Step limit**: Each turn has a step limit — one step is one model call, and parallel tool calls in one message count as one. Ellen's is 80; a turn started by an untrusted webhook always gets 20, and the voice agents keep 10 (butler) and 6 (concierge). When a turn reaches its limit, whatever it already said stays, Casa never retries or continues on its own, and Casa adds one line: in a chat, "say 'continue'" picks up where it stopped; a scheduled task, reminder or follow-up to a scheduled question runs on its own, so its line names the task and offers to redo it on request; a trusted `/invoke` gets the line at the end of its response; a voice agent that has already spoken says so aloud; an untrusted webhook turn is only logged. Every stop logs a WARNING with the agent, the channel and the step count. A background job is different: reaching the step limit (a high one, 1000 steps) is never a stop — Casa continues the job when it has reported progress since the last time, and parks it for you otherwise.
+9. **Step limit**: Each turn has a step limit — one step is one model call, and parallel tool calls in one message count as one. Ellen's is 80; a turn started by an untrusted webhook always gets 20, and the voice agents keep 10 (butler) and 6 (concierge). When a turn reaches its limit, whatever it already said stays, Casa never retries or continues on its own, and Casa adds one line: in a chat, "say 'continue'" picks up where it stopped; a scheduled task, reminder or follow-up to a scheduled question runs on its own, so its line names the task and offers to redo it on request; a trusted `/invoke` gets the line at the end of its response; a voice agent that has already spoken says so aloud; an untrusted webhook turn is only logged. Every stop logs a WARNING with the agent, the channel and the step count.
 
 ### Writing a scheduled trigger prompt by hand
 
@@ -274,7 +272,7 @@ the schedule fires again at its next time. With no
 `telegram_chat_id` set the request does not run and nobody is told.
 
 An entry with `to` must use `channel: telegram`, carries a `prompt` or a
-`prompt_file`, and may not carry `job`, `task`, `context` or `clearance`. A
+`prompt_file`, and may not carry `clearance`. A
 one-off `date` entry cannot be addressed to another agent. The Configurator
 refuses an agent that has no chat with you and lists the ones a schedule can
 be addressed to; to set one up, ask the assistant ("have Alex run the bank
@@ -457,7 +455,7 @@ own: the browsing specialist and the finance specialist do. A specialist's
 repository says so in its `role.yaml` with an `own_chat` block (a short and a
 long description for its bot). Every other specialist stays behind the
 assistant: you talk to it through her, and it shows you nothing directly — no
-cards, buttons, links, files or job lines. When such a specialist has something
+cards, buttons, links or files. When such a specialist has something
 for you, it gives it to the assistant as text and she tells you.
 
 **Once: let the assistant's bot manage bots.** In BotFather's Mini App, open
@@ -495,7 +493,7 @@ answered once it is ready.
 
 **Changing a specialist's handle.** Ask the assistant ("I'd like Alex on a
 different handle"). The change waits until nothing is open in the
-specialist's current chat — a running task or job, a card or question
+specialist's current chat — a running task, a card or question
 awaiting your answer, a scheduled question — and she tells you what is
 still open if something is. Otherwise she settles the new handle with you
 and posts a card, "Alex can move to a new chat with you, replacing @….";
@@ -529,8 +527,7 @@ Casa's own cards keep using the specialist's name.
 - **The specialist's own chat** holds your conversation with it — write to it
   there directly, and `/new` starts a fresh conversation with that specialist
   only — and everything it shows you: cards and their buttons, links you must
-  open, reports, files, its job lines and run cards. To stop a job of yours or
-  its browsing, ask it there, as you would ask the assistant. Its messages
+  open, reports, files and run cards. To stop its browsing, ask it there, as you would ask the assistant. Its messages
   there carry no name: the chat is the specialist. In the same way the
   assistant's own plugins post in her chat with no name on them.
 - **Work the assistant delegates** also appears there: a silent "Ellen
@@ -699,110 +696,9 @@ tool. To give the specialist instructions for these public answers, add a
 `## Guest projection` section to its doctrine where the `## Text projection`
 heading stands; a guest answer gets the core doctrine and that section only.
 
-### Background jobs (v0.321.0)
-
-Some plugins declare long work — classifying a year of transactions, say — as a
-background job. Ask the assistant for it as usual: she starts the job and replies
-straight away. The job runs as one long session: it keeps working until it is
-finished. Everything that needs you happens in your DM.
-A job you asked for puts a 👍 on
-your message that asked for it (v0.373.0); if Telegram does not take the 👍, you get one
-silent line instead — "Finance started «…»." ("Started «…»." in that agent's
-own chat). When a specialist's job
-needs a decision from you it asks in your DM, with a button per choice: tap one,
-or reply to the question in words. To steer a running job, reply in your DM to any
-of its messages there (a question, something its plugin posted, its start line if it
-has one); your words reach the job while it works, at its next step. To stop it, ask
-the assistant to cancel it. When the job ends you get one message: the answer, as a
-reply to your request, opening "Done." (or "Stopped.", or "Couldn't finish:" and
-why), and saying how long the job ran and what it cost. If the job ended before it read your
-message, Casa answers it once: "The job had just finished, so your message didn't
-get through. Could you send it again?" A reply to a message of a job that has already ended goes to the assistant,
-with a note saying which job it was and how and when it ended.
-
-If a job stops without finishing, Casa nudges it once to carry on. If it stops
-again, or keeps getting errors from Claude, Casa parks it: it waits for you, and
-you get one line in your DM — "«…» stopped without finishing. Reply to continue
-it, or Cancel." — with a **Cancel** button. Reply to that line to continue the
-job. A long job is continued by Casa on its own, whether or not it reports
-progress; only after 10,000 steps without a word from you does Casa park it and
-ask, saying how many steps it ran and for how long. If a job shows no activity
-for an hour you get one line saying so, with **Cancel**: the job is not stopped,
-and it carries on by itself if the slow step returns. Casa never ends a job on
-its own because it is slow or expensive; the cost is shown, never capped.
-
-When the job ends its DM buttons go away. A specialist runs one job at a time, but quick questions to it
-still work while a job is open. A job that is not working and has heard nothing from
-you for `engagement_reap_days` is cancelled. After a restart an open job continues where it was; a message you
-sent that it had not read yet reaches it after the restart, marked as sent before
-the restart. If the job's own process stops unexpectedly, Casa restarts it once the
-same way; if that fails, or it stops again, the job ends and you are told.
-
-Jobs come from two places (v0.323.0). A specialist's plugins run their jobs on the
-specialist, as above. Plugins you installed on a resident directly run
-theirs as a worker of their own, with nothing but that plugin's own tools — so the
-resident stays free for you meanwhile; its log is named after the resident
-("Ellen · plugins"). Such a
-worker does not ask questions: it sets aside what needs an answer and reports it, and
-you answer by replying to its messages in your DM. One job
-runs per installed plugin.
-
-A plugin can mark a job quiet when scheduled (v0.344.36). A run of it that a
-schedule started posts nothing in your DM and tells you nothing when it completes; the plugin's own messages still reach your DM, so a run
-that finds something new can still say so. An approval it needs still reaches your
-DM, and a run that is cancelled or fails is still reported. A quiet run that asks you
-something, or that you answer — a reply to one of its messages, a tap on its question
-— stops being quiet, and its end is then reported like any job's. A quiet run puts
-nothing in your DM when it starts: to stop it, ask the assistant to stop it. Runs you or the
-assistant start are unchanged.
-
-A specialist can also start its own plugins' jobs itself (v0.344.0). When you reply
-to one of its posts, or the assistant passes it your request, and the work is a job
-one of its own plugins declares, it starts that job on itself — never another
-agent's job — and the assistant still tells you how it ended. Asked in text for such
-a job, the assistant passes the request to that specialist rather than starting it
-herself; she starts it only if the specialist reports it could not. Jobs do not
-start from a voice call: ask in text. A button on a specialist's proposal never starts
-a job: ask for the work in words. When the specialist has already posted its answer
-to your chat, the assistant does not repeat it.
-
-When the assistant passed the request on and the specialist started the job,
-the specialist hears the job's result first (v0.366.0). It checks what is still
-open, can finish the work itself — starting the next job if needed — and only
-then is the assistant told, with the specialist's answer in place of the bare
-result. After five such follow-ups in a row on one task, the next result goes
-to the assistant as it is. If that follow-up
-cannot run, you still get the job's result, with a line saying the follow-up did
-not run. A job started in the specialist's own chat ends as before. While a
-specialist works on a task you started this way, the browsing specialist's progress
-messages arrive without a notification. Links, files, questions and cards that need
-you still notify.
-
-**A scheduled job (v0.343.0).** A schedule can start a plugin job directly instead of
-asking the assistant to. In the assistant's `triggers.yaml`, a `cron`, `interval` or
-`date` entry carries `job: <plugin>:<job>` in place of a prompt, with an optional `task`
-and `context`:
-
-```yaml
-- name: monthly-books
-  type: cron
-  schedule: "0 7 1 * *"
-  channel: telegram
-  job: finance-plugin:month-close
-  task: Close last month's books.
-```
-
-When it fires the job simply starts, as if you had asked for it: no assistant turn runs
-first. The job runs with your own access, as usual. A job entry
-must use `channel: telegram` and may not carry `clearance`. The Configurator refuses a job
-the assistant cannot start. If the job cannot start when its time comes — its plugin was
-unassigned, the same job is still running, Casa was at its work limit — you get one
-line naming the agent, saying it did not start and why, and it tries again at the next occurrence.
-
 ### Delegation limits
 
-Every `delegate_to_agent` call, and every specialist's background job, is
-bounded by two app options:
+Every `delegate_to_agent` call is bounded by two app options:
 
 - `specialist_max_concurrency` (default `2`) — the total number of
   specialist delegations allowed in flight fleet-wide at once. Once the cap
@@ -819,7 +715,7 @@ bounded by two app options:
 
 ### A script over a specialist's notes
 
-A specialist or a job keeps notes in a scratchpad for the conversation. When it has put a
+A specialist keeps notes in a scratchpad for the conversation. When it has put a
 page or an export there and needs to compute from it — a paste for a site's bulk field, a
 total, a filtered list — it can run a short Python script over its notes: the script sees
 the pad's sections and nothing else, in a separate process that has no network, no files,
@@ -1048,12 +944,12 @@ The terminal is an unauthenticated **root** shell, so it is reachable only throu
 - **App won't start**: Check the log for "claude_oauth_token is required". You must set the token before starting.
 - **No Telegram messages**: Verify `telegram_bot_token` and `telegram_chat_id` are correct. The bot must have been started (`/start` in Telegram).
 - **Old Telegram records ignored after an upgrade**: Casa stores every Telegram message it keeps
-  (a job's posts and buttons, a pending scheduled question, a plugin's delivery records) together
+  (a task's posts, a pending scheduled question, a plugin's delivery records) together
   with the bot that sent or received it, and it does not convert records an older version wrote
   without the bot. This is not backward compatible: at startup each such record is logged as
   refused and skipped; a pending scheduled question written that way, for example, is not
   restored.
-- **Ellen doesn't tell you a job ended**: how she narrates a job's result comes from
+- **Ellen doesn't tell you a task ended**: how she narrates a task's result comes from
   the prompt she is actually served, compiled from her persona and her role — not from
   any file in her agent folder. Editing `prompts/system.md` there does nothing (Casa
   refuses the edit through its file tools); how loudly she narrates is part of her
@@ -1064,8 +960,7 @@ The terminal is an unauthenticated **root** shell, so it is reachable only throu
 
 Ellen (and the specialists she delegates to) can pause a turn to ask you a
 quick multiple-choice question, posted as inline buttons right in your 1:1
-Telegram DM — the same tap-to-answer pattern a background job's questions
-use. Short answer choices appear on the buttons in their own
+Telegram DM. Short answer choices appear on the buttons in their own
 words. Longer ones are spelled out (numbered) in the message itself, and the
 buttons carry a few words for each ("1 · Plumber today"), written by the
 agent; only when it gives none does a button read "Option 1", "Option 2", ….
@@ -1228,9 +1123,7 @@ immutable copy that every tier loads the same way.
   a new commit produces a new artifact, never an in-place overwrite.
 
 Residents and specialists load their assigned plugins directly through the
-Claude Agent SDK. A specialist's background job pins its exact artifacts at
-launch and loads those, so a plugin update never changes the code a running
-job is already executing.
+Claude Agent SDK.
 
 ### Managing plugins (via the Configurator)
 
@@ -1316,7 +1209,7 @@ asking the agent to retry the action posts a fresh one.
 **For plugin authors.** In a chat with an agent, the approval message normally
 follows the agent's reply for that turn, so a line the agent wrote before the
 call is above it. That is not so everywhere: when the call is made
-by an agent working for another agent, or inside a background job, the
+by an agent working for another agent, the
 approval message is posted the moment of the call, and the reply that carries
 the line comes later, below it. So do not tell the agent, in a skill or a tool
 description, to announce the request first ("say which document you are about
@@ -1460,7 +1353,7 @@ repeated. Needs Casa 0.339.0 or later.
 
 Since v0.344.39 a plugin can give a post a `key`, its own name for that
 post. Casa remembers each key it delivered to you, for thirty days. If the
-plugin delivers the same key again (for example, because its job was stopped
+plugin delivers the same key again (for example, because its run was stopped
 after posting but before it noted the post), Casa sends nothing and hands the
 plugin the first delivery's receipt, so you do not get the message twice. A
 card with buttons counts as already delivered only while its buttons still
@@ -1796,8 +1689,7 @@ under `/config/specialists/store/`.
 
 Casa clears these out by itself. An old artifact that Casa's own files no longer
 refer to stays for at least 30 days and is then removed at a later start of the
-app. An artifact that a recorded engagement uses stays while that record stays,
-and a specialist's previous version stays while it is kept for rollback. If the
+app. A specialist's previous version stays while it is kept for rollback. If the
 app was stopped for more than two hours, the 30 days are counted again from
 that start. Casa writes down what it is waiting on in
 `/config/plugins/.store-gc.json`. If you restore `registry.json` from the config
@@ -1905,51 +1797,11 @@ changed. To go back to its bundled persona, roll the specialist back; that works
 while the bundled persona is still the one kept for rollback, so not after a second
 persona or an upgrade.
 
-**Changing a specialist while you are talking to it.** A conversation already
-open with a specialist — a background job it is running — is
-not switched by a change to that specialist. Before a persona is applied to it,
-or it is upgraded or rolled back, Casa holds the change back and gives the
-configurator a list of its open conversations, which the configurator's
-instructions say to show you before asking you to confirm; of each one it says:
-
-> When it resumes, it picks up Casa's updated settings, but it keeps its
-> personality and the plugin versions it started with. To get everything new,
-> cancel it (ask Ellen) and start it again.
-
-Saying no changes nothing. New conversations get the new setup once Casa has
-loaded it: an upgrade or a rollback that completes loads it during the change,
-and applying a persona reloads the specialist right away. An **uninstall** asks the same
-way, and once the specialist is removed Casa closes the conversations still
-open, and Ellen is notified. A specialist you **disable**
-(its `enabled: false`) cannot be confirmed beforehand: Casa closes its open
-conversations when the disable takes effect — at the reload that reads it, or at
-the next start if Casa was down — and Ellen is notified. If a close fails, Casa
-tells you which conversation is still open and tries again at the next reload
-of the agents.
-
-**Changing a plugin a specialist uses, while you are talking to it.** Adding a
-plugin to a specialist, assigning or unassigning one, updating one or removing
-one asks the same way when a specialist the change reaches has open
-conversations — an update or a removal reaches every specialist the plugin is
-assigned to. The list shows each specialist's open conversations, followed by
-what the change means for them:
-
-- adding or assigning: "Its open conversations keep the plugins they started
-  with and will not get *the plugin*."
-- unassigning or removing: "Its open conversations keep *the plugin* loaded but
-  lose its approvals, so a protected call asks again and earlier references to
-  it stop working."
-- updating: "Its open conversations keep the previous version and lose its
-  approvals."
-
-Saying no changes nothing. Saying yes goes ahead for every specialist the change
-reaches; a conversation that was not on the list — one opened while you were
-deciding, say — is named after the change instead of asking again. A confirmed
-add or update can still stop afterwards, for instance when the version cannot be
-fetched or does not match its tag; the plugin is then not added or updated and
-nothing is activated, though a version Casa had already fetched may stay in its
-plugin store. Removing a plugin that can erase its
-data asks the confirmation first, then the erase question.
+**Changing a specialist.** A change takes effect without asking about the
+conversations you have open with it: an upgrade or a rollback that completes
+loads the new setup during the change, and applying a persona reloads the
+specialist right away. Removing a plugin that can erase its data asks the erase
+question.
 
 If an upgrade fails after the new version was already kept but before the
 upgrade itself tried to load it, Casa says that re-running the upgrade finishes it (or, in the

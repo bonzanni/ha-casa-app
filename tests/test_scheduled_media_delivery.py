@@ -230,20 +230,6 @@ class TestOperatorTarget:
             _scheduled_origin(execution_role="finance-specialist"),
         ) is None
 
-    def test_engagement_context_no_target(self, monkeypatch):
-        import tools as tools_mod
-
-        _install_channel(monkeypatch, _channel())
-        token = tools_mod.engagement_var.set(
-            types.SimpleNamespace(id="e1", kind="specialist", status="active"),
-        )
-        try:
-            assert tools_mod._scheduled_operator_target(
-                _scheduled_origin(),
-            ) is None
-        finally:
-            tools_mod.engagement_var.reset(token)
-
     @pytest.mark.parametrize("configured", [None, 0, -1002233445566])
     def test_no_configured_operator_no_target(self, monkeypatch, configured):
         """Identity v0.136: with no operator configured NOBODY is the operator.
@@ -286,8 +272,7 @@ class TestSendMediaFromScheduledTurn:
         tools_mod.init_tools(
             channel_manager=cm, bus=MagicMock(),
             specialist_registry=MagicMock(), mcp_registry=MagicMock(),
-            trigger_registry=MagicMock(), engagement_registry=MagicMock(),
-        )
+            trigger_registry=MagicMock(),        )
         path = os.path.join(ob._root_realpath, "invoice-2026-08.pdf")
         with open(path, "wb") as fh:
             fh.write(PDF)

@@ -14,7 +14,7 @@ what a configuration commit reloads. It covers families and contracts, not a
 per-tool catalog — the registry tuple is the authority on what exists. Dispatch and
 authorization live in `architecture/mcp-and-tools.md`; this file is about what the tools
 themselves guarantee. What a tool result promises, what the sending tools admit and report,
-and how engagement completion and a delegated run end — which failures roll back versus
+and how a delegated run ends — which failures roll back versus
 which merely report — are in [`tool-outcomes.md`](tool-outcomes.md).
 What the plugin and specialist mutation tools guarantee — how a
 mutation orders its registry commit against the convergence that follows, and what its
@@ -34,10 +34,9 @@ with one coarse escape: a *server-level* `mcp__casa-framework` grant exposes eve
 once, and only its absence makes filtering per-tool. The SDK server also loads eagerly
 (`alwaysLoad`), so every added tool's schema lands in every SDK session's up-front context
 — adding a tool is a prompt-cost decision, not just a dispatch one. The one tool outside this
-registry is the [`scratchpad`](scratchpad.md) of a delegated client or a background job's
-session: its handler is built per client around the pad's key, on a server of its own that stays
-deferred, except for a role with `session.long_runs: true` and a job's session, which get that
-server eagerly.
+registry is the [`scratchpad`](scratchpad.md) of a delegated client: its handler is built per
+client around the pad's key, on a server of its own that stays deferred, except for a role with
+`session.long_runs: true`, which gets that server eagerly.
 
 **Argument-schema validation happens on the SDK path.** The SDK path registers the
 decorated tools with their schemas, and MCP validation there rejects a missing required
@@ -45,8 +44,7 @@ argument or a bad enum before the handler runs — code and tests rely on it.
 
 **A grant can be narrower inside the tool.** Some tools check the caller's role
 themselves, past the grant, and read the EXECUTING role (`tools.py::_effective_caller_role`):
-the role Casa stamps on a delegated run, else a bound engagement's, else the
-origin. The configurator's privileged tools are [`configurator.md`](configurator.md)'s
+the role Casa stamps on a delegated run or a pinned turn, else the origin's. The configurator's privileged tools are [`configurator.md`](configurator.md)'s
 INV-CFG-017, so an agent the configurator delegated to does not pass as it.
 
 **A lifecycle surface is only finished when it can also undo.** Personas install, apply and
@@ -71,8 +69,7 @@ CLI's own text, because whatever `op` prints on failure would otherwise reach th
 configurator's transcript and, from there, the chat. The contract is
 [`architecture/plugin-secret-exploration.md`](plugin-secret-exploration.md)'s.
 The same schema discipline holds for tools called by literal: `casa_reload` requires only
-`scope`, and `emit_completion` nothing at all, because a literal call
-(`casa_reload(scope="plugin_env")`, `emit_completion(status=..., text=...)`) omits the
+`scope`, because a literal call (`casa_reload(scope="plugin_env")`) omits the
 rest, and the shorthand declaration had made every key required — a call the validator
 refused before the handler ran.
 Where a scope needs a `role`, the handler canonicalises the argument before dispatch:
@@ -86,7 +83,7 @@ other prefix is the role as given. The same canonicalisation applies to
 
 **What a call reports is the other half.** The two-layer result envelope (INV-TOOL-001),
 the media policy table, what `send_message`, `send_media`, `ask_user` and `set_reminder`
-admit and report, and how engagement completion and a delegated run end (INV-TOOL-006) are
+admit and report, and how a delegated run ends (INV-TOOL-006) are
 in [`tool-outcomes.md`](tool-outcomes.md).
 
 ## Contracts & invariants
@@ -104,7 +101,7 @@ INV-CFG-003), anything left under `agents/executors/` (read by nothing: the conf
 ships with Casa, [`configurator.md`](configurator.md)), or the phone line's prompts under
 `phone/` (read for every call, [`phone.md`](phone.md)). Each runs through
 `tools.py::_run_reload`, as `casa_reload` does (INV-CFG-011). Two commits reload twice,
-and a cancelled task's commits stay live: nothing reads the caller's engagement.
+and a cancelled task's commits stay live.
 
 What it does not cover: writes no commit sees — a specialist's instance tuple, which
 `persona_apply` and the specialist bundle tools reload themselves, and `plugin-env.conf`,
@@ -143,10 +140,6 @@ title. `read_call` and `phone_settings` — the calls the phone line answered an
 models and grants, a wider grant applied only by the operator's tap — are described in
 [`phone.md`](phone.md) (INV-PHONE-008).
 
-The assistant's `start_job` and a job session's `report_job_progress` are described in
-[`background-jobs.md`](background-jobs.md); a specialist job's `ask_operator`, and the start
-line `start_job` posts for a job the operator started, in
-[`background-job-direct-chat.md`](background-job-direct-chat.md).
 `list_inbound_files`, which lists the files the operator sent in Telegram with the path
 the Telegram default agent opens each with, and states that listing is not reading, is
 described in [`inbound-files.md`](inbound-files.md).

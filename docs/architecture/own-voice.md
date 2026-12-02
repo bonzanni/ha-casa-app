@@ -18,8 +18,7 @@ per-bot transport these bots run on is [`telegram-bots.md`](telegram-bots.md); a
 [`plugin-delivered-slots.md`](plugin-delivered-slots.md); the run card and its admission
 are [`plugin-operator-calls.md`](plugin-operator-calls.md); the stored-call settler and the
 agent's lane are [`stored-call-tap.md`](stored-call-tap.md) and
-[`agent-lane.md`](agent-lane.md); a job's own reply route is
-[`background-job-direct-chat.md`](background-job-direct-chat.md).
+[`agent-lane.md`](agent-lane.md).
 
 ## Mental model
 
@@ -76,8 +75,7 @@ before an uninstall, decides whether an offer is owed.
 phrase per kind in a fixed order, what Casa still holds that waits on an agent's bot; an
 agent moves to a new bot only when it is empty. Durable kinds: a delegation asked on the
 bot or delivering there that is accepted or running, waiting for input it can still take,
-or still owing its requester an announcement; a live or idle job started on the bot or
-posting there; an ended job whose keyboard post on the bot is not retired; a scheduled
+or still owing its requester an announcement; a scheduled
 question stored as posted through it; a browsing request that still holds its run card —
 admitted, neither stopped nor ended, its binding there
 (`run_admission.Confirmations.open_cards_on_bot`); an update held for it. Memory-only
@@ -90,7 +88,7 @@ that is not there holds nothing; one that fails to read is logged and reported a
 counted: they pick their bot when they fire.
 
 **A task's two destinations, decided once.** A task is work that is not a conversation's:
-a delegation, a plugin job, a plugin continuation. Its launcher stamps, at its birth:
+a delegation or a plugin continuation. Its launcher stamps, at its birth:
 - its **executor**, the agent that runs it (which lane, fault and capability rule apply);
 - its **delivery**, where every post of it goes (`task_model.delivery_for`): the
   resident's chat when the resident runs it; the executor's own endpoint and the
@@ -100,7 +98,7 @@ a delegation, a plugin job, a plugin continuation. Its launcher stamps, at its b
   turn started it, on that turn's route — the resident, or the executor's own
   conversation for work that conversation started.
 
-The fields ride on the records (`VoiceJob`, `EngagementRecord`, the continuation's
+The fields ride on the records (`VoiceJob`, the continuation's
 `DelegationRecord` and binding), persisted, `"delivery": null` included, and on the
 task's origin as the reserved `_task_delivery` key (`provenance.task_delivery_marker`),
 which no ingress can set and `carry_route` does not copy. A turn that is not a task — the
@@ -113,11 +111,10 @@ running another agent there has no delivery, so its surfaces refuse and post not
 delivered slot, a call that asks Casa: run card, Stop) is refused at admission, before the
 authorization decision and before the plugin runs, unless the agent's own chat is open
 (`result_broker.surface_refusal`) and the call has a delivery; the delivery checks again
-before it posts. The same rule refuses `send_media`, `ask_operator` and `start_job` for a
-host whose chat is not open; `send_media` asks it whenever the file is bound for an agent's
+before it posts. The same rule refuses `send_media` for a
+host whose chat is not open; it asks it whenever the file is bound for an agent's
 own bot (`tools._closed_own_chat`), so a task born while the chat was open refuses once it
-has closed. A scheduled job whose host's chat is not open is not started
-(logged), and nothing of it appears in the resident's chat. The typed refusals:
+has closed. The typed refusals:
 `own_chat_missing` ("Finance has no chat of its own: return what you have as text."),
 `own_chat_not_open` (tap Open … in the resident's chat), `own_chat_unreachable` (the bot is
 recovering), and, for a task born with no delivery, "… was not open when this task
@@ -183,7 +180,7 @@ the bus under its role, built at boot before the channels start and on every rel
 (`agent_registry.keeps_own_conversation`). It runs on the resident's session machinery —
 the scoped session key of its own chat, the pool, the resume decision, the sweep, `/new`,
 the serial gate — with the specialist's surface: its options come from
-`tools._build_specialist_options` (its inbox, its own `start_job` grant, its
+`tools._build_specialist_options` (its inbox, its
 plugins under its profile), plus the session's extras every specialist session gets
 (`specialist_session.session_env_and_pad`: its pad, and a `long_runs` role's extras); its main's
 compaction window is set by `Agent._as_main`, as every role's main's is. What it writes is captured with speaker kind `specialist`. Its
@@ -199,28 +196,24 @@ operator's chat this conversation is the role's main, with helpers and colleague
 ([`role-trees.md`](role-trees.md)).
 
 **Own-chat routing, on every endpoint.** In any chat, task first:
-- a text reply to a live task's post goes into that task — a job's through its driver
-  ([`background-job-direct-chat.md`](background-job-direct-chat.md)), a delegation's
-  through `task_input.submit`, prefixed `[replying to «<first line>»]`; while the task is
+- a text reply to a live task's post goes into that task through `task_input.submit`, prefixed `[replying to «<first line>»]`; while the task is
   pending its replies queue in order and are written after its brief. The operator's own
   words (a file's as its caption and name) are also kept apart from the input, so closing
   it leaves them, for the requester to be told once (`task_input.take_said`): the last five
   per task, 300 characters each, for the 64 latest tasks, memory-only;
 - a file replying to a live task's post, or after a 📎 tap on a live task's card, is stored
-  in the executor's inbox, granted to that task alone (`agent_inbox.grant_task_file`,
-  asked at each Read), and handed to the task as a `[casa file] <name> at <path>` line;
+  in the executor's inbox, recorded as that task's (`agent_inbox.grant_task_file`, one exact
+  path; the executor's runs read it through their standing inbox prefix), and handed to the task as a `[casa file] <name> at <path>` line;
 - a reply to an ended task's post, or anything else, is this chat's agent's turn — the
   ended task named in its reply note — in the resident's chat as in an agent's own.
 
 The files of one album share the destination its first file resolved. Every landed post
 of a task — each page, proposal, link and file of a plugin, a `send_media` file, a run
 admission's status card, the Stop's line — is filed under it through one
-bridge (`TelegramChannel._record_post` → `task_posts.record`): a job's on its engagement
-record, a delegation's (or continuation's) on its job row, keyed by bot, chat and message,
-rebuilt at load. The task rides on the post record's owner: a plugin call's job or
-delegation (`result_broker._post_owner`), a file's bound engagement or run
-(`tools._media_post`); the Stop's line is filed as the card it answers. A job's start line,
-question and parking line are filed as its keyboard posts.
+bridge (`TelegramChannel._record_post` → `task_posts.record`): a delegation's (or
+continuation's) on its job row, keyed by bot, chat and message, rebuilt at load. The task
+rides on the post record's owner: a plugin call's delegation (`result_broker._post_owner`),
+a file's run (`tools._media_post`); the Stop's line is filed as the card it answers.
 
 **A card left behind in the resident's chat.** A tap on the resident's bot whose card
 records an agent that now declares its own chat (a proposal, a question, a run card's
@@ -234,7 +227,7 @@ for the link's life; the plugin's callback then nudges that agent, on that chat'
 
 ## Contracts & invariants
 
-**INV-OWN-001**: A surface of an agent — a plugin call that delivers a slot or asks Casa, `send_media`, `ask_operator`, a job start — posts only at its task's delivery, in that agent's own open chat (the resident's chat being its own); with no open own chat, or a task born without a delivery, the call is refused with a typed line before the plugin runs, and nothing is ever posted in another chat instead.
+**INV-OWN-001**: A surface of an agent — a plugin call that delivers a slot or asks Casa, `send_media` — posts only at its task's delivery, in that agent's own open chat (the resident's chat being its own); with no open own chat, or a task born without a delivery, the call is refused with a typed line before the plugin runs, and nothing is ever posted in another chat instead.
 
 What it does not cover: a chat that closes between admission and the post is caught by the
 delivery's own check and the result is withheld; a capability that posts nothing is not a
@@ -246,10 +239,17 @@ surface and runs as before.
 
 **INV-OWN-004**: Every landed post of a task is filed under that task, keyed by bot, chat and message, found again after a reload; an operator's reply or file quoting a live task's post goes into that task — queued in order while it is pending, never to a conversation — and a reply to an ended task's post, or any other message, is the chat's own agent's turn.
 
-A reply from anyone but the operator never reaches a task; a job's post must also be one
-the operator started in this chat (INV-BGJOB-012).
+A reply from anyone but the operator never reaches a task.
 
-**INV-OWN-005**: A file sent to a live task is stored in the executor's own inbox and readable by that task alone — the grant is one exact path, asked at each Read, so a file granted while the task runs is readable at once — and a file whose task ended meanwhile stays in the inbox and the operator is told.
+**INV-OWN-005**: A file sent to a live task is stored in the executor's own inbox and recorded as that task's — one exact path, for that task and no other, and only a file directly in the executor's own `ready/` — and a file whose task ended meanwhile stays in the inbox and the operator is told.
+
+What makes the file readable is the build's standing inbox prefix, not the task grant: a Read of
+a file in the executor's own `ready/` succeeds through that prefix (INV-FILE-002 in
+[`inbound-files.md`](inbound-files.md)) with no task-grant lookup at all, so every run of the
+executor whose build carries the prefix and offers Read can read it — a guest run of the same
+specialist, which offers no Read, cannot. The task grant is a fallback lookup, asked only when
+the prefixes deny a Read, and it accepts only files directly in that same `ready/`, so it
+records which task a file belongs to and adds no readable path beyond the standing one.
 
 **INV-OWN-009**: A tap on the resident's bot on a card whose agent now declares its own chat is answered with one line naming that chat and runs, edits, claims and reserves nothing; a Casa card, the resident's own card and any tap on an agent's own bot are untouched.
 
@@ -329,7 +329,6 @@ derives an origin from another task's.
 - [`architecture/plugin-delivered-slots.md`](../architecture/plugin-delivered-slots.md)
 - [`architecture/plugin-operator-calls.md`](../architecture/plugin-operator-calls.md)
 - [`architecture/stored-call-buttons.md`](../architecture/stored-call-buttons.md)
-- [`architecture/background-job-direct-chat.md`](../architecture/background-job-direct-chat.md)
 - [`architecture/inbound-files.md`](../architecture/inbound-files.md)
 - [`architecture/delegation.md`](../architecture/delegation.md)
 - [`architecture/persona-lifecycle.md`](../architecture/persona-lifecycle.md)

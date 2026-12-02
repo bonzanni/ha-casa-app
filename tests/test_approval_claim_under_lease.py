@@ -89,7 +89,6 @@ def lib(monkeypatch, tmp_path):
     monkeypatch.setattr(tools_mod, "_bound_persona", lambda slug: None)
     monkeypatch.setattr(tools_mod, "_prune_bundle_receipt", lambda rid: None)
     monkeypatch.setattr(tools_mod, "_swap_removal_disclosure", lambda txn: {})
-    monkeypatch.setattr(tools_mod, "_open_specialist_engagements", lambda slug: [])
     monkeypatch.setattr(specialist_install, "reclaim_staging_tree", lambda p: None)
     monkeypatch.setattr(specialist_bundle_journal, "complete", lambda p: None)
     monkeypatch.setattr(specialist_install_consent, "SpecialistInstallAckStore",

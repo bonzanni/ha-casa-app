@@ -80,7 +80,7 @@ from sensitivity import clearance_for_origin
 from personality_types import SpeakerProvenance
 from speaker_provenance import UserProvenance, provenance_from_mapping
 from provenance import (
-    ANSWERED_BY_OPERATOR, ROUTING_KEYS, carry_route, route_context,
+    ROUTING_KEYS, carry_route, route_context,
     strict_positive_id,
 )
 from session_gate import session_write_gate
@@ -160,7 +160,6 @@ def process_stopping() -> bool:
 
 # Module-level driver/provider/registry references written by casa_core.main
 # so tool handlers can reach them without circular imports.
-active_engagement_driver = None   # InCasaDriver | None, set by casa_core.main
 active_runtime = None             # CasaRuntime | None, set by casa_core.main (Task C.3)
 active_session_registry = None    # SessionRegistry | None, set by casa_core.main (#411)
 
@@ -190,7 +189,6 @@ origin_var: ContextVar[dict | None] = ContextVar("origin_var", default=None)
 #                                plugin-erase dispatch, the artifact the tap
 #                                named, and the erase run it belongs to
 #   _webhook_deliver           — #1142 the webhook route's `deliver` enum
-#   _answered_by_operator      — #1277 the operator answered this scheduled ask
 #: The origin key holding the occurrence key of the operator message a turn
 #: opened with (set in code once its capture is durable, never copied from a
 #: message's context); ``correct_memory`` marks that message.
@@ -209,8 +207,6 @@ COPIED_CONTEXT_MARKERS = (
     # #1142: the route's `deliver` enum, stamped at /webhook/{name} ingress.
     # Gates read it through ``TurnScope.delivers_to_operator``.
     "_webhook_deliver",
-    # #1277: read only by ``background_jobs.job_started_by``.
-    ANSWERED_BY_OPERATOR,
     # Browser executor §5.5: the operator's own typed words (Telegram
     # ingress); read by handoff.operator_words, and by
     # TelegramChannel._reply_parameters to check a reply's quote.
@@ -547,47 +543,6 @@ def _render_delegates_block(delegates, registry, *, live_names=None) -> str:
     return "\n".join(lines)
 
 
-def _render_jobs_block(caller_role, delegates, registry, *, live_names=None,
-                       allowed_tools=None) -> str:
-    """Render the background jobs available to this resident."""
-    if (allowed_tools is not None and
-            "mcp__casa-framework__start_job" not in allowed_tools):
-        return ""
-
-    _known, _display_name = _role_lookups(registry, live_names)
-
-    from background_jobs import own_job_hosts, startable_jobs
-    visible_roles = [delegate.agent for delegate in delegates
-                     if _known(delegate.agent)]
-    jobs = startable_jobs(caller_role, visible_roles)
-    if not jobs:
-        return ""
-    # #1228: a delegate's job is shown as ITS OWN to start only when the
-    # delegate's own start would accept it — the plugins it loads now, after
-    # the env withholding every session build applies (``own_job_hosts``);
-    # one resolution per delegate per render
-    own: dict[str, set[str]] = {}
-    lines = ["<jobs>"]
-    for host in jobs:
-        job = host.decl
-        name = _display_name(host.role)
-        if host.kind == "specialist" and host.role not in own:
-            own[host.role] = {h.decl.qualified_name for h in own_job_hosts(host.role)}
-        if host.kind == "resident":
-            location = f"runs as a plugin job of {name}"
-        elif job.qualified_name in own[host.role]:
-            location = (f"{name}'s own job: in text, ask {name} with a sync "
-                        f"delegation; {name} starts it itself and runs it")
-        else:
-            location = f"runs on {name}"
-        lines.append(
-            f"- {job.qualified_name} — {job.title}: "
-            f"{job.summary or job.title} "
-            f"({location})")
-    lines.append("</jobs>")
-    return "\n".join(lines)
-
-
 @dataclass(frozen=True, slots=True)
 class PromptSurface:
     """The STRUCTURAL part of a system prompt, rendered once per turn (#1029).
@@ -635,7 +590,6 @@ class PromptSurface:
     for every other session, whose digest is then the one computed without
     it."""
     delegates: str
-    jobs: str
     digest: str
     tool_servers: tuple = ()
     reader: str | None = None
@@ -662,18 +616,13 @@ def _render_prompt_surface(caller_role, delegates, registry, *, live_names=None,
     delegates_block = _render_delegates_block(
         shown, registry, live_names=live_names,
     )
-    jobs_block = _render_jobs_block(
-        caller_role, delegates, registry, live_names=live_names,
-        allowed_tools=allowed_tools,
-    )
     main_block = ""
     if main is not None:
         main_block = role_tree.main_prompt(
             main, name or caller_role, role_map,
-            delegates=bool(delegates_block) if holds else None,
-            jobs=bool(jobs_block))
+            delegates=bool(delegates_block) if holds else None)
     tool_servers = tuple(tool_servers)
-    parts = [delegates_block, jobs_block]
+    parts = [delegates_block]
     if tool_servers:
         parts.append("\x1e".join(
             f"{server}={surface}" for server, _config, surface in tool_servers
@@ -686,7 +635,7 @@ def _render_prompt_surface(caller_role, delegates, registry, *, live_names=None,
         "\x1f".join(parts).encode("utf-8")
     ).hexdigest()
     return PromptSurface(
-        delegates=delegates_block, jobs=jobs_block, digest=digest,
+        delegates=delegates_block, digest=digest,
         tool_servers=tool_servers, reader=reader, main=main_block,
     )
 
@@ -1591,13 +1540,8 @@ class Agent:
         # conversation per channel_key, reconciled against the SessionRegistry
         # (the registry stays authoritative — the pool derives the resume
         # decision from a fresh read INSIDE turn() via ``_resume_decision``).
-        # ``engagement_var`` is imported LAZILY here to avoid the tools↔agent
-        # circular import (tools imports agent only inside functions); resident
-        # turns never run inside an engagement binding, so open() asserts it is
-        # None. The reset listener gives the pool a chance to close (flush) a
+        # The reset listener gives the pool a chance to close (flush) a
         # key's warm subprocess when the registry is explicitly reset (AR-4).
-        from tools import engagement_var as _engagement_var
-        self._engagement_var = _engagement_var
         self._pool = SdkClientPool(
             session_registry,
             # A2: bind THIS agent's role into the resume decision — a role
@@ -1614,7 +1558,6 @@ class Agent:
                 prompt_surface_digest=_armed_surface_digest(),
             ),
             origin_ctxvar=origin_var, cid_ctxvar=cid_var,
-            engagement_ctxvar=_engagement_var,
         )
         self._unsub_reset = session_registry.add_reset_listener(
             lambda key: self._pool.close_key(key, reset=True),
@@ -2349,26 +2292,18 @@ class Agent:
             # branch. A replayed DELEGATION whose row retained its answer now
             # carries it and takes the ordinary success branch below; what
             # still arrives here is a delegation row that retained none (a
-            # legacy row, an orphan conversion) and every replayed ENGAGEMENT
-            # outcome, whose producer carries no answer at all. So the branch
-            # stays, and only its delegation-specific promise had to go.
+            # legacy row, an orphan conversion). So the branch stays, and only
+            # its delegation-specific promise had to go.
             #
-            # #766: the wording is timing- and storage-NEUTRAL because there is
-            # now a second producer. A delegation row is converted at boot and
-            # really did finish during the restart; an ENGAGEMENT outcome may
-            # have finished long before it, and its summary may well still
-            # stand where it was told — so "completed during a Casa restart" and
-            # "the answer itself is gone" were both false on that arm, and told
-            # the operator something untrue about durable state. What is true of
-            # both producers is only that this NOTICE does not carry the answer.
+            # #766: the wording is timing- and storage-NEUTRAL: it says only
+            # that this NOTICE does not carry the answer.
             #
-            # #1084/#1087: the replay statement is added only on a flagged
-            # notice, which only the two BOOT replays build — the delegation
-            # replay and the engagement replay, each of an outcome still owed
-            # when the boot began. It says the outcome was reached before a
-            # Casa restart, never that it finished DURING one, and makes no
-            # claim about what was stored, so the neutrality above holds on
-            # both. A live notice is never flagged.
+            # #1084: the replay statement is added only on a flagged notice,
+            # which only the BOOT replay of a delegation builds, of an outcome
+            # still owed when the boot began. It says the outcome was reached
+            # before a Casa restart, never that it finished DURING one, and
+            # makes no claim about what was stored. A live notice is never
+            # flagged.
             body = (
                 f"[System notification: your delegation to {complete.agent} "
                 f"(id {short_id}) finished, and this recovery notice does not "
@@ -2402,18 +2337,6 @@ class Agent:
                 # the cap cut the result's end away: the delegate's closing
                 # message follows whole, under Casa's marker line
                 body += f"\n{CLOSING_MARKER}\n{complete.closing_message}\n"
-            if msg.context.get("engagement_id"):
-                # #1411: an engagement's summary is the specialist's own
-                # words, and it may say the work "will stay open" — written in
-                # the very call that ended it. Casa's fact goes after it (the
-                # record is terminal).
-                body += (
-                    "\nThis was a background job, and it has ended: the "
-                    "person's replies no longer reach it. The summary is the "
-                    "specialist's own words; where it says the job or the "
-                    "conversation is still open, that is not so, and is not "
-                    "passed on as fact.\n"
-                )
         elif complete.kind == "restart_orphan":
             body = (
                 f"[System notification: your delegation to {complete.agent} "
@@ -2425,20 +2348,6 @@ class Agent:
             body += (
                 "I lost track of this delegation during a Casa restart. "
                 "Tell the user and offer to retry.\n"
-            )
-        elif complete.kind == "launch_outcome_uncommitted":
-            # Design 2026-09-15 §2.A: NOT a terminal outcome. The launch turn
-            # ended and the strict terminal write did not persist, so the
-            # engagement is live; narrating it through the
-            # failure branch below would tell the operator it ended in error.
-            body = (
-                f"[System notification: the launch turn of your engagement with "
-                f"{complete.agent} (id {short_id}) ended, and its outcome could "
-                "not be recorded]\n\n"
-                "The engagement is still open and can be resumed; it did not "
-                "fail. Tell the user that the first turn ended without a "
-                "recorded outcome and that the job is still open — do NOT "
-                "say the work failed or ended.\n"
             )
         else:
             body = (
@@ -2464,9 +2373,7 @@ class Agent:
             f"\nThe original user question was: {user_text}\n\n"
             "Reply to the user via their original channel. Be concise.\n"
         )
-        if (msg.context.get("_reply_to")
-                and complete.kind != "launch_outcome_uncommitted"):
-            # the end's opening words fit only an outcome that ended the work
+        if msg.context.get("_reply_to"):
             body += REPLY_OPENING_NOTE + "\n"
 
         # Release A Layer 3: the notification's context carries only cid/chat_id,
@@ -2565,8 +2472,7 @@ class Agent:
             # no provenance to read at all. Stored as a LIVE object (never a
             # mapping) because origin_var is an in-process ContextVar — exactly
             # like the _voice_handoff_reservation object carried below. It is
-            # NEVER persisted: engagement tombstones strip it (see
-            # engagement_registry._persistable_origin).
+            # NEVER persisted.
             "speaker_provenance": self.config.speaker_provenance,
             # #1038: the turn's output scope, a LIVE object exactly like
             # ``speaker_provenance`` above — read by tool handlers (via
@@ -3082,7 +2988,7 @@ class Agent:
                         **(options.env or {}), **brief_cache_env()})
                 client = ManagedSdkClient(
                     options, origin_ctxvar=origin_var,
-                    cid_ctxvar=cid_var, engagement_ctxvar=self._engagement_var,
+                    cid_ctxvar=cid_var,
                 )
                 try:
                     await client.open()
@@ -3596,7 +3502,7 @@ class Agent:
             turn_state.setdefault("states", []).append(state)
             client = ManagedSdkClient(
                 options, origin_ctxvar=origin_var,
-                cid_ctxvar=cid_var, engagement_ctxvar=self._engagement_var)
+                cid_ctxvar=cid_var)
             try:
                 await client.open()
                 async with client.lock:
@@ -4144,8 +4050,6 @@ class Agent:
         )
         if surface.delegates:
             system_parts.append("\n" + surface.delegates)
-        if surface.jobs:
-            system_parts.append("\n" + surface.jobs)
         # A main is told, last, how to work with its helpers and colleagues.
         # Whenever the turn's surface is a main's, also when the per-turn path
         # builds the main's session as no main's: the session is registered
@@ -4789,11 +4693,11 @@ class Agent:
 
         The surface is the specialist's, exactly as its tasks get it: the
         options come from ``tools._build_specialist_options`` (its inbox, its
-        ``start_job``, guest, stop-work and ``send_message`` grants, its
+        guest, stop-work and ``send_message`` grants, its
         plugins under its own profile and protected-call authorization), built from THIS agent's resolved
         plugin snapshot so the binding a verify reads is the one the session
         loads. Nothing of the resident's builder applies: no compiled-bundle
-        projection, no ``<delegates>`` or ``<jobs>`` block, no resident write
+        projection, no ``<delegates>`` block, no resident write
         guards. On top come what a conversation carries and a task does not:
         the memory view this session was given, the channel context, the
         read-evidence hooks, the resume of its session and the tool surfaces

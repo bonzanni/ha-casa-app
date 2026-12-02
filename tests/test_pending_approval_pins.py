@@ -29,7 +29,7 @@ from error_kinds import _USER_MESSAGES, ErrorKind
 from output_boundary import TurnScope
 
 from test_authz_hook import (
-    _FakeChannel, _OriginCtx, _deny_reason, _engagement, _origin,
+    _FakeChannel, _OriginCtx, _deny_reason, _origin,
 )
 from test_pending_approval_output import (  # noqa: F401 — the resident harness
     ARGS, CASA_BOT, PROTECTED, TAIL, TOOL, _Factory, _Gate, _ask, _call, _drive,
@@ -232,31 +232,6 @@ async def _posted_then_pending(hook):
     for call_id in ("c-1", "c-2"):
         outs.append(await hook({"tool_name": TOOL, "tool_input": dict(ARGS)}, call_id, {}))
     return [_deny_reason(o) for o in outs]
-
-
-@pytest.mark.parametrize("kind", ["specialist", "plugin"])
-async def test_engagement_and_plugin_job_answers_are_unchanged_and_never_reach_the_ambient_scope(
-        monkeypatch, kind):
-    """The specialist/engagement build (tools.py `_build_specialist_options`)
-    and the plugin-job build (`_build_plugin_job_options`) both build this hook
-    through `make_resident_authz_hook` (TestWiring in test_authz_hook.py). Under
-    an engagement the record goes only to the running turn's holder of the
-    client whose hook it is (#1207; tests/test_pending_approval_topic.py) —
-    here no holder is bound, so it goes nowhere — and never to the ambient
-    turn's scope."""
-    import verdict_broker
-    monkeypatch.setattr(verdict_broker, "BROKER", verdict_broker.VerdictBroker())
-    ambient = TurnScope(id="t", cid="c", role="finance", display_name="F",
-                        channel="telegram", message_type="channel_in")
-    rec = _engagement(kind=kind, role_or_type="finance",
-                      origin={"user_id": 100, "chat_id": "42",
-                              "_tg_bot": CASA_BOT})
-    hook = _hook_for("finance", _FakeChannel(), GrantStore(), monkeypatch)
-    with _OriginCtx(_origin(turn_scope=ambient, _tg_bot=CASA_BOT),
-                    engagement=rec):
-        reasons = await _posted_then_pending(hook)
-    assert reasons == [_DENY_POSTED, _DENY_PENDING]
-    assert ambient.approvals == {}
 
 
 async def test_a_record_that_raises_changes_no_answer(monkeypatch):

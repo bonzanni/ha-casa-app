@@ -139,7 +139,7 @@ def binding_target(binding: Binding) -> "tuple[Any, int]":
 
 def route_of(origin: dict, identity: Any) -> dict:
     """The route a binding minted from *origin* keeps: the turn's own, or, on
-    a turn that carries none (an engagement's), the bot the call's grant
+    a turn that carries none, the bot the call's grant
     identity was resolved on."""
     if "_tg_bot" in origin:
         return {"_tg_bot": origin["_tg_bot"]}
@@ -239,7 +239,7 @@ class BindingStore:
     def for_turn(self, *, plugin: str, turn_key: str, identity: Any, chain: tuple,
                  origin: dict) -> Binding:
         """The binding of this plugin's call in this turn — minted once. Its
-        route is the turn's; a turn that carries none (an engagement's) takes
+        route is the turn's; a turn that carries none takes
         the bot the call's grant identity was resolved on. Its delivery is the
         call's (``identity.delivery``), ``None`` included."""
         with self._lock:

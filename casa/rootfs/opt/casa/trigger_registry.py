@@ -297,15 +297,6 @@ class TriggerRegistry:
                         f"{trig.channel!r} not registered on this agent "
                         f"(channels={channels})"
                     )
-                if getattr(trig, "job", "") and trig.channel != "telegram":
-                    # S6 (INV-TRIG-022, C6): a job trigger runs only on telegram; the
-                    # schema and the typed upsert refuse it first, this is the last guard.
-                    # Startability is deliberately NOT checked here (R1-2): a boot must
-                    # never fail for a job that is no longer startable — the fire tells.
-                    raise TriggerError(
-                        f"agent {role!r} trigger {trig.name!r}: a job trigger runs only "
-                        f"on telegram (channel={trig.channel!r})"
-                    )
                 if getattr(trig, "to", "") and trig.channel != "telegram":
                     # A line into another agent's chat session runs only on
                     # telegram; the schema and the typed upsert refuse it
@@ -349,13 +340,7 @@ class TriggerRegistry:
                 self._in_flight.discard(job_id)
 
         async def _dispatch() -> None:
-            if getattr(trig, "job", ""):
-                # S6 §3.3 (INV-TRIG-022): a job trigger starts the job directly through
-                # the one launcher — no BusMessage, no resident turn; refusals are told
-                # by the launcher's caller, once, as a past event
-                import tools as tools_mod
-                await tools_mod.start_scheduled_job(role, trig)
-            elif getattr(trig, "to", ""):
+            if getattr(trig, "to", ""):
                 # A line of Casa's into the named agent's own chat session —
                 # no scheduled turn; a line that cannot be written is told
                 # once, nothing is retried.

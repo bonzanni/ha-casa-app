@@ -36,8 +36,7 @@ def _init(agent_role_map):
     from tools import init_tools
     init_tools(channel_manager=MagicMock(), bus=MagicMock(),
                specialist_registry=_full_specialist_reg(), mcp_registry=MagicMock(),
-               trigger_registry=MagicMock(), engagement_registry=MagicMock(),
-               agent_role_map=agent_role_map)
+               trigger_registry=MagicMock(),               agent_role_map=agent_role_map)
 
 
 async def _call(target, *, role="", execution_role=None, mode="sync",

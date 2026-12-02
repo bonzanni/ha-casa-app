@@ -137,8 +137,7 @@ What it does not cover: code written to evade the test — a write to a hard-cod
 path outside the producer's configuration, a write through `ctypes` or a subprocess — is
 out of its reach. The pin catches memory written to a new or moved location; two things are
 left to code review. One is memory placed inside a file a producer legitimately writes for
-another purpose — anything on the no-memory list, such as an engagement's
-`.claude/settings.json` — since the pin judges where a write lands, not what it holds. The
+another purpose — anything on the no-memory list — since the pin judges where a write lands, not what it holds. The
 other is a write that happens only under inputs the runs do not produce. The reading of memory-bearing call sites follows the text only within a
 producer's own module, so memory routed through another module's writer or hidden in a
 container is judged against the no-memory list instead of the row alone; such a writer

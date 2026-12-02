@@ -28,22 +28,13 @@ the row in the snapshot that arms the obligation and removed in the snapshot tha
 it, so a replay can quote it — and the replay says that it is a replay.
 
 **The notice also says what a plugin posted on the work's behalf.** When a plugin tool
-running under the delegation, engagement or job delivered a message or a file straight to
+running under the delegation delivered a message or a file straight to
 the operator ([`plugin-result-contract.md`](plugin-result-contract.md)), the text the
 terminal notice carries ends with one body-free Casa line per proven post — the
 specialist's name, the kind, the page count or media kind — the same lines a synchronous
 delegation's returned text ends with — on the error arm, after the message. The lines are
 appended to the bounded answer before it is retained, so a replay carries them too; they
 never quote the body, the caption or the file name.
-
-**An engagement's live completion says the engagement has ended.** When a successful
-completion notice belongs to an engagement (its context carries `engagement_id`), the
-synthesized prompt adds, after the result text, that the background job has ended and the
-person's replies no longer reach it, and that where the summary — the specialist's own words —
-says the job or the conversation is still open, that is not passed on as fact (#1411: a
-specialist's summary said its conversation "will stay open" in the very call that ended it,
-and the resident relayed it). A delegation's notice carries no such line about an engagement, and a replayed engagement outcome takes the
-answerless arm, so INV-JOB-016's live/replay pairs are unchanged.
 
 **A closing message the length cap cut away follows the result text.** When the delegate's
 closing message did not survive the cap on the result text, the notice renders it after that
@@ -151,11 +142,7 @@ rough age — and for an orphan that is when the loss was recorded, stated as su
 may have stopped earlier. A row with no recorded time says its age is unknown rather than borrowing
 another clock. The statement, time included, is one block inserted after the notice's header, so
 on every arm the live and replayed prompts still differ in exactly that block. The replay mark is
-the notice's own flag, set only by a boot replay, never the presence of a time. An engagement
-outcome replayed at boot carries the same flag with its record's completion time, and so gets
-the same outcome statement and time on the answerless-success and failure arms; that is stated
-with INV-ENG-018 in [`engagement-terminal-telling.md`](engagement-terminal-telling.md), since an
-engagement replay differs from its live notice in more than the statement. The boot
+the notice's own flag, set only by a boot replay, never the presence of a time. The boot
 log names the same distinction: only a converted live row is logged as an orphan, and a row that
 went terminal before the restart is logged as an unannounced outcome being replayed. A live prompt can
 carry one more instruction that a replay cannot: the note telling the resident not to retry an
@@ -226,8 +213,7 @@ here rather than restating it.
 Casa has not yet been able to tell its creator about carries a durable marker until the
 notice reaches the transport (INV-JOB-010), and such a row is kept — with its content —
 past its deadline, so the boot replay still finds it. Its delivery still expires on time;
-only the record survives. The first pass after the notice is acknowledged deletes it. This
-is deliberately the same shape as INV-ENG-018's engagement-record exemption.
+only the record survives. The first pass after the notice is acknowledged deletes it.
 
 **Deletion is opportunistic, and this is a stated limit rather than an oversight.** The
 passes are a delegation launch, the three voice job tools, and the delivery coordinator's
@@ -288,7 +274,6 @@ an answer passed on an arm that owes no notice is not stored.
 
 **Tests**
 - `tests/test_delivery_acked_announcements.py`
-- `tests/test_engagement_stays_open.py`
 - `tests/test_delegation_chain_root_1160.py`
 - `tests/test_delegation_chain_root_1160_regressions.py`
 

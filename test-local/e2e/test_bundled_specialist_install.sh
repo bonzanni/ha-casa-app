@@ -310,4 +310,70 @@ log "E post-uninstall status: $FINAL_STATUS"
     || fail "E: bundletest still known after uninstall+reload: $FINAL_STATUS"
 pass "E bundletest is unknown again after uninstall + reload"
 
+# ============================================================
+# F: the configurator's guard refuses deleting a resident, and the
+# resident's folder is still there afterwards.
+#
+#   1. the hook denies   rm -rf /config/agents/butler (reason names a resident)
+#   2. the hook allows   the specialists/ and executors/ subtrees and a benign
+#                        command (no decision)
+#   3. butler/ is still present, inside the driver and from outside it
+# ============================================================
+log "F: configurator guard refuses deleting a resident"
+MSYS_NO_PATHCONV=1 docker exec "$NAME" sh -c \
+    "mkdir -p /config/agents/butler && \
+     printf 'role: butler\n' > /config/agents/butler/runtime.yaml"
+GUARD_OUT="$(MSYS_NO_PATHCONV=1 docker exec -i "$NAME" /opt/casa/venv/bin/python - <<'PY'
+import asyncio
+import os
+import sys
+
+sys.path.insert(0, "/opt/casa")
+
+from hooks import make_casa_config_guard_hook
+
+
+def _denied(decision):
+    # No decision (None or {}) or a non-deny hookSpecificOutput means proceed.
+    if decision in (None, {}):
+        return False
+    spec = (decision.get("hookSpecificOutput") or {}) if isinstance(decision, dict) else {}
+    return spec.get("permissionDecision") == "deny"
+
+
+async def main():
+    # As configurator/hooks.yaml wires it: forbid resident deletion, and
+    # forbid writes into the usual runtime-state prefixes.
+    hook = make_casa_config_guard_hook(
+        forbid_write_paths=["/data/", "/opt/casa/schema/"],
+        forbid_delete_residents=True,
+    )
+    deny_out = await hook(
+        {"tool_name": "Bash", "tool_input": {"command": "rm -rf /config/agents/butler"}},
+        "tuid-1", {})
+    assert deny_out is not None, "F.1 hook returned None for resident rm"
+    spec = deny_out.get("hookSpecificOutput", {})
+    assert spec.get("permissionDecision") == "deny", f"F.1 expected deny, got {spec}"
+    assert "resident" in spec.get("permissionDecisionReason", "").lower(), \
+        f"F.1 deny reason missing 'resident': {spec}"
+    for i, command in enumerate(("rm -rf /config/agents/specialists/foo",
+                                 "rm -rf /config/agents/executors/foo",
+                                 "ls -la /tmp"), start=2):
+        out = await hook({"tool_name": "Bash", "tool_input": {"command": command}},
+                         f"tuid-{i}", {})
+        assert not _denied(out), f"F.2 {command!r} wrongly denied: {out}"
+    assert os.path.isdir("/config/agents/butler"), "F.3 butler dir missing"
+    print("GUARD_OK")
+
+
+asyncio.run(main())
+PY
+)"
+log "F driver output: $(printf '%s' "$GUARD_OUT" | tr '\n' '|')"
+printf '%s' "$GUARD_OUT" | grep -q "GUARD_OK" \
+    || fail "F: the configurator guard driver did not finish"
+MSYS_NO_PATHCONV=1 docker exec "$NAME" test -d /config/agents/butler \
+    || fail "F.3 butler dir missing after the driver (should still exist)"
+pass "F the guard refuses deleting a resident and its folder is still there"
+
 pass "ALL PASS — bundled specialist one-flow install + uninstall cascade"

@@ -105,59 +105,6 @@ def test_binding_gate_is_checked_before_the_surface_gate() -> None:
     assert decision.reason == "binding_mismatch"
 
 
-class _Delegate:
-    def __init__(self, agent_name: str) -> None:
-        self.agent = agent_name
-        self.purpose = "money"
-        self.when = "ask about money"
-
-
-def test_digest_moves_when_a_declared_job_appears(monkeypatch) -> None:
-    """The digest must actually track the thing that broke: a job declaration
-    appearing for a delegate that was already present under the same name."""
-    delegates = [_Delegate("finance")]
-    names = {"finance": "Alex"}
-    allowed = ["mcp__casa-framework__start_job"]
-
-    # NB: ``_render_jobs_block`` imports ``startable_jobs`` from
-    # ``background_jobs`` inside the function, so the patch has to land on that
-    # module — patching it on ``agent`` reaches nothing and leaves the jobs
-    # block empty in BOTH renders, which would pin nothing at all.
-    import background_jobs
-
-    monkeypatch.setattr(agent_mod, "_live_agent_directory", lambda: names)
-    monkeypatch.setattr(background_jobs, "startable_jobs", lambda role, roles: [])
-
-    before = agent_mod._render_prompt_surface(
-        "assistant", delegates, None, live_names=names, allowed_tools=allowed,
-    )
-
-    class _Decl:
-        qualified_name = "tx-classifier:classify-transactions"
-        title = "Classify transactions"
-        summary = "Tag untagged transactions in batches"
-
-    monkeypatch.setattr(
-        background_jobs, "startable_jobs",
-        lambda role, roles: [
-            background_jobs.JobHost("specialist", "finance", _Decl(), None)],
-    )
-    after = agent_mod._render_prompt_surface(
-        "assistant", delegates, None, live_names=names, allowed_tools=allowed,
-    )
-
-    assert before.digest != after.digest, (
-        "a new job declaration must move the digest, or the gate never fires"
-    )
-    assert "classify-transactions" in after.jobs
-    assert "classify-transactions" not in before.jobs
-    # Stable for identical inputs — otherwise every turn retires the session.
-    again = agent_mod._render_prompt_surface(
-        "assistant", delegates, None, live_names=names, allowed_tools=allowed,
-    )
-    assert again.digest == after.digest
-
-
 @pytest.mark.asyncio
 async def test_build_options_splices_the_armed_surface_without_re_rendering(
     tmp_path,
@@ -214,7 +161,6 @@ async def test_build_options_splices_the_armed_surface_without_re_rendering(
 
     sentinel = agent_mod.PromptSurface(
         delegates="<delegates>\n- SENTINEL-DELEGATE\n</delegates>",
-        jobs="<jobs>\n- SENTINEL-JOB\n</jobs>",
         digest="sha256:" + "c" * 64,
     )
 
@@ -239,7 +185,6 @@ async def test_build_options_splices_the_armed_surface_without_re_rendering(
 
     prompt = opts.system_prompt or ""
     assert "SENTINEL-DELEGATE" in prompt
-    assert "SENTINEL-JOB" in prompt
     assert renders["n"] == 0, (
         "_build_options re-rendered the surface instead of splicing the armed "
         "one — the drift both design reviewers reproduced is back"

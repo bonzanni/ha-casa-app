@@ -7,7 +7,6 @@ import json
 import pathlib
 from contextlib import contextmanager
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
 import yaml
@@ -74,12 +73,11 @@ def _marks(store: ContactsStore, uid: str) -> cstore.Marks:
 
 
 @contextmanager
-def _turn(clearance: str = "private", *, engagement=None,
+def _turn(clearance: str = "private", *,
           drop: tuple[str, ...] = (), **overrides):
     """A turn in the operator's direct Telegram chat, stamped *clearance*;
     *drop* removes keys from that origin."""
     import agent as agent_mod
-    import tools as tools_mod
     origin = {
         "role": "assistant", "execution_role": "assistant",
         "channel": "telegram", "source": "telegram",
@@ -91,11 +89,9 @@ def _turn(clearance: str = "private", *, engagement=None,
     for key in drop:
         del origin[key]
     tok = agent_mod.origin_var.set(origin)
-    eng_tok = tools_mod.engagement_var.set(engagement)
     try:
         yield
     finally:
-        tools_mod.engagement_var.reset(eng_tok)
         agent_mod.origin_var.reset(tok)
 
 
@@ -201,15 +197,10 @@ async def test_tools_refuse_below_private_clearance(
 async def test_set_marks_refused_outside_direct_operator_chat(
         opened: ContactsStore) -> None:
     _fill(opened, [_person("A", "Marco Example", "+31201110001")])
-    engagement = MagicMock()
-    engagement.context_rebuild_pending = False
-    engagement.kind = "executor"
-    engagement.origin = None
     turns = [
         {"execution_role": "butler"},          # a delegated run
         {"synthetic": "scheduled"},            # not the operator's words
         {"message_type": "scheduled"},
-        {"engagement": engagement},
     ]
     for overrides in turns:
         with _turn(**overrides):

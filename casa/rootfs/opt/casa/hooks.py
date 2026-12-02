@@ -1149,8 +1149,7 @@ COMPACTED_NOTE = (
 def main_compaction_matcher():
     """The ``SessionStart`` matcher of a role's main session. The pinned CLI
     fires ``SessionStart`` with ``source: "compact"`` after every compaction
-    and puts the hook's ``additionalContext`` into the model's context (the
-    same callback hook as ``background_jobs.compaction_hook_matcher``).
+    and puts the hook's ``additionalContext`` into the model's context.
 
     After a compaction, while helpers of the main are alive (``role_tree.
     tree_var`` is bound to the main whose stream the task reads), the main is
@@ -2015,7 +2014,7 @@ def _provably_read_only(command: str) -> bool:
         prog = argv[0]
         if "/" in prog:
             # A PATH-QUALIFIED program is never allowlisted. The set names
-            # programs, not files, and `/data/engagements/e1/cat` is an
+            # programs, not files, and `/data/work/e1/cat` is an
             # executable an agent wrote itself (Terra r3-2) — basename matching
             # alone would let it inherit `cat`'s reputation. This does not close
             # the class (a shadowing `cat` earlier in PATH still runs), which is
@@ -2559,8 +2558,7 @@ def _git_porcelain_count(repo_dir: str = "/config") -> int:
 def make_commit_size_guard_hook(*, max_files: int) -> HookCallback:
     """Deny Write/Edit when >= max_files are already uncommitted.
 
-    Forces the agent to emit_completion + config_git_commit before
-    piling on more changes.
+    Forces the agent to config_git_commit before piling on more changes.
     """
     async def _hook(
         input_data: dict[str, Any],

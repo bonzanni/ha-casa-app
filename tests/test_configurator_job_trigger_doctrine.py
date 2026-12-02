@@ -1,12 +1,7 @@
-"""#1437: the configurator's doctrine tells it how a job trigger is spelled and
-where it runs, and never to make one run by assigning the plugin to the resident.
-
-In live use the configurator wrote a working delegate-hosted job trigger, then reported
-that it "will not actually run" (it took the plugin's registry key for the job's
-prefix, and read the resident's missing assignment as a blocker) and proposed
-assigning the plugin, protected tools and all, to the resident. These pin the
-text that model reads; the upsert's own ok result is pinned in
-``test_file_handoff_job_schema.py``. A pin on TEXT, claiming nothing about runtime.
+"""#1437: neither the configurator nor the assistant proposes assigning a plugin to a
+resident as the way to make something else work. In live use the configurator proposed
+assigning a plugin, protected tools and all, to the resident to make a trigger run. These
+pin the text the models read. A pin on TEXT, claiming nothing about runtime.
 """
 from __future__ import annotations
 
@@ -19,24 +14,6 @@ DOCTRINE = (Path(__file__).resolve().parents[1]
 
 def _flat(path: Path) -> str:
     return re.sub(r"\s+", " ", path.read_text(encoding="utf-8"))
-
-
-def test_the_add_recipe_spells_a_job_by_the_plugins_manifest_name():
-    text = _flat(DOCTRINE / "recipes/trigger/add.md")
-    assert "`<plugin manifest name>:<job name>`" in text
-    assert "(`bank-feed`, not `finance.bank-feed`)" in text
-
-
-def test_the_add_recipe_says_an_ok_upsert_means_the_trigger_works_and_names_its_host():
-    text = _flat(DOCTRINE / "recipes/trigger/add.md")
-    assert "The upsert checks the job, so its `ok` means the job is startable now." in text
-    assert "Each fire resolves the host again and starts the job if it still can." in text
-    assert "When `job_host` is a specialist, the job runs on that delegate: the resident needs no assignment of the plugin" in text
-
-
-def test_the_add_recipe_never_proposes_assigning_the_plugin_to_the_resident():
-    text = _flat(DOCTRINE / "recipes/trigger/add.md")
-    assert "Never propose assigning the plugin to the resident to make a job trigger run." in text
 
 
 def test_safety_never_widens_a_resident_as_the_way_to_make_something_else_work():

@@ -37,7 +37,7 @@ DATA = b"quarter,revenue\nQ3,EXPORT-4e2a\n"
 
 def _identity(**over) -> GrantIdentity:
     base = dict(operator_id=42, chat_id=42, enforcement_role="finance",
-                artifact_id=ARTIFACT, engagement_id="", bot_id=BOT)
+                artifact_id=ARTIFACT, bot_id=BOT)
     base.update(over)
     return with_delivery(GrantIdentity(**base))
 
@@ -101,13 +101,11 @@ def names(monkeypatch):
 
 @pytest.fixture
 def outbox(tmp_path, monkeypatch):
-    """The shared outbox, installed where ``send_media`` finds it; no
-    engagement is bound, so the hook claims from here."""
+    """The shared outbox, installed where ``send_media`` finds it; the hook
+    claims from here."""
     ob = PluginOutbox(str(tmp_path / "plugin-outbox"))
     monkeypatch.setattr(plugin_outbox, "_OUTBOX", ob)
-    tok = tools_mod.engagement_var.set(None)
     yield ob
-    tools_mod.engagement_var.reset(tok)
     ob.close()
 
 

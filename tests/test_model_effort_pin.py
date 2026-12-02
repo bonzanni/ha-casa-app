@@ -2,8 +2,8 @@
 effort decided for it.
 
 The decision, per call path under the shipped option defaults: the assistant
-on Opus 5.5 at medium; the butler, the concierge, the tier classifier and
-query_engager's synthesis on Haiku 5.5 at low; the finance
+on Opus 5.5 at medium; the butler, the concierge and the tier classifier
+on Haiku 5.5 at low; the finance
 specialist on Sonnet 5.5 at medium; the configurator on
 Sonnet 5 at high; the Casa Browser action check on Opus 5.5 at high, fixed; the memory writer on Opus 5.5 at medium; a guest run (``tools._build_guest_options``) on its specialist's model at that model's effort. The CLI's own defaults (model and effort) move with every
 CLI release, so a call that leaves either out silently changes behaviour on
@@ -20,13 +20,11 @@ try:
     from tests.test_cross_session_tools import (
         APP_ROOT, _call_name, _classifier_launches,
         _judgement_launches, _memory_writer_launches, _sites,
-        _synthesis_launches,
     )
 except ImportError:
     from test_cross_session_tools import (
         APP_ROOT, _call_name, _classifier_launches,
         _judgement_launches, _memory_writer_launches, _sites,
-        _synthesis_launches,
     )
 
 pytestmark = [pytest.mark.unit]
@@ -93,7 +91,7 @@ def test_every_options_site_passes_effort_for_its_own_model():
                     or len(effort.args) != 1
                     or ast.unparse(effort.args[0]) != ast.unparse(model)):
                 problems.append(f"{where}: effort is not effort_for(<model>)")
-    assert count == 11, count
+    assert count == 9, count
     assert fixed_seen == set(FIXED_EFFORT), fixed_seen
     assert not problems, problems
 
@@ -114,12 +112,6 @@ async def test_memory_writer_runs_opus_at_medium(monkeypatch):
 async def test_action_judgement_runs_opus_at_high(monkeypatch):
     launches = await _judgement_launches(monkeypatch)
     assert [(o.model, o.effort) for o in launches] == [("claude-opus-5-5", "high")]
-
-
-async def test_query_engager_synthesis_runs_haiku_at_low(monkeypatch):
-    monkeypatch.setenv("SECONDARY_AGENT_MODEL", "opus")  # no longer read
-    launches = await _synthesis_launches(monkeypatch)
-    assert [(o.model, o.effort) for o in launches] == [("claude-haiku-5-5", "low")]
 
 
 @pytest.mark.parametrize("executor", ["configurator"])
@@ -151,16 +143,3 @@ def test_residents_resolve_their_default_option(resident, option, expected):
         options=_ha_model_options({}))
     assert role.resolved_model.option == option
     assert role.resolved_model.sdk_model == expected
-
-
-@pytest.mark.parametrize("recorded,expected", [
-    ("claude-opus-5", "claude-opus-5-5"),
-    ("claude-sonnet-5", "claude-sonnet-5-5"),
-    ("claude-haiku-4-5", "claude-haiku-5-5"),
-    ("claude-opus-5-5", "claude-opus-5-5"),
-])
-def test_resident_hosted_job_recorded_before_the_move_resumes_on_the_successor(
-        recorded, expected):
-    from config import current_resident_model
-
-    assert current_resident_model(recorded) == expected

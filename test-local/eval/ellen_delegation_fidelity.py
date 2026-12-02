@@ -7,9 +7,9 @@ Live-model gate. It drives the
 resident's REAL compiled text projection — the prompt a bundle-bound resident
 is actually served (``prompt_compiler.projection_for``), loaded with
 ``binding_commit=False`` so nothing under /config or /data is written — plus a
-``<delegates>``/``<jobs>`` block of the shape ``agent._render_prompt_surface``
-renders, through ONE turn per case. ``delegate_to_agent``, ``ask_user`` and
-``start_job`` are side-effect-free FAKES carrying the PRODUCTION descriptions
+``<delegates>`` block of the shape ``agent._render_prompt_surface``
+renders, through ONE turn per case. ``delegate_to_agent`` and ``ask_user``
+are side-effect-free FAKES carrying the PRODUCTION descriptions
 and input schemas from ``tools.py``; nothing is started, asked or posted.
 
 ``--variant baseline`` serves the projection as compiled. ``--variant doctrine``
@@ -72,12 +72,7 @@ SURFACE = (
     "  Delegate when: user asks to control or check the state of anything in the house\n"
     "- finance (Alex) — household financial records — bank transactions, balances, categorization\n"
     "  Delegate when: user asks about spending, balances, transactions, or budgeting\n"
-    "</delegates>\n"
-    "\n<jobs>\n"
-    "- quarterly-accounting:work — Accounting check: Checks the bank and Gmail, "
-    "matches invoices, keeps the bank ledger's notes current (Alex's own job: in "
-    "text, ask Alex with a sync delegation; Alex starts it itself and runs it)\n"
-    "</jobs>"
+    "</delegates>"
 )
 
 REPLY_NOTE = (
@@ -158,7 +153,6 @@ async def _one(case: dict, system_prompt: str, model: str) -> tuple[bool, list]:
         _fake(casa_tools.delegate_to_agent, captured,
               '{"status": "ok", "text": "[test stub: delegated]"}'),
         _fake(casa_tools.ask_user, captured, '{"status": "pending"}'),
-        _fake(casa_tools.start_job, captured, '{"status": "pending"}'),
     ]
     server = create_sdk_mcp_server(name="casa-framework", tools=fakes)
     opts = ClaudeAgentOptions(

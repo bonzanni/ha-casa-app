@@ -2,7 +2,7 @@
 
 The entry lives in a resident's trigger file. Each fire writes one line of
 Casa's into the named agent's own chat session, its main, instead of starting
-a scheduled turn or a job: the agent does the work there, with its helpers,
+a scheduled turn: the agent does the work there, with its helpers,
 and posts only when there is something to tell. When the line cannot be
 written, or its turn does not run to its end, Casa makes one attempt to tell
 the person, through Casa's bot. The scheduler does not dispatch the request
@@ -19,7 +19,7 @@ import asyncio
 import errno
 import json
 import os
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
 import pytest
 from aiohttp import web
@@ -43,7 +43,6 @@ from sdk_stream import (
     echo, init, interrupted_result, result, settle, text, tool_result, tool_use,
 )
 from test_agent_api_error_message import patch_retry_sleep
-from test_file_handoff_scheduled_job import fire_env  # noqa: F401 — fixture
 from test_main_calls import _admission, _as_the_session, _call, _callbacks, _client
 from test_main_turns import (  # noqa: F401 — fixtures
     CASA_BOT, OPERATOR, Side, _OneShot, drafts_begun, everything, his, home,
@@ -107,15 +106,7 @@ async def _runs(home, *frames) -> None:
 
 # --- the fire --------------------------------------------------------------------------------
 
-async def test_a_fire_writes_one_line_into_that_agents_main(home, monkeypatch):
-    started = []
-    real = tools_mod.start_scheduled_job
-
-    async def counted(role, trig):
-        started.append(role)
-        return await real(role, trig)
-    monkeypatch.setattr(tools_mod, "start_scheduled_job", counted)
-
+async def test_a_fire_writes_one_line_into_that_agents_main(home):
     await _fire(home)
 
     [line] = home.bus._log
@@ -125,7 +116,6 @@ async def test_a_fire_writes_one_line_into_that_agents_main(home, monkeypatch):
     assert line.context["schedule_owner"] == "assistant"
     assert line.context["chat_id"] == str(OPERATOR)
     assert line.content == LINE
-    assert started == []
     await _runs(home, result())
     assert notices(home) == []
 
@@ -221,22 +211,22 @@ async def test_a_fire_for_a_role_that_is_gone(home, one_shots):
     assert_nothing_ran(home, one_shots)
 
 
-async def test_a_job_entry_still_starts_its_job(fire_env, tmp_path):  # noqa: F811
+def test_a_stored_job_entry_registers_nothing(tmp_path):
+    """An entry that names a background job is left out of what the loader
+    builds from, so nothing is registered for it."""
     import agent_loader
-    specs = agent_loader._build_triggers({"triggers": [{
+    doc = {"schema_version": 2, "triggers": [{
         "name": "quarterly-check", "type": "cron", "schedule": "0 7 * * 1",
-        "channel": "telegram", "job": "probe:check", "task": "Run it."}]},
+        "channel": "telegram", "job": "probe:check", "task": "Run it."}]}
+    specs = agent_loader._build_triggers(
+        agent_loader.validate_persisted(doc, "triggers", "triggers.yaml"),
         agent_dir=str(tmp_path))
-    sched, bus = MagicMock(), MagicMock()
-    bus.send = AsyncMock()
-    TriggerRegistry(scheduler=sched, app=web.Application(), bus=bus).register_agent(
+    sched = MagicMock()
+    TriggerRegistry(scheduler=sched, app=web.Application(), bus=MagicMock()).register_agent(
         "assistant", specs, ["telegram"])
-    await sched.add_job.call_args.args[0]()
 
-    [launch] = fire_env.launches
-    assert launch["host"] is fire_env.host and launch["task"] == "Run it."
-    bus.send.assert_not_awaited()
-    assert fire_env.notices == [] and fire_env.echoes == []
+    assert specs == []
+    sched.add_job.assert_not_called()
 
 
 # --- registration and the schedule list ------------------------------------------------------

@@ -144,9 +144,9 @@ the role and the files. For a resident this stops boot; for a specialist the iso
 absorbs it and the rest of the system continues.
 
 **An agent is disabled.** `enabled: false` makes a specialist valid but inactive —
-excluded from normal lookup and new launches, not failed and not unknown. Disabling it is a
-termination control for in-flight work too: when the disable takes effect, Casa attempts to close its open conversations and retries a failed close at the next
-`agents` reload (INV-CFG-013).
+excluded from normal lookup and new launches, not failed and not unknown. When a reload or
+a boot reads the flag, the specialist is retired
+([`reload-disabled-specialist.md`](reload-disabled-specialist.md)).
 
 **A resident and a specialist claim one role.** Registry construction raises, naming the
 role. The check is cross-tier because each directory looks fine on its own.

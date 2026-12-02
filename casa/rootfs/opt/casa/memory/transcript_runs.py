@@ -7,9 +7,8 @@ durable; after that it follows retention (:func:`retention`).
 
 **A run's row.** ``transcript_runs`` holds ids and times, never content. Every
 run that can capture registers a row before its first capture
-(:meth:`Run.start`): an eligible resident turn (``resident``), an engagement
-turn of a memory-writing specialist (``engagement``) and every delegated run
-(``delegation``). The row
+(:meth:`Run.start`): an eligible resident turn (``resident``) and every
+delegated run (``delegation``). The row
 carries this process's :data:`BOOT_ID`, the run's working directory (the key
 every deleter resolves the transcript folder from) and, once known, its SDK
 session (:meth:`Run.name`), named before the run's first capture from that
@@ -58,9 +57,8 @@ from memory.store import MemoryStore
 logger = logging.getLogger(__name__)
 
 RESIDENT = "resident"
-ENGAGEMENT = "engagement"
 DELEGATION = "delegation"
-KINDS = (RESIDENT, ENGAGEMENT, DELEGATION)
+KINDS = (RESIDENT, DELEGATION)
 
 #: This process's id. A row left unconfirmed under another id is unresolved:
 #: no run outlives the process that started it.

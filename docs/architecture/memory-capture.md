@@ -44,11 +44,6 @@ line Casa writes into a role's main, nor a turn the SDK starts there by itself
 - **A delegated run's request**, raw (the task, not the assembled prompt), when its prompt is
   assembled and before its client starts; and **its answer**, the whole live fold, when the
   run completes.
-- **An engagement turn of a memory-writing specialist**: the operator's message handed to
-  the job — a reply in their direct chat to one of its posts — as it was admitted (never the
-  line Casa prefixes when it redelivers the message after a restart), once it is written into
-  the job's session, and each message the specialist writes. Plugin jobs are not
-  memory-writing specialists.
 - **Casa's line about how a change of an agent's own chat turned out**, from the own-chat
   lifecycle (`Lifecycle._remember` → `TelegramHost.remember`). The resident starts a chat's
   setup or a move with its card, but what finishes it (the operator's Create, a handle typed
@@ -72,11 +67,6 @@ line Casa writes into a role's main, nor a turn the SDK starts there by itself
   "posted to your chat." for the start line, "posted his answer" for the answer. It is
   not awaited at its seam: the landing is synchronous on the send path, so the write is
   detached, and a send never waits for or fails on it.
-- **The operator's reply to a job of a specialist that keeps no memory**, in
-  `TelegramChannel.deliver_operator_reply`, where it is handed to the job as a turn. Such an
-  engagement captures nothing of its own, so his words were lost; they are captured as his
-  message, the text he typed and nothing else (INV-MEM-044). A reply the job does not accept
-  captures nothing here. Detached, like the post line, and for the same reason.
 
 **A receipt means durable, and the receipt is all a turn waits for.**
 `memory.capture.append` makes one item durable and returns a receipt: committed in one
@@ -168,7 +158,7 @@ answer only while that answer is owed to its creator, and drops it on delivery
 (INV-JOB-015). One rule, two purposes — memory keeps what happened, the row keeps what has
 not yet been said.
 
-**INV-MEM-032**: No row of the memory store's `events` holds output authored by a specialist that writes no memory — a loaded specialist whose `memory.token_budget` is 0, or a role no longer loaded — whether it would arrive as its delegated answer, Casa's notice carrying it, a relay task it wrote, or its job's turns; the resident's own words relaying it are captured.
+**INV-MEM-032**: No row of the memory store's `events` holds output authored by a specialist that writes no memory — a loaded specialist whose `memory.token_budget` is 0, or a role no longer loaded — whether it would arrive as its delegated answer, Casa's notice carrying it, or a relay task it wrote; the resident's own words relaying it are captured.
 
 The switch is the specialist's own declaration: a role that reads no memory writes none,
 and a role Casa no longer has loaded — whose switch it cannot read — writes none either
@@ -176,10 +166,8 @@ and a role Casa no longer has loaded — whose switch it cannot read — writes 
 `memory.eligibility.admit`, with `delegated_memory.notice_from_excluded_role` for Casa's
 notice header: the opening of a resident turn that is Casa's notice naming such
 a role is not captured, while the resident's reply in that turn is; a delegated run of such
-a role captures neither side; a request is captured only with the chain's resident shape;
-an engagement of such a specialist captures no turn of its own, and the requester is
-still told; the operator's own replies into its job are his
-(INV-MEM-044). A delegated run's task is captured only as a resident's own words:
+a role captures neither side; a request is captured only with the chain's resident shape.
+A delegated run's task is captured only as a resident's own words:
 a run whose requester is not a specialist (`plugin_bindings.requester_kind` of its chain
 is `operator_resident` — a task handed on by a specialist is that specialist's writing,
 also when the chain started in its own chat) on a turn Casa did not compose
@@ -202,33 +190,12 @@ post's body reaches no row, pages and a re-landing are one event, a task's answe
 answer line beside its start line's neutral one, and a failing capture still delivers the send.
 
 What it does not cover: whether the post answered what was asked; the writer judges that from
-the line and what it already holds. Casa's own cards under a specialist's name — the start
-card of a browsing run, its status card, the line answering a Stop — are
-Casa's status text, not the specialist's post, and leave no line. The write is detached: a
+the line and what it already holds. A browsing run's status card lands at the same seam and
+leaves the same body-free line, "<name> posted to your chat."; the line answering a Stop is
+filed as the card it answers and adds no event of its own. The write is detached: a
 crash between the landing and the write loses the line, never the post.
 
 **INV-MEM-047**: A binding of an agent's own bot that completes captures exactly one event in the resident's memory — Casa's words naming the bot's own handle as Telegram reported it at creation: that the agent's chat is set up there, or, for a move, that it moved there from the old handle — with speaker `casa`, origin `system`, the resident as its role, the agent as its speaker id, a `private` floor and the rule `own_chat_line`, handed to capture (detached, like Casa's line for a specialist's post) before the bound phase is saved; a later boot of the bound bot captures none, a pending switch the boot holds back captures the line that the move waits, and a capture that fails never stops the binding.
-
-**INV-MEM-044**: When the operator's reply in their direct chat to one of a job's posts, the job being the engagement of a specialist that writes no memory, is handed to that engagement as a turn, exactly their typed words are captured once as their message — speaker `operator`, origin `operator`, no floor, the chat's resident as its role, keyed by their message with the key a memory-writing specialist's engagement gives it (`memory.occurrence.engagement_key`) — never the specialist's turn; nothing is captured for a specialist that writes memory.
-
-The specialist's engagement captures nothing (INV-MEM-032), and the operator's words went down
-with it: what he told Fido's job left no trace for the writer. They are his, so they are
-classified like any message of his; the eligibility rule is stored as `topic_message`, the
-name it was first stored under (`Source.JOB_REPLY`). One key per message, whichever seam
-captures it: a redelivery, or a specialist whose memory switch changed between the hand-off
-and its turn, adds nothing twice. Pinned through the real `_handle_serialized` over a real
-channel and a real `in_casa` driver whose specialist answers with a canary, against a real
-store: the canary reaches no row.
-
-A reply into a job carries Casa's `[replying to «…»]` line for the job; the captured words are
-theirs alone, the text their admission ticket holds. The capture (`capture_job_reply`) takes
-a specialist's engagement only and never raises: a failure is logged and the reply still
-reaches the job.
-
-What it does not cover: a plugin job's replies, and the rest of the engagement: the
-specialist's turns, Casa's cards and the taps answering them stay out. A job reply is not
-marked for `correct_memory`. The write is detached: a crash between the hand-off and the write
-loses his words, never the turn.
 
 ## Failure behavior
 
@@ -288,12 +255,10 @@ that writes it ([`memory-store.md`](memory-store.md)).
 - `casa/rootfs/opt/casa/agent.py::_TurnCapture`
 - `casa/rootfs/opt/casa/tools.py::_run_delegated_agent`
 - `casa/rootfs/opt/casa/tools.py::_capture_delegated`
-- `casa/rootfs/opt/casa/drivers/in_casa_driver.py::_EngagementCapture`
 - `casa/rootfs/opt/casa/channel_policy.py::writes_to_bank`
 - `casa/rootfs/opt/casa/delegated_memory.py::role_writes_memory`
 - `casa/rootfs/opt/casa/delegated_memory.py::notice_from_excluded_role`
 - `casa/rootfs/opt/casa/delegated_memory.py::capture_post_line`
-- `casa/rootfs/opt/casa/delegated_memory.py::capture_job_reply`
 - `casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel._record_post`
 
 **Tests**

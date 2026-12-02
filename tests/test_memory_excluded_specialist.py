@@ -9,10 +9,9 @@ seam is the real one, against a real store.
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import secrets
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -20,7 +19,6 @@ import agent as agent_mod
 import plugin_continuations as pc
 import tools
 from bus import BusMessage, MessageType
-from channels.tg_address import TgAddress
 from test_agent_process import FakeClient, _make_agent
 from test_memory_capture import captured_events
 from test_memory_capture import mem  # noqa: F401 — fixture
@@ -165,81 +163,6 @@ async def test_no_task_inside_a_relay_is_captured(roles, mem, composed):
     await _delegate(roles["finance"], EXCLUDED_ANSWER, nested, "target answer")
     assert [e["text"] for e in await events(mem)] == ["relay answer", "target answer"]
     await _assert_no_canary(mem)
-
-
-async def _finalize(tmp_path, monkeypatch, roles, role, text):
-    from engagement_registry import EngagementRegistry
-    reg = EngagementRegistry(tombstone_path=str(tmp_path / f"{role}.json"))
-    rec = await reg.create(kind="specialist", role_or_type=role,
-                           driver="in_casa", task="t",
-                           origin={"role": "assistant", "channel": "telegram",
-                                   "chat_id": "12345"})
-    telegram = MagicMock()
-    cm = MagicMock()
-    cm.get.return_value = telegram
-    bus = MagicMock()
-    bus.notify = AsyncMock()
-    tools.init_tools(channel_manager=cm, bus=bus,
-                     specialist_registry=MagicMock(), mcp_registry=MagicMock(),
-                     trigger_registry=MagicMock(), engagement_registry=reg)
-    monkeypatch.setattr(tools, "_agent_role_map", roles, raising=False)
-    driver = MagicMock()
-    driver.cancel = AsyncMock()
-    await tools._finalize_engagement(rec, outcome="completed", text=text,
-                                     next_steps=[], driver=driver)
-
-
-async def test_a_finalized_engagement_captures_nothing(roles, mem, tmp_path,
-                                                       monkeypatch):
-    """The end of an engagement writes nothing into memory, of an excluded
-    specialist or of one that keeps memory: the summary is told to the
-    requester and stored nowhere. Red case: a finalize that captures its
-    summary text."""
-    await _finalize(tmp_path, monkeypatch, roles, "browser", EXCLUDED_ANSWER)
-    await _finalize(tmp_path, monkeypatch, roles, "finance", "Q3 is complete")
-    assert await events(mem) == []
-    await _assert_no_canary(mem)
-
-
-class _TopicClient:
-    async def query(self, prompt):
-        return None
-
-    async def receive_response(self):
-        from test_agent_process import _mk_assistant
-        from test_specialist_limits import _mk_result_message
-        yield _mk_assistant(EXCLUDED_ANSWER)
-        yield _mk_result_message()
-
-
-async def test_an_excluded_specialists_engagement_turn_captures_nothing(
-        roles, mem):
-    from drivers.in_casa_driver import InCasaDriver
-    from engagement_registry import EngagementRecord
-    from turn_scripted_session import TurnScriptedSession, attach_session
-
-    class _Session(TurnScriptedSession, _TopicClient):
-        pass
-
-    ended: list = []
-    drv = InCasaDriver(on_turn_end=lambda rec, result, api_error: ended.append(rec))
-    rec = EngagementRecord(
-        id="b" * 32, kind="specialist", role_or_type="browser",
-        driver="in_casa", status="active", started_at=0.0,
-        last_user_turn_ts=0.0, completed_at=None,
-        sdk_session_id=None, task="t", origin={"channel": "telegram"})
-    attach_session(drv, rec, _Session())
-    try:
-        drv.submit_operator(rec, "find the invoice", tg_message=TgAddress(111, 4242, 9))
-        async with asyncio.timeout(2):
-            while not ended:
-                await asyncio.sleep(0.001)
-    finally:
-        await drv.cancel(rec)
-    # The turn ran to its end: the operator's message and the answer were
-    # both there to capture.
-    assert len(ended) == 1
-    assert await events(mem) == []
 
 
 async def test_the_ledger_never_holds_excluded_output(roles, mem, tmp_path):

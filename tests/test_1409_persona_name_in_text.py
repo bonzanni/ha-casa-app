@@ -17,10 +17,3 @@ def test_persona_name_reads_the_configured_persona(monkeypatch):
     assert tools.persona_name("butler") == "Alfred"
     monkeypatch.setattr(tools, "_agent_role_map", {})
     assert tools.persona_name() == "the assistant"
-
-
-def test_no_default_persona_name_in_static_text():
-    import tools
-    assert "Ellen" not in tools.emit_completion.description
-    assert "Ellen" not in tools.SPECIALIST_OPEN_CONVERSATION_NOTICE_TEMPLATE
-

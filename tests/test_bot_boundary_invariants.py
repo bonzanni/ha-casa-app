@@ -127,14 +127,6 @@ class _A_Bus:
         self.sent.append(msg)
 
 
-class _A_Driver:
-    def __init__(self) -> None:
-        self.submitted: list = []
-
-    def submit_operator(self, rec, text, *, tg_message=None, notice=None):
-        self.submitted.append((rec.id, text, tg_message, notice))
-
-
 def _a_endpoint(bot_id: int, bus: _A_Bus, *, role: "str | None" = None):
     """A real ``TelegramChannel`` for *bot_id* over a fake bot, serving
     operator 100."""
@@ -170,13 +162,6 @@ def _a_turns(bus: _A_Bus) -> list:
     return [m for m in bus.sent if getattr(m, "context", None) is not None]
 
 
-def _a_job_state() -> dict:
-    import background_jobs as jobs
-    decl = jobs.JobDecl("ledger:work", "ledger", "work", "ledger:work",
-                        "Check the ledger", None)
-    return jobs.initial_job_state(decl, started_by="operator")
-
-
 def _a_task(executor: str, origin: dict) -> dict:
     """The task fields a launcher records for work *executor* runs, born now
     from the turn *origin* (``tools._task_birth``): who receives its result
@@ -185,19 +170,6 @@ def _a_task(executor: str, origin: dict) -> dict:
     birth = tools_mod._task_birth("", "", executor, origin)
     return {"executor": birth.executor, "requester": birth.requester,
             "delivery": birth.delivery}
-
-
-async def _a_registry(path):
-    from engagement_registry import EngagementRegistry
-    reg = EngagementRegistry(tombstone_path=str(path))
-    await reg.load()
-    return reg
-
-
-async def _a_flush(reg) -> None:
-    while reg._deferred_persists:
-        await asyncio.gather(*list(reg._deferred_persists),
-                             return_exceptions=True)
 
 
 @pytest.fixture
@@ -212,7 +184,6 @@ def a_isolated(monkeypatch):
     monkeypatch.setattr(scheduled_asks, "cancel_non_scheduled_for_chat",
                         lambda bot, chat, reason: 0)
     monkeypatch.setattr(delegated_memory, "capture_post_line", lambda **kw: None)
-    monkeypatch.setattr(delegated_memory, "capture_job_reply", lambda **kw: None)
 
 
 @pytest.fixture
@@ -226,60 +197,6 @@ def a_pair(a_isolated, monkeypatch):
     h.bus = bus
     monkeypatch.setattr(tools_mod, "_channel_manager", h.manager, raising=False)
     return h
-
-
-# -- a live job ---------------------------------------------------------------
-
-
-async def test_after_a_restart_a_jobs_posts_and_replies_stay_on_the_bot_it_ran_on(
-        a_pair, tmp_path, monkeypatch):
-    """A finance job ran on bot 111 — its stored delivery is the operator's
-    chat there — and posted its question there as message 5. After a restart
-    finance has its own bot, 222. The job's posts are re-indexed from the
-    stored record: a reply on 111 to message 5 reaches the job, the same
-    message id quoted on 222 is an ordinary finance turn, and the job's next
-    question goes out through 111."""
-    from engagement_registry import JOB_POST_QUESTION
-    from task_model import Requester
-    path = tmp_path / "engagements.json"
-    reg = await _a_registry(path)
-    rec = await reg.create(
-        "specialist", "finance", "in_casa", "check the ledger",
-        {"role": "finance", "channel": "telegram", "chat_id": str(OPERATOR),
-         "user_id": OPERATOR, "job": _a_job_state(), "_tg_bot": CASA_BOT},
-        executor="finance",
-        requester=Requester("finance", {"_tg_bot": CASA_BOT}),
-        delivery=TgAddress(CASA_BOT, OPERATOR))
-    assert reg.record_job_post(rec.id, TgAddress(CASA_BOT, OPERATOR, 5),
-                               keyboard=JOB_POST_QUESTION)
-    await _a_flush(reg)
-
-    again = await _a_registry(path)
-    driver = _A_Driver()
-    for ep in (a_pair.casa, a_pair.finance):
-        ep._engagement_registry, ep._engagement_driver = again, driver
-    # the task post index reads the registry Casa holds
-    monkeypatch.setattr(tools, "_engagement_registry", again, raising=False)
-    loaded = again.get(rec.id)
-    assert loaded.origin["_tg_bot"] == CASA_BOT
-
-    await a_pair.finance._handle(_a_text_update(
-        "B, please", message_id=40, reply_to=_a_quoted(5, FINANCE_BOT)), None)
-    assert driver.submitted == []
-    assert [m.target for m in _a_turns(a_pair.bus)] == ["finance"]
-    assert _a_turns(a_pair.bus)[0].context["_tg_bot"] == FINANCE_BOT
-
-    await a_pair.casa._handle(_a_text_update(
-        "A, please", message_id=41, reply_to=_a_quoted(5, CASA_BOT)), None)
-    assert [(eid, msg) for eid, _t, msg, _n in driver.submitted] == [
-        (rec.id, TgAddress(CASA_BOT, OPERATOR, 41))]
-
-    before = len(calls(a_pair.finance))
-    mid = await a_pair.transport.post_job_question(
-        loaded, "q2", admitted("Which account?"), ["A", "B"], ["A", "B"])
-    assert mid is not None
-    assert len(calls(a_pair.finance)) == before == 0
-    assert TgAddress(CASA_BOT, OPERATOR, mid) in again.get(rec.id).dm_posts
 
 
 # -- a delegation completion through the boot replay --------------------------
@@ -364,7 +281,7 @@ async def test_a_continuation_after_a_restart_runs_on_the_bot_its_binding_names(
     path = str(tmp_path / "bindings.json")
     identity = GrantIdentity(operator_id=OPERATOR, chat_id=OPERATOR,
                              enforcement_role="browser", artifact_id="1" * 64,
-                             engagement_id="", bot_id=CASA_BOT)
+                             bot_id=CASA_BOT)
     minted = plugin_bindings.BindingStore(path).for_turn(
         plugin="browser", turn_key="turn-1", identity=identity,
         chain=("finance", "browser"),
@@ -510,7 +427,7 @@ async def test_a_stop_after_a_restart_is_taken_and_told_on_the_bot_that_posted_t
     admissions_path = str(tmp_path / "admissions.json")
     identity = GrantIdentity(operator_id=OPERATOR, chat_id=OPERATOR,
                              enforcement_role="browser", artifact_id="1" * 64,
-                             engagement_id="", bot_id=CASA_BOT)
+                             bot_id=CASA_BOT)
     binding = plugin_bindings.BindingStore(bindings_path).for_turn(
         plugin="browser", turn_key="turn-1", identity=identity,
         chain=("finance", "browser"),
@@ -576,76 +493,6 @@ async def test_a_stop_after_a_restart_is_taken_and_told_on_the_bot_that_posted_t
 
 
 # -- a route is decided once: birth, rebind, restart --------------------------
-
-
-async def test_a_scheduled_job_born_on_casas_bot_keeps_it_after_its_role_gets_a_bot_and_casa_restarts(
-        tmp_path, monkeypatch):
-    """A scheduled job is launched for finance while finance has no bot of
-    its own: it is born on Casa's bot, 111, and its record keeps that route.
-    Its delivery is decided at the same birth: finance has no chat of its
-    own, so the job posts nothing. Finance is then given bot 222 and Casa
-    restarts: the reloaded job keeps both — its route is still 111, and its
-    question and start line go out through neither bot."""
-    import authz_grants
-    import background_jobs
-    import tools as tools_mod
-
-    saved = (tools_mod._channel_manager, tools_mod._bus,
-             tools_mod._specialist_registry, tools_mod._engagement_registry)
-    try:
-        casa = FakeEndpoint("assistant", bot_id=CASA_BOT, is_casa=True)
-        alone = make_transport(casa, casa_bot_ids=MemoryBotIdStore(CASA_BOT))
-        tools_mod.init_tools(channel_manager=alone, bus=MagicMock(),
-                             specialist_registry=MagicMock(),
-                             mcp_registry=MagicMock())
-        assert alone.get("telegram").route_for("finance") == CASA_BOT
-
-        path = tmp_path / "engagements.json"
-        reg = await _a_registry(path)
-        host = NS(role="finance", kind="specialist",
-                  decl=NS(title="Weekly ledger"))
-        monkeypatch.setattr(background_jobs, "find_job_host", lambda *a: host)
-        monkeypatch.setattr(authz_grants, "_live_operator_identity",
-                            lambda: (OPERATOR, OPERATOR))
-        created: list = []
-
-        async def start_on_host(_host, task, context, origin, **_kw):
-            created.append(await reg.create("specialist", "finance", "in_casa",
-                                            task, {**origin, "job": _a_job_state()},
-                                            **_a_task("finance", origin)))
-            return tools_mod._result({"status": "pending",
-                                      "engagement_id": created[-1].id})
-
-        monkeypatch.setattr(tools_mod, "_start_job_on_host", start_on_host)
-        await tools_mod.start_scheduled_job("finance", NS(
-            name="weekly", type="cron", job="ledger:weekly",
-            task="Check the ledger.", context="", channel="telegram"))
-        (rec,) = created
-        assert rec.origin["_tg_bot"] == CASA_BOT
-        assert rec.delivery is None
-        await _a_flush(reg)
-
-        # finance gets its own bot; Casa restarts
-        casa = FakeEndpoint("assistant", bot_id=CASA_BOT, is_casa=True)
-        finance = FakeEndpoint("finance", bot_id=FINANCE_BOT)
-        manager = make_transport(casa, finance, casa=casa,
-                                 casa_bot_ids=MemoryBotIdStore(CASA_BOT))
-        transport = manager.get("telegram")
-        assert transport.route_for("finance") == FINANCE_BOT
-        again = await _a_registry(path)
-        loaded = again.get(rec.id)
-        assert loaded.origin["_tg_bot"] == CASA_BOT
-        assert loaded.delivery is None
-
-        assert await transport.post_job_question(
-            loaded, "q1", admitted("Split by week?"), ["Yes", "No"],
-            ["Yes", "No"]) is None
-        assert await transport.post_job_start_line(loaded) is None
-        assert calls(casa) == []
-        assert calls(finance) == []
-    finally:
-        (tools_mod._channel_manager, tools_mod._bus,
-         tools_mod._specialist_registry, tools_mod._engagement_registry) = saved
 
 
 # -- the conversation is the agent's, not the bot's ---------------------------
@@ -812,7 +659,6 @@ def b_world(monkeypatch, tmp_path):
     """Fresh stores, and a builder for the two worlds: ``"retired"`` (only
     Casa's bot 111 has an endpoint) and ``"unready"`` (bot 222's endpoint is
     registered but has not connected). Returns ``build(mode)``."""
-    import background_jobs
     import plugin_bindings
     import run_admission
     import scheduled_asks
@@ -829,7 +675,6 @@ def b_world(monkeypatch, tmp_path):
                         plugin_bindings.BindingStore(str(tmp_path / "bindings.json")))
     monkeypatch.setattr(run_admission, "CONFIRMATIONS",
                         run_admission.Confirmations(str(tmp_path / "admissions.json")))
-    monkeypatch.setattr(background_jobs, "JOB_PAD_ROOT", tmp_path / "pads")
 
     def build(mode: str):
         casa = _b_endpoint(CASA_BOT)
@@ -846,100 +691,8 @@ def b_world(monkeypatch, tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# The seven address-bound callers, each acting on a record addressed to 222
+# The five address-bound callers, each acting on a record addressed to 222
 # ---------------------------------------------------------------------------
-
-
-def _b_job(eid: str = "j" * 32, *, route=FINANCE_BOT):
-    origin = {"role": "assistant", "channel": "telegram", "chat_id": OPERATOR,
-              "user_id": OPERATOR, "job": {"title": "Accounting check"}}
-    if route is not None:
-        origin["_tg_bot"] = route
-    # a job posts at its delivery, decided at its birth: here the chat on 222
-    delivery = TgAddress(route, OPERATOR) if isinstance(route, int) and route != CASA else None
-    return NS(id=eid, origin=origin, status="active", role_or_type="finance",
-                 completed_at=None, ui_posts=[], questions={}, delivery=delivery)
-
-
-async def _b_job_question(h, mode):
-    """A job whose route is bot 222 asks a question."""
-    rec = _b_job()
-    if mode == "retired":
-        with pytest.raises(EndpointUnavailable) as err:
-            await h.transport.post_job_question(
-                rec, "q1", admitted("Which account?"), ["A"], ["A"])
-        assert err.value.bot_id == FINANCE_BOT
-        return
-    seen = _b_spy(h.monkeypatch, h.finance, "post_job_question")
-    assert await h.transport.post_job_question(
-        rec, "q1", admitted("Which account?"), ["A"], ["A"]) is None
-    assert len(seen) == 1
-
-
-async def _b_job_keyboards(h, mode):
-    """An ended job whose question keyboard was posted on bot 222 has its
-    keyboards retired."""
-    import asyncio
-
-    from engagement_registry import JOB_POST_QUESTION, EngagementRegistry
-    reg = EngagementRegistry(tombstone_path=str(h.tmp / "engagements.json"))
-    await reg.load()
-    h.casa._engagement_registry = reg
-    origin = dict(_b_job().origin)
-    rec = await reg.create("specialist", "finance", "in_casa", "a", origin)
-    address = TgAddress(FINANCE_BOT, OPERATOR, 5)
-    assert reg.record_job_post(rec.id, address, keyboard=JOB_POST_QUESTION)
-    assert await reg.try_transition_terminal(rec.id, "completed", strict=True)
-    rec = reg.get(rec.id)
-    seen = (_b_spy(h.monkeypatch, h.finance, "_retire_job_posts")
-            if mode == "unready" else [])
-    if mode == "retired":
-        with pytest.raises(EndpointUnavailable) as err:
-            h.transport.retire_job_keyboards(rec)
-        assert err.value.bot_id == FINANCE_BOT
-    else:
-        h.transport.retire_job_keyboards(rec)
-    await asyncio.gather(*list(h.transport._job_ui_tasks))
-    # each post is retired once, by its owner: it is off the record either way
-    assert reg.take_ui_posts(rec.id) == []
-    if mode == "unready":
-        (args, _kw), = seen
-        assert args[1] == [(address, JOB_POST_QUESTION)]
-
-
-class _B_Journal:
-    """The job driver's journal settle: hands each lost message to the
-    teller, keeping what the teller raised."""
-
-    def __init__(self, entries: list) -> None:
-        self.entries = entries
-        self.raised: list = []
-
-    async def settle_journal_terminal(self, engagement, tell) -> int:
-        for entry in self.entries:
-            try:
-                await tell(engagement, entry)
-            except Exception as exc:  # noqa: BLE001 — recorded for the test
-                self.raised.append(exc)
-        return len(self.entries)
-
-
-async def _b_journal_notice(h, mode):
-    """A job ends with a message the operator sent it on bot 222 unread: the
-    lost-message notice is told in reply to it, through 222 only."""
-    import tools as tools_mod
-    entry = {"uuid": "u1", "text": "and the receipts?",
-             "notice": {"address": [FINANCE_BOT, OPERATOR, 9], "answer": False}}
-    driver = _B_Journal([entry])
-    seen = (_b_spy(h.monkeypatch, h.finance, "tell_journal_lost")
-            if mode == "unready" else [])
-    await tools_mod._settle_job_journal(_b_job(), driver)
-    if mode == "retired":
-        (exc,) = driver.raised
-        assert isinstance(exc, EndpointUnavailable) and exc.bot_id == FINANCE_BOT
-    else:
-        assert driver.raised == []
-        assert len(seen) == 1
 
 
 def _b_ask_record(**over) -> dict:
@@ -990,7 +743,7 @@ async def _b_run_card(h, mode):
     from authz_grants import GrantIdentity
     ident = GrantIdentity(operator_id=OPERATOR, chat_id=OPERATOR,
                           enforcement_role="browser", artifact_id="artifact-1",
-                          engagement_id="", bot_id=FINANCE_BOT)
+                          bot_id=FINANCE_BOT)
     binding = plugin_bindings.BINDINGS.for_turn(
         plugin="browser", turn_key="d-run", identity=ident,
         chain=("finance", "browser"),
@@ -1076,9 +829,6 @@ async def _b_capability_delivery(h, mode):
 
 
 _B_CALLERS = {
-    "job_question": _b_job_question,
-    "job_keyboards": _b_job_keyboards,
-    "journal_notice": _b_journal_notice,
     "scheduled_ask_boot": _b_scheduled_ask,
     "run_card": _b_run_card,
     "step_line_delete": _b_step_line,
@@ -1257,8 +1007,7 @@ async def test_a_malformed_route_is_refused_by_every_route_bound_method(method, 
 # turn's route or from the role would post on 222. Each of Casa's consent
 # cards, install, persona and erase questions, the wipe card, the restart
 # card, plugin-health, config-sync and placeholder notices, the limit line,
-# setup dispatch, ``operator_notify`` and the scheduled job's "did not start"
-# line must make Bot API calls on 111 only, in the operator's chat there. The
+# setup dispatch and ``operator_notify`` must make Bot API calls on 111 only, in the operator's chat there. The
 # pre-boot maintenance sender runs before any endpoint exists: it posts with
 # the configured bot token, which is Casa's.
 # ---------------------------------------------------------------------------
@@ -1641,16 +1390,6 @@ async def _c_placeholder_rewrites(h, tmp_path):
     assert cleared == ["/config/triggers.yaml"]
 
 
-async def _c_job_did_not_start(h, tmp_path):
-    import background_jobs
-    import tools as tools_mod
-    h.monkeypatch.setattr(background_jobs, "find_job_host",
-                          lambda job, role, delegates: None)
-    trig = NS(name="month-end", job="close-books", task="", context="",
-                 channel="telegram", type="cron")
-    await tools_mod.start_scheduled_job("finance", trig)
-
-
 _C_SITES = {
     "trigger consent card": _c_trigger_card,
     "event consent card": _c_event_card,
@@ -1669,7 +1408,6 @@ _C_SITES = {
     "setup dispatch turn": _c_setup_dispatch,
     "operator notice": _c_operator_notify,
     "placeholder rewrite notice": _c_placeholder_rewrites,
-    "scheduled job did not start": _c_job_did_not_start,
 }
 
 _C_NO_TURN_ARG = {_c_trigger_card, _c_event_card, _c_callback_card,
@@ -1831,8 +1569,7 @@ def d_boot(monkeypatch, tmp_path):
         return chain
 
     monkeypatch.setattr(Application, "builder", builder)
-    saved = (tools._channel_manager, tools._bus, tools._specialist_registry,
-             tools._engagement_registry)
+    saved = (tools._channel_manager, tools._bus, tools._specialist_registry)
     broker = VerdictBroker()
     monkeypatch.setattr(verdict_broker, "BROKER", broker)
     monkeypatch.setattr(authz_grants, "GRANTS", authz_grants.GrantStore())
@@ -1872,8 +1609,7 @@ def d_boot(monkeypatch, tmp_path):
                   broker=broker, monkeypatch=monkeypatch)
 
     yield boot
-    (tools._channel_manager, tools._bus, tools._specialist_registry,
-     tools._engagement_registry) = saved
+    (tools._channel_manager, tools._bus, tools._specialist_registry) = saved
 
 
 # -- the six ingresses, each through its real birth --------------------------
@@ -2133,31 +1869,6 @@ async def test_once_casas_bot_connects_its_id_is_stored_for_this_token_and_new_t
 # -- records persisted from a turn born with CASA -----------------------------
 
 
-async def _d_launch_scheduled_job(env, registry) -> str:
-    """A job trigger fires before the bot connects: the job's engagement is
-    created, with the origin the launcher builds, in a real registry."""
-    import background_jobs
-
-    host = NS(role="assistant", kind="specialist",
-              decl=NS(title="Weekly ledger"))
-    env.monkeypatch.setattr(background_jobs, "find_job_host", lambda *a: host)
-    created: list = []
-
-    async def start_on_host(_host, task, context, origin, **_kw):
-        rec = await registry.create(kind="specialist", role_or_type="assistant",
-                                    driver="in_casa", task=task, origin=origin,
-                                    **_a_task("assistant", origin))
-        created.append(rec.id)
-        return tools._result({"status": "pending", "engagement_id": rec.id})
-
-    env.monkeypatch.setattr(tools, "_start_job_on_host", start_on_host)
-    trig = NS(name="weekly", type="cron", job="ledger:weekly",
-              task="Check the ledger.", context="", channel="telegram")
-    await tools.start_scheduled_job("assistant", trig)
-    (eid,) = created
-    return eid
-
-
 async def _d_delegate(env, origin: dict) -> None:
     from job_registry import JobRegistry
     from specialist_registry import DelegationRecord, SpecialistRegistry
@@ -2173,29 +1884,17 @@ async def _d_delegate(env, origin: dict) -> None:
 @pytest.mark.parametrize("case", _D_UNKNOWN_ID)
 async def test_records_persisted_before_casas_bot_has_an_id_deliver_through_it_after_a_restart(
         d_boot, case):
-    """A scheduled job and a delegation born from turns with the route CASA
-    are persisted with it and reloaded through the strict loaders. The
-    delegation's notice, rebuilt by the real boot replay, delivers through
-    Casa's bot once it has connected. The job's posts go to its delivery,
-    decided at its birth: born before Casa's bot had an id, it has none, so
-    its start line posts nothing before the bot connects or after."""
+    """A delegation born from a turn with the route CASA is persisted with it
+    and reloaded through the strict loader. Its notice, rebuilt by the real
+    boot replay, delivers through Casa's bot once it has connected."""
     import casa_core
-    from engagement_registry import EngagementRegistry
     from job_registry import JobRegistry
 
     env = d_boot(case)
-    tombstone = str(env.tmp / "engagements.json")
-    eid = await _d_launch_scheduled_job(
-        env, EngagementRegistry(tombstone_path=tombstone))
     trigger_turn = await _d_born_trigger(env)
     await _d_delegate(env, _d_origin(trigger_turn))
 
-    # The restart: both stores reloaded through their strict loaders.
-    engagements = EngagementRegistry(tombstone_path=tombstone)
-    await engagements.load()
-    rec = engagements.get(eid)
-    assert rec is not None and rec.origin["_tg_bot"] == CASA
-    assert rec.delivery is None
+    # The restart: the store reloaded through its strict loader.
     jobs = JobRegistry(env.tmp / "jobs.json")
     await jobs.load()
     recovered = await jobs.recover_after_restart()
@@ -2214,11 +1913,9 @@ async def test_records_persisted_before_casas_bot_has_an_id_deliver_through_it_a
     assert notice.content.origin["_tg_bot"] == CASA
 
     # Before the bot connects nothing is posted, and nothing raises.
-    assert await env.transport.post_job_start_line(rec) is None
     assert env.sent() == []
 
     await env.connect()
-    assert await env.transport.post_job_start_line(rec) is None
     out = await env.transport.send_response(
         admitted("Finance answered: October cost 412 euros."), notice.context)
     assert out is DeliveryOutcome.DELIVERED
@@ -2408,17 +2105,6 @@ def _e_completion_synthesis(env, tmp_path, monkeypatch):
     return [agent._synthesize_delegation_turn(msg).context.get("_tg_bot")]
 
 
-async def _e_engagement_persist(env, tmp_path, monkeypatch):
-    from engagement_registry import EngagementRegistry
-    reg = EngagementRegistry(tombstone_path=str(tmp_path / "e.json"))
-    await reg.load()
-    rec = await reg.create(kind="specialist", role_or_type="finance",
-                           driver="in_casa", task="t", origin=_e_origin())
-    again = EngagementRegistry(tombstone_path=str(tmp_path / "e.json"))
-    await again.load()
-    return [rec.origin.get("_tg_bot"), again.get(rec.id).origin.get("_tg_bot")]
-
-
 async def _e_delegation_row(env, tmp_path, monkeypatch):
     from job_registry import JobRegistry
     from specialist_registry import (
@@ -2458,7 +2144,7 @@ def _e_identity(bot_id: int = FINANCE_BOT):
     from authz_grants import GrantIdentity
     return GrantIdentity(operator_id=OPERATOR, chat_id=OPERATOR,
                          enforcement_role="browser", artifact_id="1" * 64,
-                         engagement_id="", bot_id=bot_id)
+                         bot_id=bot_id)
 
 
 def _e_binding(tmp_path, monkeypatch):
@@ -2482,16 +2168,6 @@ def _e_binding_route(env, tmp_path, monkeypatch):
 def _e_continuation_origin(env, tmp_path, monkeypatch):
     import plugin_continuations as pc
     return [pc.continuation_origin(_e_binding(tmp_path, monkeypatch)).get("_tg_bot")]
-
-
-def _e_owner_turn_origin(env, tmp_path, monkeypatch):
-    """The origin of the turn a job's host gets when the job ends, built from
-    the job's stored origin."""
-    import job_owner_turn
-    job = _e_origin(role="assistant", _handoff_chain=("assistant", "finance"),
-                    job={"name": "ledger:classify", "self_host": True})
-    return [job_owner_turn.owner_origin(
-        {"role_or_type": "finance", "origin": job}).get("_tg_bot")]
 
 
 async def _e_continuation_record(env, tmp_path, monkeypatch):
@@ -2571,17 +2247,6 @@ async def _e_delegation_envelope(env, tmp_path, monkeypatch):
     await tools._settle_then_announce(
         record, DelegationComplete(delegation_id="d-3", agent="tax",
                                    status="ok", text="Done."), settled())
-    return [bus.notify.await_args.args[0].context.get("_tg_bot")]
-
-
-async def _e_engagement_envelope(env, tmp_path, monkeypatch):
-    import tools
-    from specialist_registry import DelegationComplete
-    bus = NS(notify=AsyncMock())
-    await tools.send_engagement_outcome(
-        bus, complete=DelegationComplete(delegation_id="e-3", agent="tax",
-                                         status="ok"),
-        origin=_e_origin(), ack=None)
     return [bus.notify.await_args.args[0].context.get("_tg_bot")]
 
 
@@ -2677,17 +2342,14 @@ async def _e_voice_job_run(env, tmp_path, monkeypatch):
 DERIVED_CASES = {
     "turn_reply": _e_turn_reply,
     "completion_synthesis": _e_completion_synthesis,
-    "engagement_persist": _e_engagement_persist,
     "delegation_row": _e_delegation_row,
     "boot_replay": _e_boot_replay,
     "binding": _e_binding_route,
     "continuation_origin": _e_continuation_origin,
     "continuation_record": _e_continuation_record,
-    "owner_turn_origin": _e_owner_turn_origin,
     "scheduled_ask_meta": _e_scheduled_ask_meta,
     "launch_note": _e_launch_note,
     "delegation_envelope": _e_delegation_envelope,
-    "engagement_envelope": _e_engagement_envelope,
     "delegated_run": _e_delegated_run,
     "delegated_child": _e_delegated_child,
     "voice_job_run": _e_voice_job_run,
@@ -2821,7 +2483,7 @@ async def _f_operator_question(h, tmp_path):
     from authz_grants import GrantIdentity
     identity = GrantIdentity(operator_id=OPERATOR, chat_id=OPERATOR,
                              enforcement_role="browser", artifact_id="1" * 64,
-                             engagement_id="", bot_id=CASA_BOT)
+                             bot_id=CASA_BOT)
     return await operator_calls.post_question(
         endpoint=h.casa, identity=identity, role="browser",
         text="Run the order?", options=["Yes", "No"], timeout_s=30.0,

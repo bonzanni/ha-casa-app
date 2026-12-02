@@ -15,7 +15,9 @@ import yaml
 
 from authored_markers import contains_forbidden_marker
 from canonical_bytes import reject_forbidden_markers, to_plain_json
-from specialist_component import SpecialistComponent, is_valid_slug, load_specialist_component
+from specialist_component import (
+    RETIRED_SPECIALIST_CASA_TOOLS, SpecialistComponent, is_valid_slug, load_specialist_component,
+)
 from specialist_lifecycle import check_slug_uniqueness
 
 if TYPE_CHECKING:
@@ -1338,6 +1340,7 @@ def role_tool_grants(component: Any) -> tuple[str, ...]:
         t for t in ((component.role.role.get("tools") or {})
                     .get("allowed") or ())
         if isinstance(t, str) and t.startswith("mcp__casa-framework")
+        and t not in {f"mcp__casa-framework__{n}" for n in RETIRED_SPECIALIST_CASA_TOOLS}
     )
 
 

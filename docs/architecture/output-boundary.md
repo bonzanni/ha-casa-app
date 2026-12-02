@@ -29,7 +29,7 @@ synthesis has rebound the message, so a narration turn is its own turn, and befo
 streaming callback exists — and carries it under the reserved context key `_turn_scope`;
 `_process` mints one for a direct caller that arrives without it and places the same object
 on the origin snapshot as `turn_scope`, a live value beside `speaker_provenance` that is
-never persisted (`engagement_registry._NON_PERSISTABLE_ORIGIN_KEYS`). From there the pooled
+never persisted. From there the pooled
 client's holder, the tool handlers' entry snapshots and the read-evidence hooks all reach
 the one object. The Telegram channel's model-text methods accept only an `Admitted` — a
 `str` subclass, so rendering, splitting and logging keep working, while
@@ -65,7 +65,7 @@ unread, a count that says how they were armed: `…any of the N files you sent.)
 turn's own files, `…any of the N files <persona> listed.)`,
 `…<persona> tried to open.)` or `…<persona> listed or tried to open.)` otherwise (#1218), naming
 the persona again rather than a pronoun Casa does not know (#1247). `InheritedNote` is the resolved note of a payload an earlier turn
-authored — a reminder's `output_note`, a delegation or engagement brief's launch note —
+authored — a reminder's `output_note`, a delegation brief's launch note —
 re-registered on the turn that sends it so that turn's model cannot paraphrase it away; it
 is never discharged. The model's words are never suppressed or withheld by any of this; the
 `<silent/>` convention is judged inside final-reply admission, on the unannotated text and
@@ -102,18 +102,16 @@ transport decides whether the reply can be sent
 ([`telegram-bots.md`](telegram-bots.md)). A marker anywhere else is the model's text.
 
 **A stored payload resolves its obligation now and carries the result as data.** The turn
-that sets a reminder, or launches a delegation or an engagement, may not be the turn that
+that sets a reminder, or launches a delegation, may not be the turn that
 speaks. `set_reminder` stores the resolved line as the entry's `output_note` with the prompt
 unchanged; every route that builds the entry's `TriggerSpec` goes through the one constructor
 `reminders.spec_from_entry`, and both firing sites stamp it into the firing turn's context as
 the reserved `_inherited_note` marker through `provenance.scheduled_delivery_markers`, where
 `TurnScope.mint` registers it. `_launch_note` puts the same kind of note on a delegation
-record's origin and on an engagement's persisted origin as a plain string, which survives
+record's origin as a plain string, which survives
 persistence where the live scope does not; the registration adapter writes it to the job
 row's `output_note`, boot recovery restores it onto the replay origin, and the synthesized
-completion turn copies it into its context. An engagement's own DM sends mint their scope
-from the persisted record (`TurnScope.for_engagement`), which carries the persisted note and
-nothing else, so launch, resume and boot recovery all see the same.
+completion turn copies it into its context.
 
 **A child never runs under its parent's live scope.** A parent `Read` after launch would
 discharge the parent's obligation although the child's brief was written unread. The
@@ -122,8 +120,7 @@ entry snapshot carrying `TurnScope.for_child(parent, note)` — the launcher's i
 markers plus the launch-time note, never the parent's live obligations — around
 `create_task`, the same pattern the delegation quota key uses. For the same reason the
 emitting tools resolve the scope they commit under from the snapshot they copied at entry
-(`_current_scope(origin)`: a bound engagement's scope, else the entry snapshot's turn scope,
-else none), never from the pooled holder the next turn rewrites in place; a tool that
+(`_current_scope(origin)`: the entry snapshot's turn scope, else none), never from the pooled holder the next turn rewrites in place; a tool that
 resolves none refuses, so the absence is loud rather than a permissive default.
 
 ## Contracts & invariants
@@ -181,7 +178,7 @@ or a message sent before the turn's first listing, gets no line; the SDK transcr
 captured memory hold the model's text without the line; and the disclosure is a line, not a
 hold — nothing is withheld.
 
-**INV-OUT-003**: A payload stored under an undischarged obligation — a reminder's text, a delegation or engagement brief — is delivered with its resolved note by the turn that sends it, whatever that turn's model writes; a payload stored after the `Read` carries none; and an inherited note is never discharged.
+**INV-OUT-003**: A payload stored under an undischarged obligation — a reminder's text, a delegation brief — is delivered with its resolved note by the turn that sends it, whatever that turn's model writes; a payload stored after the `Read` carries none; and an inherited note is never discharged.
 
 The note is data at every hop: `output_note` on the trigger entry (a key the trigger
 schema declares, ill-formed like any other field when malformed), on the `TriggerSpec` the one
@@ -205,11 +202,6 @@ by pausing `send_media` inside its outbox capture while the next turn rewrites t
 the child still sees the launcher's chat, cid and note, and the caption still carries the
 first turn's line. A parent `Read` after launch does not un-annotate the child's view.
 
-What it does not cover: an engagement scope is minted afresh on each resolution from the
-record, so only what the record persists reaches it — an obligation armed on one resolution
-is not seen by the next, which matters only if a role with an inbox ever ran under a bound
-engagement.
-
 **INV-OUT-005**: A tool that emits or stores annotated text reports the exact line in its result.
 
 `send_message` answers `Message sent via telegram. Casa prefixed: “…”`; `set_reminder`'s
@@ -229,8 +221,8 @@ refused reaches the tool as `kind_error: refused`.
 
 **No scope is bound when a tool emits or stores.** `send_message` returns an error result,
 `ask_user`, `send_media` and `set_reminder` return `unsupported_origin`, all with the same
-message — output not submitted, this call carries no turn provenance. A delegation or
-engagement launch with no scope bound stores no note and proceeds.
+message — output not submitted, this call carries no turn provenance. A delegation launch
+with no scope bound stores no note and proceeds.
 
 **The evidence recorder fails.** Logged at WARN with the traceback; the hook returns an
 empty decision, so a fault in evidence never breaks the `Read`.
@@ -242,9 +234,6 @@ the operator configured, and the caption cap stays meaningful.
 **A reminder fires on a channel other than Telegram.** The turn gets the note but not the
 scheduled-delivery marker: the line is prepended to whatever that turn emits, and the
 channel's own rules decide what it may deliver.
-
-**An in-casa engagement sends to the DM.** Its sends — `send_media` from a bound engagement —
-resolve the engagement's persisted note and nothing else.
 
 ## Extension points
 

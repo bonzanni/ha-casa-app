@@ -246,8 +246,7 @@ def _run_delegation_stop(monkeypatch, tmp_path, *, late_pair: bool,
         cm.stop_all = AsyncMock()
         tools.init_tools(
             channel_manager=cm, bus=bus, specialist_registry=spec,
-            mcp_registry=MagicMock(), trigger_registry=MagicMock(),
-            engagement_registry=MagicMock())
+            mcp_registry=MagicMock(), trigger_registry=MagicMock())
 
         for did in ids:
             gates[did] = asyncio.Event()
@@ -278,15 +277,10 @@ def _run_delegation_stop(monkeypatch, tmp_path, *, late_pair: bool,
 
         monkeypatch.setattr(registry, "close", _close)
 
-        engagement_registry = MagicMock()
-        engagement_registry.begin_launch_shutdown = MagicMock(return_value=0)
-        engagement_registry.drain_launches = AsyncMock()
-
         # main's own two statements after the stop wait, in order.
         registry.begin_shutdown()
         await casa_core._shutdown_cleanup(
             job_registry=registry,
-            engagement_registry=engagement_registry,
             scheduler=MagicMock(shutdown=MagicMock()),
             session_sweeper=MagicMock(stop=AsyncMock()),
             runtime=MagicMock(agents={"assistant": _Agent()}),

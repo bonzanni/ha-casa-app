@@ -63,7 +63,6 @@ def test_init_tools_accepts_runtime():
         rt.channel_manager, rt.bus, rt.specialist_registry, rt.mcp_registry,
         agent_role_map={}, agent_registry=rt.agent_registry,
         trigger_registry=rt.trigger_registry,
-        engagement_registry=MagicMock(),
         runtime=rt,
     )
     import tools

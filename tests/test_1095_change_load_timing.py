@@ -10,14 +10,61 @@ calls.
 """
 from __future__ import annotations
 
+import asyncio
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
-from test_pin_1095_warn_then_act import _open, _out, _persona_args, persona, reg  # noqa: F401
-
 pytestmark = pytest.mark.asyncio
+
+
+def _out(r) -> dict:
+    return json.loads(r["content"][0]["text"])
+
+
+@pytest.fixture
+def persona(monkeypatch, tmp_path):
+    """Every precondition of `persona_apply`'s specialist arm satisfied, the
+    library apply (the commit) counted."""
+    import agent_loader
+    import persona_install
+    import persona_pack
+    import role_artifact
+    import role_slot
+    import specialist_registry
+    import tools as tools_mod
+
+    calls: list = []
+    monkeypatch.setattr(tools_mod, "_PLUGIN_TOOLS_LOCK", asyncio.Lock())
+    monkeypatch.setattr(persona_install, "installed_personas_root", lambda: tmp_path)
+    monkeypatch.setattr(persona_pack, "load_persona_pack",
+                        lambda *a, **k: SimpleNamespace(persona_id="acme/calm", version="1.0.0"))
+
+    class _Index:
+        def load(self):
+            return None
+
+        def installed_component_role_dirs(self):
+            return {"fin": tmp_path / "fin"}
+    monkeypatch.setattr(specialist_registry, "InstalledSpecialistIndex", _Index)
+    monkeypatch.setattr(role_artifact, "load_role_artifact", lambda d: object())
+    monkeypatch.setattr(role_slot, "materialize_role", lambda **k: object())
+    monkeypatch.setattr(role_slot, "_ha_model_options", lambda: {})
+    monkeypatch.setattr(agent_loader, "make_candidate_compile_validator",
+                        lambda role: (lambda *a, **k: None))
+
+    def apply(**kw):
+        calls.append(kw)
+        return SimpleNamespace(binding=SimpleNamespace(binding_digest="d" * 8))
+    monkeypatch.setattr(persona_install, "apply_persona_override", apply)
+    return calls
+
+
+def _persona_args(**extra):
+    return {"target_role_id": "specialist:fin", "persona_id": "acme/calm",
+            "persona_version": "1.0.0", **extra}
 
 
 def _record(monkeypatch, envelope=None) -> list:
@@ -42,14 +89,12 @@ def live_runtime(monkeypatch):
 
 
 async def test_a_committed_specialist_persona_apply_reloads_the_specialist(
-        reg, persona, monkeypatch, live_runtime):
+        persona, monkeypatch, live_runtime):
     """The commit of the override, then ONE `agent` reload of that specialist,
     after the plugin-tools lock is released, its envelope in the reply."""
     import tools as tools_mod
     calls = _record(monkeypatch)
-    a = await _open(reg)
-    out = _out(await tools_mod.persona_apply.handler(
-        _persona_args(acknowledged_conversations=[a.id])))
+    out = _out(await tools_mod.persona_apply.handler(_persona_args()))
     assert out.get("ok") is True, out
     assert len(persona) == 1
     assert calls == [("agent", "fin", False)]
@@ -57,22 +102,26 @@ async def test_a_committed_specialist_persona_apply_reloads_the_specialist(
 
 
 async def test_a_refused_specialist_persona_apply_reloads_nothing(
-        reg, persona, monkeypatch, live_runtime):
+        persona, monkeypatch, live_runtime):
+    """An apply the library refuses commits nothing, so nothing is reloaded."""
+    import persona_install
     import tools as tools_mod
     calls = _record(monkeypatch)
-    await _open(reg)
+
+    def refuse(**kw):
+        raise ValueError("the persona does not fit this role")
+    monkeypatch.setattr(persona_install, "apply_persona_override", refuse)
     out = _out(await tools_mod.persona_apply.handler(_persona_args()))
-    assert out.get("ok") is not True and len(persona) == 0
+    assert out.get("ok") is False and out.get("kind") == "incompatible", out
+    assert len(persona) == 0
     assert calls == []
 
 
-async def test_a_failed_persona_reload_is_reported(reg, persona, monkeypatch, live_runtime):
+async def test_a_failed_persona_reload_is_reported(persona, monkeypatch, live_runtime):
     import tools as tools_mod
     calls = _record(monkeypatch, {"status": "error", "kind": "load_error",
                                   "message": "boom"})
-    a = await _open(reg)
-    out = _out(await tools_mod.persona_apply.handler(
-        _persona_args(acknowledged_conversations=[a.id])))
+    out = _out(await tools_mod.persona_apply.handler(_persona_args()))
     assert out.get("ok") is True and len(calls) == 1
     assert out["reload"]["kind"] == "load_error"
     assert "not live" in out["warning"]

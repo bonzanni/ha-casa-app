@@ -1,12 +1,12 @@
 """No memory tool holds a turn on a locked store.
 
-Every connection a memory tool or the engager query opens — store reads,
-the index's catch-up, index reads, the correction mark — waits for a lock no
-longer than the turn-path bound (``memory.view.BUSY_TIMEOUT_S``). This pin
-holds the locks other connections can hold, in each journal mode the store
-can be in, and calls every memory tool and the engager query: each answers
-within a small bound, and a read it could not make is ``unavailable``, never
-an empty result. A connection added later without the bound fails here.
+Every connection a memory tool opens — store reads, the index's catch-up,
+index reads, the correction mark — waits for a lock no longer than the
+turn-path bound (``memory.view.BUSY_TIMEOUT_S``). This pin holds the locks
+other connections can hold, in each journal mode the store can be in, and
+calls every memory tool: each answers within a small bound, and a read it
+could not make is ``unavailable``, never an empty result. A connection added
+later without the bound fails here.
 """
 from __future__ import annotations
 
@@ -49,22 +49,6 @@ LOCKS = [
 ]
 
 
-async def _engager(question: str) -> dict:
-    from engagement_registry import EngagementRegistry
-    reg = EngagementRegistry(tombstone_path=_engager.tmp + "/e.json")
-    rec = await reg.create(
-        kind="specialist", role_or_type="finance", driver="in_casa",
-        task="t",
-        origin={"role": "assistant", "channel": "telegram", "chat_id": "1",
-                "_origin_route": "telegram", "_origin_clearance": "private"})
-    token = tools.engagement_var.set(rec)
-    try:
-        return json.loads((await tools.query_engager.handler(
-            {"question": question, "max_tokens": 100}))["content"][0]["text"])
-    finally:
-        tools.engagement_var.reset(token)
-
-
 def _calls(entry: str):
     async def call(name, args):
         res = await getattr(tools, name).handler(args)
@@ -76,7 +60,6 @@ def _calls(entry: str):
         ("open_memory", lambda: call("open_memory", {"ids": [entry]})),
         ("correct_memory",
          lambda: call("correct_memory", {"what": "the boiler"})),
-        ("query_engager", lambda: _engager("when is the boiler serviced?")),
     ]
 
 
@@ -97,11 +80,7 @@ async def test_every_memory_tool_answers_at_once_on_a_locked_store(
             == "delete"
         conn.close()
 
-    async def synth(question, context, max_tokens):
-        return "UNKNOWN"
-    monkeypatch.setattr(tools, "_synthesize_answer", synth)
     monkeypatch.setattr(tools, "_bus", None)
-    _engager.tmp = str(tmp_path)
     agent_mod.origin_var.set({
         "role": "assistant", "channel": "telegram", "chat_id": "4242",
         "_origin_route": "telegram", "_origin_clearance": "private",
@@ -173,11 +152,7 @@ async def _setup_spooled(tmp_path, monkeypatch):
     memory_search.ensure(store)
     _spooled_opening(store)
 
-    async def synth(question, context, max_tokens):
-        return "UNKNOWN"
-    monkeypatch.setattr(tools, "_synthesize_answer", synth)
     monkeypatch.setattr(tools, "_bus", None)
-    _engager.tmp = str(tmp_path)
     agent_mod.origin_var.set({
         "role": "assistant", "channel": "telegram", "chat_id": "4242",
         "_origin_route": "telegram", "_origin_clearance": "private",

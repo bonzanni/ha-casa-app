@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import json
 import types
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -28,7 +27,7 @@ import yaml
 from aiohttp import WSMsgType, web
 
 import tools as tools_mod
-from channels.tg_address import CASA, AddressError, RouteMissing, TgAddress
+from channels.tg_address import CASA, AddressError, RouteMissing
 from memory import capture, occurrence
 from two_endpoints import (
     CASA_BOT, FINANCE_BOT, OPERATOR, FakeEndpoint, build_two_endpoints,
@@ -36,9 +35,7 @@ from two_endpoints import (
 from telegram_channel_double import MemoryBotIdStore, make_transport
 
 # fixtures shared with the memory suites
-from test_memory_capture import (  # noqa: F401 — pytest fixtures
-    _engagement_client, _rows_when, captured_events, mem,
-)
+from test_memory_capture import captured_events, mem  # noqa: F401 — pytest fixtures
 from test_voice_context_sanitize import voice_app  # noqa: F401 — pytest fixture
 
 pytestmark = pytest.mark.asyncio
@@ -65,18 +62,12 @@ async def test_message_key_names_the_receiving_bot():
     assert key == occurrence.message_key("telegram", CASA_BOT, str(CHAT), "55")
     assert key != occurrence.message_key("telegram", FINANCE_BOT, CHAT, 55)
     assert key.startswith("provider:")
-    assert (occurrence.engagement_key("telegram", CASA_BOT, "e1", 55)
-            != occurrence.engagement_key("telegram", FINANCE_BOT, "e1", 55))
-    assert (occurrence.engagement_key("telegram", CASA_BOT, "e1", 55)
-            == occurrence.message_key("telegram", CASA_BOT, "engagement:e1", 55))
 
 
 @pytest.mark.parametrize("bot", [CASA, None, True, 0, -1, "111", 111.0])
 async def test_a_route_value_never_becomes_a_memory_key(bot):
     with pytest.raises(AddressError):
         occurrence.message_key("telegram", bot, CHAT, 55)
-    with pytest.raises(AddressError):
-        occurrence.engagement_key("telegram", bot, "e1", 55)
 
 
 def _operator_item(key: str, text: str) -> capture.Event:
@@ -97,41 +88,6 @@ async def test_equal_chat_and_message_on_two_bots_are_two_events(mem):
     assert sorted(r["text"] for r in rows) == ["to Ellen", "to Finance"]
 
 
-async def test_a_job_reply_is_keyed_by_the_bot_that_received_it(mem):
-    """Through a job reply: the endpoint hands ``submit_operator`` the
-    address it received the message at; the engagement's own route (here
-    ``CASA``, a turn born before Casa's bot was verified) is not used."""
-    from drivers.in_casa_driver import InCasaDriver
-    from engagement_registry import EngagementRecord
-    from turn_scripted_session import attach_session
-
-    drv = InCasaDriver()
-    rec = EngagementRecord(
-        id="f" * 32, kind="specialist", role_or_type="finance",
-        driver="in_casa", status="active", started_at=0.0,
-        last_user_turn_ts=0.0, completed_at=None,
-        sdk_session_id=None, task="t",
-        origin={"channel": "telegram", "_origin_route": "telegram",
-                "_origin_clearance": "private", "_tg_bot": CASA})
-    attach_session(drv, rec, _engagement_client())
-    try:
-        drv.submit_operator(rec, "on Ellen's bot",
-                            tg_message=TgAddress(CASA_BOT, CHAT, 55))
-        drv.submit_operator(rec, "on Finance's bot",
-                            tg_message=TgAddress(FINANCE_BOT, CHAT, 55))
-        rows = await _rows_when(mem, 6)
-    finally:
-        await drv.cancel(rec)
-    operator = {r["text"]: r["source_key"] for r in rows
-                if r["speaker_kind"] == "operator"}
-    assert operator == {
-        "on Ellen's bot": occurrence.engagement_key(
-            "telegram", CASA_BOT, rec.id, "55"),
-        "on Finance's bot": occurrence.engagement_key(
-            "telegram", FINANCE_BOT, rec.id, "55"),
-    }
-
-
 class _Endpoint:
     """What the job-reply capture reads off the receiving endpoint."""
 
@@ -143,34 +99,6 @@ class _Endpoint:
 
     def _user_id_is_operator(self, user_id) -> bool:
         return user_id == OPERATOR
-
-
-@pytest.fixture
-def no_memory_specialist(monkeypatch):
-    """``finance`` keeps no memory, so the replies to his job are captured by
-    the operator-words seam."""
-    monkeypatch.setattr(tools_mod, "_agent_role_map", {
-        "assistant": SimpleNamespace(kind="resident"),
-        "finance": SimpleNamespace(kind="specialist",
-                                   memory=SimpleNamespace(token_budget=0)),
-    })
-
-
-async def test_job_replies_on_two_bots_are_two_events(
-        mem, no_memory_specialist):
-    from delegated_memory import capture_job_reply
-
-    job = SimpleNamespace(kind="specialist", id="a" * 32, role_or_type="finance")
-    for bot in (CASA_BOT, FINANCE_BOT):
-        capture_job_reply(channel=_Endpoint(bot), engagement=job, user_id=OPERATOR,
-                          user_name="Op", message_id=9, resident="assistant",
-                          text=f"job on {bot}")
-    rows = await captured_events(mem)
-    keys = {r["text"]: r["source_key"] for r in rows}
-    assert keys == {
-        f"job on {b}": occurrence.engagement_key("telegram", b, job.id, "9")
-        for b in (CASA_BOT, FINANCE_BOT)
-    }
 
 
 # --- the chat notes' keys -----------------------------------------------------

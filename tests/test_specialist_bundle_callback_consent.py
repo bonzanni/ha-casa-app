@@ -166,9 +166,6 @@ def _world(monkeypatch, tmp_path, *, owned=("auth",), acked=("auth",)):
     async def nothing(*a, **k):
         return None
 
-    async def no_engagements(slug, *, reason, acknowledged=None):
-        return []
-
     monkeypatch.setattr(reload_mod, "dispatch", dispatch)
     monkeypatch.setattr(plugin_registry, "reload_snapshot", lambda *a, **k: None)
     monkeypatch.setattr(plugin_registry, "load_registry",
@@ -191,10 +188,6 @@ def _world(monkeypatch, tmp_path, *, owned=("auth",), acked=("auth",)):
     monkeypatch.setattr(tools_mod, "_own_chat_hook", nothing)
     monkeypatch.setattr(tools_mod, "_own_chat_disclosure", lambda role: None)
     monkeypatch.setattr(tools_mod, "_bound_persona", lambda slug: None)
-    monkeypatch.setattr(tools_mod, "_open_specialist_engagements",
-                        lambda slug: [])
-    monkeypatch.setattr(tools_mod, "close_specialist_engagements",
-                        no_engagements)
     monkeypatch.setattr(tools_mod, "_prune_bundle_receipt", lambda rid: None)
     monkeypatch.setattr(specialist_install, "reclaim_staging_tree",
                         lambda p: None)

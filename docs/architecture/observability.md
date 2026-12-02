@@ -17,18 +17,6 @@ metrics, of which there are none to speak of.
 **A correlation id threads a request across components**, bound into context so that log
 lines from the same work can be tied together.
 
-**An engagement turn has a cid of its own.** A job runs one long session, and every turn in
-it — the brief's, the one a reply or a continuation opens, the one after a nudge or a restart
-line — mints one as it opens: at the write that wakes an idle session, or at the first frame
-after a result. The session's reader binds it for that turn's frames. Its tool-callback lines
-run in the SDK's read task, whose context was captured once, when the client opened; that
-context holds a per-client holder each turn rewrites in place as it opens, so they carry the
-cid of the running turn. As the turn opens, one line under the new cid —
-`Engagement <id> turn cid=<cid> engaged_by=<cid|->` — ties it to the engagement and the turn
-that engaged it. Whatever started the job — a resident's turn, a scheduled trigger, Casa's own
-nudge or restart line — never lends a turn's lines its cid, or `-`; the lines it logs itself
-keep its context. Resident turns keep their own cid.
-
 **The emitted records are structured, and JSON is the default.** Output is one-line JSON
 unless `LOG_FORMAT=human` selects UTC human-readable text; structured extras are flattened
 into the record, and the access line carries method, path with query, status, duration and
@@ -99,13 +87,6 @@ redaction guarantee, and subprocess output never passes through it at all. Withi
 pipeline, redaction recognises patterns, registered exact values and credential-named
 keys — an unregistered, pattern-less secret under a benign key still passes.
 
-**INV-OBS-005**: Every in_casa engagement turn logs under a cid minted as the turn opens — the session reader's lines for that turn's frames, and its SDK read-task (tool-callback) lines while it is the session's running turn — and, as it opens, one INFO line under that cid ties it to the engagement id and the engaging cid.
-
-What it does not cover: a line from work that outlives its turn — a tool call the CLI
-abandoned, still finishing after the next turn started — carries whichever turn is running
-then; lines the job's delivery worker, its turn-end handler or its session-loss path log carry
-their own context.
-
 **INV-OBS-003**: The health endpoint returns a fixed success response without consulting any subsystem.
 
 What it does not cover: everything. It is a liveness signal for the process, not a readiness
@@ -154,12 +135,10 @@ it without changing what it means, and other things depend on the current behavi
 - `casa/rootfs/opt/casa/log_redact.py::redact`
 - `casa/rootfs/opt/casa/log_redact.py::redact_extras`
 - `casa/rootfs/opt/casa/casa_core.py::healthz`
-- `casa/rootfs/opt/casa/drivers/in_casa_driver.py::_EngagementTurn`
 
 **Tests**
 - `tests/test_log_redact.py`
 - `tests/test_log_cid.py`
-- `tests/test_job_turn_identity.py`
 
 **Related**
 - [`architecture/http-surface.md`](../architecture/http-surface.md)

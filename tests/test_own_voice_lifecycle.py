@@ -2376,13 +2376,10 @@ async def test_the_graceful_stop_cancels_pending_retries_before_the_channels_sto
         seen["retry_done_at_channel_stop"] = retry.done()
 
     monkeypatch.setattr(casa_core, "_drain_broker_before_channel_shutdown", drain)
-    monkeypatch.setattr(tools, "stop_engagement_launches", AsyncMock())
     monkeypatch.setattr(tools, "drain_delegation_settlements", AsyncMock())
     monkeypatch.setattr(casa_core, "_close_butler_ha_facade", AsyncMock())
-    engagement_registry = MagicMock(begin_launch_shutdown=MagicMock(return_value=0),
-                                    drain_launches=AsyncMock())
     await casa_core._shutdown_cleanup(
-        job_registry=MagicMock(close=AsyncMock()), engagement_registry=engagement_registry,
+        job_registry=MagicMock(close=AsyncMock()),
         scheduler=MagicMock(shutdown=MagicMock()), session_sweeper=MagicMock(stop=AsyncMock()),
         runtime=MagicMock(agents={}), ha_facade=None,
         bus=MagicMock(begin_shutdown=MagicMock(), agent_loop_tasks=MagicMock(return_value=[]),

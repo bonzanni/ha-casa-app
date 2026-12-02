@@ -30,8 +30,7 @@ mkdir -p "$CONFIG_DIR/agents" \
          "$CONFIG_DIR/specialists/.roles-overlay" \
          "$CONFIG_DIR/schema" \
          "$CONFIG_DIR/phone" \
-         "$DATA_DIR/sdk-sessions" \
-         "$DATA_DIR/engagements"
+         "$DATA_DIR/sdk-sessions"
 
 # Plugin media outbox (v0.73.0): a shared /data drop-box for producer plugins;
 # send_media claims files out of it. Private .claims/ holds in-flight claims.

@@ -65,12 +65,12 @@ unparsed fields. The draft id is matched as text, whichever form it arrives in, 
 drafts the channel is writing now. Every turn has a stop key of its own, a random token made
 with its scope (`TurnScope.stop_key`): the draft opened for the turn keeps that scope and the
 pool runs the turn under its key, so a Stop is for the turn whose draft was pressed, also when several
-turns share one correlation id (the reports of two jobs started from one request). The
+turns share one correlation id. The
 matched stream is ended and `sdk_client_pool.interrupt_turns` asks the pooled turn in flight
 under the draft's stop key to stop. Nothing is cancelled: the CLI ends the turn with the text written so
 far, the pool keeps the client warm and the turn's session is published as for any turn; the
 turn report carries `stopped`, and what was written is delivered as an ordinary message, with
-no confirmation line. An approval card, a background job or a browsing request the turn
+no confirmation line. An approval card or a browsing request the turn
 already started keeps running, each with its own way to end; a synchronous delegation in
 flight ends because the SDK cancels the parent's tool call and the delegation's own cancel
 path cancels the child. A message that still waits for its session, behind another turn of
