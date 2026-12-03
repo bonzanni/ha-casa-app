@@ -1689,6 +1689,8 @@ class Lifecycle:
                     agent["change"] = None
                 else:
                     change.update(old_bot=None, old_username="")
+            # The card becomes the deletion notice: no offer stands on it now.
+            agent["offered_at"] = None
             await self._edit(agent.get("offer_card"),
                              f"{self._label(role)}'s chat was deleted — ask "
                              f"{self._resident()} for a new one.")
