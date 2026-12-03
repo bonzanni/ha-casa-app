@@ -5,6 +5,7 @@ through the specialist builder like any delegate."""
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 import threading
 import time
@@ -127,6 +128,39 @@ def test_env_resolved_plugin_loads_normally(tmp_path, monkeypatch):
         assert opts.plugins == [{"type": "local", "path": str(art)}]
         assert "mcp__plugin_probe_probe" in opts.allowed_tools
         assert a.active_plugin_binding == {"probe": e["artifact_id"]}
+
+    asyncio.run(run())
+
+
+def test_a_secret_removed_later_withholds_the_plugin_from_the_next_session(
+        tmp_path, monkeypatch):
+    # The resident's resolution is cached once its snapshot publishes. A
+    # required variable the plugin-env reload then drops must still keep the
+    # plugin out of the next session built on the SAME agent: no plugin, no
+    # server grant, nothing for its server in the env.
+    import plugin_env_support as pes
+    store = tmp_path / "store"
+    e = entry("probe", ["resident:assistant"])
+    art = mk_artifact(store, "probe", e["artifact_id"],
+                      mcp_servers={"probe": {"env": {"K": f"${{{pes.SETTING}}}"}}})
+    reload_snapshot(registry_path=mk_registry(tmp_path, [e]), store_root=store)
+    pes.applied_at_start(monkeypatch, "resolved-value")
+    a = _make_agent(tmp_path, role="assistant")
+
+    async def run():
+        opts = await a._build_options(
+            channel="telegram", channel_key="k", resume_sid=None)
+        assert opts.plugins == [{"type": "local", "path": str(art)}]
+        assert "mcp__plugin_probe_probe" in opts.allowed_tools
+
+        await pes.reload_with(monkeypatch, None)
+        assert pes.SETTING not in os.environ
+
+        opts = await a._build_options(
+            channel="telegram", channel_key="k2", resume_sid=None)
+        assert opts.plugins == []
+        assert not any("probe" in t for t in opts.allowed_tools)
+        assert _plugin_env(opts) == {}
 
     asyncio.run(run())
 

@@ -4112,6 +4112,14 @@ class Agent:
         # tier:role assignment into immutable artifact paths. Resolved
         # off-loop + cached per instance (see _get_plugin_resolution).
         resolution = await self._get_plugin_resolution()
+        # INV-PLUG-008 again at each build, on a copy: a required variable the
+        # plugin-env reload dropped after the snapshot published withholds the
+        # plugin from this session too. The snapshot and its binding stay as
+        # published until the agent is reconstructed.
+        from plugin_grants import withhold_env_unresolved
+        resolution, _ = await asyncio.to_thread(
+            withhold_env_unresolved, resolution,
+            context=f"resident:{self.config.role} session build")
 
         # Authorization grants (A:§3.2): APPEND the fail-closed PreToolUse authz
         # matcher for this role's PROTECTED plugin tools, preserving the

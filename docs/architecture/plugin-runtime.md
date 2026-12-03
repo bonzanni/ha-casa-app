@@ -53,10 +53,12 @@ fields* — `command`, `args`, `url`, `headers` and `env`, the positions the CLI
 absent, empty, or still an `op://` reference (a failed secret resolution falls back to
 the raw value). The two manifest declarations that carve out of it are INV-PLUG-009 below.
 Enforced at three points: both session builders — the resident/specialist
-Agent's resolution and the delegated-specialist options builder, which a guest run's
+Agent, when its resolution publishes and again at each session build, and the
+delegated-specialist options builder, which a guest run's
 builder follows on its own resolution ([`guest-summons.md`](guest-summons.md)) — filter the resolved
-plugin set before anything derives from it, so SDK plugins, grants, the protected map and
-(for residents) the recorded binding all reflect what the session actually loads; the
+plugin set before anything derives from it, so SDK plugins, grants and the protected map
+reflect what the session actually loads, and (for residents) the recorded binding reflects
+it as of publication; the
 setup-episode worker holds a settled episode until the secrets resolve, because a
 trigger-consent round can settle while the installing run is still wiring them; and
 for a *resident* execution target the worker additionally holds until that agent's next
@@ -71,8 +73,8 @@ What it does not cover: a *malformed*
 declaration yields no requirements and passes this gate deliberately: the shared parser
 gives the CLI nothing to spawn a server from, so no placeholder-credential path exists,
 and malformed-ness is reported on the verification surface instead. The withhold decision
-is evaluated when an agent publishes its binding snapshot and refreshed by the reload
-seams, not continuously — and the check is admission control, not a fence: an environment
+is evaluated when an agent publishes its binding snapshot and at each session build, and
+refreshed by the reload seams, not continuously — and the check is admission control, not a fence: an environment
 mutation between an agent's check and its MCP process spawn can still produce a stale
 server, and a credential *rotation* leaves a warm session's already-spawned MCP process
 on the old value even though the binding passes the gate. Both heal through the reload
@@ -163,6 +165,8 @@ specialist session builds — excluded from the SDK plugin list, its server gran
 recorded binding, and surfaced as an `env_unresolved` resolution issue — and any pending
 setup obligation holds. Wiring the value and running the plugin-env reload makes the plugin
 loadable; the agents that should carry it still need their own reload to rebuild sessions.
+A value the plugin-env reload drops withholds the plugin from a resident's next session;
+that agent's recorded binding keeps naming the plugin until the agent's own reload.
 
 **A secret reference cannot be resolved during a plugin-environment reload.** The variable
 is left unset rather than holding its own reference, and the reload reports how many it
