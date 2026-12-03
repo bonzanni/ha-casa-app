@@ -1108,6 +1108,8 @@ def tree_matcher(
             if agent_id is not None:
                 reason = role_tree.worker_call_refusal(tool_name)
                 if reason is not None:
+                    _logger.info("helper_refused role=%s helper=%s tool=%s",
+                                 binding.identity.role, agent_id, tool_name)
                     return _deny(reason)
             if tool_name != "SendMessage":
                 return {}

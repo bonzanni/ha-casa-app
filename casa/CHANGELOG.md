@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.392.0] - 2026-12-03
+
+### Added
+
+- An agent's background helpers can run on a model of their own. By default a helper uses the same model as the agent that started it; a specialist or agent can name another one with `session.helper_model` in its configuration, for example a faster model for routine lookups.
+
+### Changed
+
+- A helper is no longer shown the Casa tools it is not allowed to use, so it does not lose time trying them.
+- Casa's log now records when a helper starts, when it ends and when it is refused a Casa tool, without any of the conversation's content.
+
 ## [0.391.6] - 2026-12-03
 
 ### Fixed

@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-08-07
+last_reviewed: 2026-12-03
 ---
 
 # Agent taxonomy and the registry
@@ -79,6 +79,12 @@ requests are each one long conversation ([`scratchpad.md`](scratchpad.md)); and
 `voice_handoff: true` says the specialist suits the voice concierge — nothing at runtime
 reads it, and only the install and upgrade recipes act on it
 ([`specialist-install-consent.md`](specialist-install-consent.md)).
+
+**Any role may name the model its helpers run on.** `session.helper_model`, in a resident's
+`runtime.yaml` or a specialist's `role.yaml`, takes a value a fixed `model` takes (`opus`,
+`sonnet`, `haiku`, `claude-sonnet-5`); both schemas refuse any other, so the load fails. It
+is loaded as a full model id (`config.resolve_model`) into `SessionConfig.helper_model`;
+absent, a main's helpers run on the main's own model ([`role-trees.md`](role-trees.md)).
 
 ## Contracts & invariants
 
