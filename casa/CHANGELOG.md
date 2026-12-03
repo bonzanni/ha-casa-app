@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.393.1] - 2026-12-03
+
+### Fixed
+
+- A plugin setting or secret that was changed is now used by an agent from its next message, in the same conversation, without restarting Casa. An agent that is in the middle of something, or still has helpers running, changes over at its first message after that work has finished.
+
 ## [0.393.0] - 2026-12-03
 
 ### Added

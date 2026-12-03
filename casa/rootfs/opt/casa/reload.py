@@ -1970,6 +1970,13 @@ async def reload_plugin_env(runtime: Any, *, role: str | None = None) -> list[st
 
     Resolves op:// references via secrets_resolver. Computes the diff
     against the last-applied key set and pops any that are now absent.
+
+    When that left a plugin variable with another value than before (set,
+    changed, dropped, or no longer resolved), the change is counted
+    (``plugin_env_conf.note_applied_change``) and the actions carry
+    ``plugin_env_changed``. A running session keeps the environment it
+    connected with; the count is what its client is compared with at its
+    next turn (``SdkClientPool.turn``).
     """
     global _PLUGIN_ENV_LAST_KEYS
     import plugin_env_conf
@@ -1988,7 +1995,13 @@ async def reload_plugin_env(runtime: Any, *, role: str | None = None) -> list[st
 
     new_keys: set[str] = set(entries.keys())
     actions: list[str] = []
+    plugin_vars = _PLUGIN_ENV_LAST_KEYS | new_keys
+    before = {var: os.environ.get(var) for var in plugin_vars}
 
+    # Every lookup first, then every write with no await in between: a reload
+    # cancelled or failing during a lookup has changed nothing, so a retry
+    # still sees the change and counts it.
+    values: dict[str, str | None] = {}
     unresolved = 0
     for var, raw in entries.items():
         try:
@@ -2014,10 +2027,15 @@ async def reload_plugin_env(runtime: Any, *, role: str | None = None) -> list[st
                 "plugin-env: %s op:// resolution failed: %s — leaving it "
                 "unset (a plugin requiring it is withheld; a defaulted "
                 "reference takes its default)", var, exc)
-            os.environ.pop(var, None)
+            values[var] = None
             unresolved += 1
             continue
-        os.environ[var] = resolved
+        values[var] = resolved
+    for var, value in values.items():
+        if value is None:
+            os.environ.pop(var, None)
+        else:
+            os.environ[var] = value
     actions.append(f"set_{len(entries) - unresolved}_vars")
     if unresolved:
         actions.append(f"unresolved_{unresolved}_vars")
@@ -2030,6 +2048,10 @@ async def reload_plugin_env(runtime: Any, *, role: str | None = None) -> list[st
         actions.append(f"dropped_{len(dropped)}_vars")
 
     _PLUGIN_ENV_LAST_KEYS = new_keys
+
+    if before != {var: os.environ.get(var) for var in plugin_vars}:
+        plugin_env_conf.note_applied_change()
+        actions.append("plugin_env_changed")
 
     # #423: the env just changed — a setup episode held pending on "waiting
     # for plugin secrets" can now dispatch. The wake is the dispatch-level

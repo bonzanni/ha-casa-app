@@ -117,7 +117,9 @@ external `op://` secret reference at startup — the Claude OAuth token, the Tel
 token and the webhook secret. Resolved values are cached for the
 process lifetime by the reference string; the plugin-environment reload scope invalidates
 that cache first, so rotating a referenced field takes effect on reload for plugin
-variables but requires a restart for the four startup options. Every successful reload
+variables but requires a restart for the four startup options. The reload rewrites Casa's
+own environment: an agent's session that is already running takes the new values at its
+next turn begun with no turn or helper running (INV-TURN-018 in [`sdk-client-pool.md`](sdk-client-pool.md)). Every successful reload
 dispatch — not just this scope — kicks the plugin setup-episode worker, because both the
 secrets landing (this scope) and any agent-reconstructing scope can make a setup episode
 held under INV-PLUG-008 dispatchable. The webhook secret is also

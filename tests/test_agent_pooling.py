@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import time
+from types import SimpleNamespace
 
 import pytest
 from claude_agent_sdk import (
@@ -23,6 +24,9 @@ from bus import BusMessage, MessageType
 from channels import ChannelManager
 from config import AgentConfig, CharacterConfig, MemoryConfig, ToolsConfig
 from mcp_registry import McpServerRegistry
+from plugin_env_support import applied_at_start, reload_with, seen_at_connect
+from plugin_fixtures import entry, mk_artifact, mk_registry
+from plugin_registry import reload_snapshot
 from session_registry import SessionRegistry, build_scoped_session_key
 from session_reg_helpers import RESIDENT_DIGEST, resident_prov, resident_role_id
 
@@ -782,3 +786,116 @@ async def test_process_error_clear_declines_after_same_sid_reregistration(
     assert factory.constructed == 2
     assert factory.clients[1].options.resume == "sid-stable"
     assert registry.get(channel_key)["sdk_session_id"] == "sid-stable"
+
+
+# --------------------------------------------------------------------------
+# A plugin setting changed by a plugin_env reload
+# --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def recording_clients(monkeypatch):
+    """Every client the pool builds, each holding the plugin setting it
+    connected with."""
+    clients: list = []
+    client_class = seen_at_connect(ScriptedClient)
+
+    def make(options):
+        clients.append(client_class(options))
+        return clients[-1]
+    monkeypatch.setattr("sdk_client_pool._default_make_client", make)
+    return clients
+
+
+async def test_a_changed_plugin_setting_reaches_the_next_turn_of_the_same_conversation(
+        agent_fixture, recording_clients, monkeypatch):
+    """A session's process keeps the environment it was started with. After a
+    plugin_env reload that changed a value, the next turn runs on a new client
+    that resumes the conversation; a reload that changes nothing replaces
+    nothing, and neither does any later turn."""
+    agent, send_turn = agent_fixture
+    clients = recording_clients
+    applied_at_start(monkeypatch, "old")
+
+    await send_turn("hello")
+    await reload_with(monkeypatch, "new")
+    reply = await send_turn("again")
+
+    assert len(clients) == 2
+    first, second = clients
+    assert (first.setting, second.setting) == ("old", "new")
+    assert first.disconnected and not second.disconnected
+    # the same conversation: the new client resumes what the first one began
+    assert (first.options.resume, second.options.resume) == (None, "sid-scripted")
+    assert reply.content.endswith("again") and second.queries[-1].endswith("again")
+
+    await send_turn("and again")
+    await reload_with(monkeypatch, "new")
+    await send_turn("once more")
+    assert len(clients) == 2 and not second.disconnected
+
+
+async def test_verify_marks_an_agent_whose_session_runs_on_the_previous_settings(
+        agent_fixture, monkeypatch, tmp_path, request):
+    """Between the reload and the session's next turn, verify_plugin_state
+    says the agent still runs on the previous settings, also while a turn
+    that began before the reload is still running; the row is graded as
+    before."""
+    import agent as agent_mod
+    import plugin_env_conf
+    import system_requirements.manifest as sysreq
+    from tools import _tool_verify_plugin_state
+    agent, send_turn = agent_fixture
+    monkeypatch.setattr(sysreq, "MANIFEST_PATH", tmp_path / "sysreq.yaml")
+    monkeypatch.setattr(plugin_env_conf, "PLUGIN_ENV_CONF_PATH", tmp_path / "plugin-env.conf")
+    plugin = entry("probe", ["resident:assistant"])
+    mk_artifact(tmp_path / "store", "probe", plugin["artifact_id"])
+    empty = tmp_path / "no-plugins"
+    empty.mkdir()
+    reload_snapshot(registry_path=mk_registry(tmp_path, [plugin]),
+                    store_root=tmp_path / "store")
+    request.addfinalizer(lambda: reload_snapshot(
+        registry_path=mk_registry(empty, []), store_root=tmp_path / "store"))
+    monkeypatch.setattr(agent_mod, "active_runtime",
+                        SimpleNamespace(agents={"assistant": agent}), raising=False)
+    applied_at_start(monkeypatch, "old")
+
+    def row() -> dict:
+        [target] = _tool_verify_plugin_state(
+            plugin_name="probe", _registry_path=tmp_path / "registry.json",
+            _store_root=tmp_path / "store")["targets"]
+        assert (target["state"], target["ready"]) == ("active", True)
+        return target
+
+    in_turn, release = asyncio.Event(), asyncio.Event()
+
+    class HeldClient(ScriptedClient):
+        async def receive_response(self):
+            if "hold" in (self.queries[-1] if self.queries else ""):
+                in_turn.set()
+                await release.wait()
+            async for message in super().receive_response():
+                yield message
+    clients: list = []
+    client_class = seen_at_connect(HeldClient)
+
+    def make(options):
+        clients.append(client_class(options))
+        return clients[-1]
+    monkeypatch.setattr("sdk_client_pool._default_make_client", make)
+
+    await send_turn("hello")
+    assert "previous_settings_in_use" not in row()
+    held = asyncio.create_task(send_turn("hold this turn"))
+    try:
+        await asyncio.wait_for(in_turn.wait(), 5)
+        await reload_with(monkeypatch, "new")
+        assert row().get("previous_settings_in_use") is True
+    finally:
+        release.set()
+        await held
+    assert len(clients) == 1
+    assert row().get("previous_settings_in_use") is True
+    await send_turn("again")
+    assert len(clients) == 2
+    assert "previous_settings_in_use" not in row()
