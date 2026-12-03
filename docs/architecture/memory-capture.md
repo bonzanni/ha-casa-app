@@ -104,6 +104,11 @@ the run's evidence is read, and a blank request beside a withheld answer capture
 **A specialist's own conversation is captured as the specialist's.** The conversation turn's
 capture (`_TurnCapture`) labels the agent's messages with its own kind: `resident` for a
 resident, `specialist` for a specialist talking in its own chat ([`own-voice.md`](own-voice.md)).
+That conversation is the operator's own, so both sides of it are captured whatever the
+specialist's memory budget, except an operator message that opens with Casa's notice header
+naming a role that writes no memory (INV-MEM-032); the specialist's words come back from the read tools marked as a
+specialist's ([`memory-tools.md`](memory-tools.md)), and the writer files them only as its
+report ([`memory-writer.md`](memory-writer.md)).
 
 ## Contracts & invariants
 
@@ -158,15 +163,17 @@ answer only while that answer is owed to its creator, and drops it on delivery
 (INV-JOB-015). One rule, two purposes — memory keeps what happened, the row keeps what has
 not yet been said.
 
-**INV-MEM-032**: No row of the memory store's `events` holds output authored by a specialist that writes no memory — a loaded specialist whose `memory.token_budget` is 0, or a role no longer loaded — whether it would arrive as its delegated answer, Casa's notice carrying it, or a relay task it wrote; the resident's own words relaying it are captured.
+**INV-MEM-032**: No row of the memory store's `events` holds output authored by a specialist that writes no memory when it arrives as its delegated answer, Casa's notice carrying it, a relay task it wrote, or a post Casa records only by its line (INV-MEM-040) — for its delegated answer, a run whose own configuration has a `memory.token_budget` of 0; for the notice and the post, a loaded specialist whose budget is 0 or a role no longer loaded; the resident's own words relaying it are captured, and so is the specialist's own conversation with the operator in its own chat, both sides, whatever its budget, except an operator message that opens with Casa's notice header naming such a role.
 
-The switch is the specialist's own declaration: a role that reads no memory writes none,
-and a role Casa no longer has loaded — whose switch it cannot read — writes none either
-(`delegated_memory.role_writes_memory`). It is read at the capture seams through
-`memory.eligibility.admit`, with `delegated_memory.notice_from_excluded_role` for Casa's
-notice header: the opening of a resident turn that is Casa's notice naming such
-a role is not captured, while the resident's reply in that turn is; a delegated run of such
-a role captures neither side; a request is captured only with the chain's resident shape.
+The switch is the specialist's own declaration: a role that reads no memory writes none.
+A delegated run reads it from the run's own configuration, fixed when the run started, so
+neither side of a run of such a role is captured. Casa's notice and the post read the role
+as loaded now, and a role Casa no longer has loaded — whose switch it cannot read — writes
+none either (`delegated_memory.role_writes_memory`). The switch is read at the capture seams
+through `memory.eligibility.admit`, with `delegated_memory.notice_from_excluded_role` for
+Casa's notice header: the opening of a turn that begins with Casa's notice naming such a
+role is not captured — whoever sent it, the operator included — while the reply in that
+turn is; a request is captured only with the chain's resident shape.
 A delegated run's task is captured only as a resident's own words:
 a run whose requester is not a specialist (`plugin_bindings.requester_kind` of its chain
 is `operator_resident` — a task handed on by a specialist is that specialist's writing,
@@ -174,7 +181,8 @@ also when the chain started in its own chat) on a turn Casa did not compose
 (`synthetic != "continuation"`).
 
 What it does not cover: what the resident chooses to say about the result, which is the
-resident's; Casa's own body-free line that such a specialist posted (INV-MEM-040); a specialist that writes memory quoting the excluded specialist's answer in its
+resident's; Casa's own body-free line that such a specialist posted (INV-MEM-040); a turn of
+the specialist's own chat, whose capture (`_TurnCapture`) reads no budget; a specialist that writes memory quoting the excluded specialist's answer in its
 own reply, which is that specialist's own output; and a Casa whose tools were never
 initialised (an empty role map), where nothing is gated. It is the capture half of the rule; what reads the store later (ledgers, search, export, restore) is held to it by
 the mechanisms that read.

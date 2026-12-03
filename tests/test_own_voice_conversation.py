@@ -15,6 +15,7 @@ Two bots over one transport (``two_endpoints``): 111 is Casa's (Ellen,
 """
 from __future__ import annotations
 
+import json
 import logging
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -304,6 +305,49 @@ async def test_what_the_agent_writes_is_captured_as_the_specialists(world, mem):
     rows = [(e["speaker_kind"], e["role"], e["text"]) for e in events(mem)]
     assert rows == [("operator", "finance", "how much on groceries?"),
                     ("specialist", "finance", "noted")]
+
+
+async def test_a_specialist_that_keeps_no_memory_keeps_its_own_chat(
+        world, mem, monkeypatch):  # noqa: F811
+    """#1728: the operator's own conversation with a specialist, in its own
+    chat, is captured both sides also when that specialist's memory budget is
+    0; read back by the resident, through ``browse_memory_day`` and
+    ``search_memory``, the specialist's words are marked as a specialist's,
+    and the operator's are his."""
+    alex = _specialist(budget=0)
+    assert alex.memory.token_budget == 0
+    monkeypatch.setattr(tools_mod, "_agent_role_map",
+                        {"finance": alex, "assistant": _resident()},
+                        raising=False)
+    _Client.reply = "groceries came to 412 euro"
+    await world.alex._process(_dm("how much on groceries?"))
+    rows = [(e["speaker_kind"], e["role"], e["text"]) for e in events(mem)]
+    assert rows == [("operator", "finance", "how much on groceries?"),
+                    ("specialist", "finance", "groceries came to 412 euro")]
+
+    def said(line):
+        return line.split(" ", 1)[1]
+
+    agent_mod.origin_var.set({
+        "role": "assistant", "channel": "telegram", "chat_id": OPERATOR,
+        "_origin_route": "telegram", "_origin_clearance": "private"})
+    day = json.loads((await tools_mod.browse_memory_day.handler(
+        {"date": "today"}))["content"][0]["text"])
+    assert [said(line) for line in day["text"].splitlines()[1:]] == [
+        "operator: how much on groceries?",
+        "Alex (specialist): groceries came to 412 euro"]
+
+    found = json.loads((await tools_mod.search_memory.handler(
+        {"query": "groceries"}))["content"][0]["text"])
+    hits = {h["text"]: h for h in found["hits"]}
+    asked, answer = hits["how much on groceries?"], hits[
+        "groceries came to 412 euro"]
+    assert (asked["speaker"], answer["speaker"]) == (
+        "operator", "Alex (specialist)")
+    assert [said(line) for line in asked["after"]] == [
+        "Alex (specialist): groceries came to 412 euro"]
+    assert [said(line) for line in answer["before"]] == [
+        "operator: how much on groceries?"]
 
 
 # --- notes and results -----------------------------------------------------------------------

@@ -36,10 +36,12 @@ never moves because of an event the reader cannot read. `open_memory` reads only
 the reader's clearance is served (the highest maintained ledger at or below it): an id of
 another ledger gets exactly the answer an id that exists nowhere gets, `unknown`.
 
-**Which specialist's output is kept is decided when it is captured.** Output a specialist
-produces while it writes no memory is never stored (INV-MEM-032), so no tool can return it;
-what it said while it was a memory-writing specialist was stored then, and stays readable
-until a wipe.
+**Which specialist's output is kept is decided when it is captured.** A delegated answer, a
+relay task or a post of a specialist that writes no memory is never stored (INV-MEM-032), so
+no tool can return it; what it said while it was a memory-writing specialist was stored then,
+and stays readable until a wipe. Its own conversation with the operator in its own chat is
+stored whatever its budget, except an operator message that opens with Casa's notice header
+naming a role that writes no memory, so the tools can return it.
 
 **The search index is derived, and only ranks.** `search.db` sits beside the store. It holds
 one FTS5 table with each event's text under its `seq`, its frozen local day, and the highest
@@ -55,11 +57,30 @@ show text the store does not hold. The query is split into its words mechanicall
 event matching any of them ranks by BM25.
 
 **A hit carries what is needed to place it.** Its date, weekday, time and speaker — the
-reader's own earlier words read as `you` — its text (cut past a length, with a pointer to
+reader's own earlier words read as `you`, a specialist's as `<name> (specialist)` — its text (cut past a length, with a pointer to
 the day's browse), whether Casa's schedule fired the turn, and up to two readable lines on
 either side from the same conversation that day. A page holds five hits; a page with more
 behind it says so. A browse page holds about 10 000 characters, each event whole, each page
 headed by its day.
+
+**A specialist's words read as a specialist's.** One renderer (`memory.browse.speaker`) names
+the speaker of a hit, of the lines around it and of each line of a browse: the operator by his
+name, the reader's own words as `you`, another resident by its role, Casa as `Casa`, and a
+specialist as its accepted display name with the mark `(specialist)`
+(`tools._display_name_for_role`), else its accepted role id with the mark, else plain
+`specialist`. A name is accepted (`memory.browse._label`, for a person's stored name, a
+display name, a role or speaker id alike) only when NFKC leaves it unchanged, it holds a
+letter or digit and nothing but letters, marks, digits, symbols such as emoji, spaces and
+the marks `'` `’` `-` `.` `_` — no modifier letter, variation selector or blank filler — and it
+is not, spaces collapsed, one of Casa's own words for a speaker — nor, for a person, a
+resident's role. Otherwise the label is the kind's own word: `operator`,
+`resident`, `specialist`, `someone else`. So a label never holds the entry delimiter, and
+only Casa marks a line `(specialist)`. The note on every successful search and
+browse result, including an empty one, says that lines from a specialist are its reports, not
+verified facts. In a browse line and a
+hit's context line (`memory.browse.line`) each further line of an event's text starts with
+`  | `, so no line inside an event reads as an entry of its own; a hit's own `text` keeps its
+newlines as stored and is clipped when long.
 
 **Days are the operator's.** `from` and `to` on a search, and `date` and `to_date` on a
 browse, take a day or a named period — today, yesterday, this or last week (weeks start on
