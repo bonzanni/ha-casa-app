@@ -1054,9 +1054,11 @@ class Broker:
     async def save_attempt(self, run_id, site_id, capture_id, title):
         """S5-6, after a ``signed_in`` verdict: the attempt's credential, written by the rules
         of design §5.3 step 4 — a new item when none is linked (marked ``unverified``); a
-        linked item only when its own password was rejected in this run or it is still
-        ``unverified``; nothing when the values are equal. The capture ends either way: with a
-        failed save's warning when the linked item cannot be read."""
+        linked item only when its password was rejected in this run or it is still
+        ``unverified``; nothing when the values are equal. An attempt with a password that is
+        saved, or equal to the item, ends the rejection on every site linked to the item
+        (#1717). The capture ends either way: with a failed save's warning when the linked
+        item cannot be read."""
         capture = self._capture(run_id, site_id, capture_id)
         a = capture.attempt
         if (not capture.judging or a is None or a['failed'] or a['typed_after']
@@ -1070,6 +1072,7 @@ class Broker:
                   **({'username': a['username']} if a['username'] else {})}
         if not chosen:
             raise BrokerError('refused')
+        reply = None
         try:
             if item_id is not None:
                 try:
@@ -1082,14 +1085,24 @@ class Broker:
                 current = {f.id: f.value for f in item.fields
                            if f.id in ('username', 'password') and not f.section_id}
                 if all(current.get(role) == value for role, value in chosen.items()):
-                    return {'saved': False, 'reason': 'equal', 'item_id': item_id}
-                rejected = site.get('rejected') or {}
-                if not (site.get('unverified') or rejected == {'run_id': run_id,
-                                                               'item_id': item_id}):
-                    return {'saved': False, 'reason': 'item_kept', 'item_id': item_id}
-            reply = await self._save(capture_id, capture, chosen, 'auto:' + capture_id, 'live',
-                                     title=title)
-            return {k: reply[k] for k in ('saved', 'item_id', 'reason') if k in reply}
+                    reply = {'saved': False, 'reason': 'equal', 'item_id': item_id}
+                else:
+                    rejected = site.get('rejected') or {}
+                    if not (site.get('unverified') or rejected == {'run_id': run_id,
+                                                                   'item_id': item_id}):
+                        return {'saved': False, 'reason': 'item_kept', 'item_id': item_id}
+            if reply is None:
+                saved = await self._save(capture_id, capture, chosen, 'auto:' + capture_id,
+                                         'live', title=title)
+                reply = {k: saved[k] for k in ('saved', 'item_id', 'reason') if k in saved}
+            if (item_id is not None and 'password' in chosen
+                    and (reply['saved'] or reply.get('reason') == 'equal')):
+                # The password the site rejected is replaced, or was just judged to work: the
+                # right to correct it is spent on every site using this login. A sign-in with
+                # no password, or a write that failed, leaves the mark.
+                if self._spend_marks(item_id, ('rejected',)):
+                    self._persist_registry()
+            return reply
         finally:
             self._drop_capture(capture_id, declined=True)
 
@@ -1128,13 +1141,18 @@ class Broker:
         made about what the login held before, so they go, on every site linked to it: what
         a live view sends afterwards is not saved over what the person typed, unless a site
         refuses that in its turn."""
-        marked = [site for site in self._registry.values()
-                  if site['item_id'] == item_id and ('unverified' in site or 'rejected' in site)]
-        for site in marked:
-            site.pop('unverified', None)
-            site.pop('rejected', None)
-        if marked:
+        if self._spend_marks(item_id, ('unverified', 'rejected')):
             self._persist_registry()
+
+    def _spend_marks(self, item_id, marks):
+        """Drop ``marks`` from every site linked to ``item_id`` in the store in use; whether
+        any was there. Not written to the file here."""
+        marked = [site for site in self._registry.values()
+                  if site['item_id'] == item_id and any(mark in site for mark in marks)]
+        for site in marked:
+            for mark in marks:
+                site.pop(mark, None)
+        return bool(marked)
 
     def login_deleted(self, item_id):
         """A person deleted this login on the page. Every site linked to it is left as Forget

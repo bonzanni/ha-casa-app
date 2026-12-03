@@ -156,8 +156,11 @@ signed in, and the broker's automatic save writes what was typed
 (`broker/main.py::Broker.save_attempt`, [`casa-browser-signin.md`](casa-browser-signin.md)).
 A site with no linked login gets a new one, titled with the site's name and marked
 `unverified` until an automatic sign-in with it works. A linked login is replaced only when
-its own password was rejected in that run or it is still `unverified`; otherwise it is kept
-(`item_kept`), and values equal to the stored ones write nothing. The next sign-in uses it.
+its password was rejected in that run, or it is still `unverified`; otherwise it is kept
+(`item_kept`), and values equal to the stored ones write nothing. After a rejection, the first
+live-view sign-in that includes a password and is saved, or already matches the login, ends the
+rejection on every site that uses the login; one without a password (an emailed code), or one
+whose write failed, does not. The next sign-in uses it.
 **On the Saved logins page**, below, a person adds one. The site form has no box for a login's
 id in this mode, and the form ignores a `vault_item_id` posted to it. No passkey is kept.
 

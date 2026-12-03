@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.23] - 2026-12-03
+
+### Fixed
+
+- When a site rejected a saved login and you signed in yourself with a password in the live view, a later live-view sign-in in the same browsing session, on that site or another using the same login, no longer overwrites the login that sign-in saved. Without 1Password the overwritten login was lost; now it is replaced again only if a site rejects it in its turn (or, for a login first saved from the live view, until an automatic sign-in with it has worked).
+
 ## [0.1.22] - 2026-11-30
 
 ### Changed
