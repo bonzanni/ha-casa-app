@@ -16,10 +16,6 @@
   kind: meta
   summary: Manifest shard — architecture documents A-D.
 
-- doc: manifest.d/architecture-retired.yaml
-  kind: meta
-  summary: Manifest shard — retired documents left as stubs until a docs-only change deletes them.
-
 - doc: manifest.d/architecture-memory.yaml
   kind: meta
   summary: Manifest shard — the architecture documents about memory, except export and restore (split from memory-through-O at the 40 KB index ceiling).

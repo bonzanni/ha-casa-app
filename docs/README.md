@@ -73,24 +73,6 @@ which is keyed on what you are about to do rather than on subsystem names.
 | installing or removing a persona, where a persona ref may resolve, persona install consent or its revocation, applying a persona override, or the persona sweep | [`architecture/persona-lifecycle.md`](architecture/persona-lifecycle.md) |
 | job persistence, restart recovery, or what a stop does to a delegation | [`architecture/jobs-and-delivery.md`](architecture/jobs-and-delivery.md) |
 | logging, correlation ids, redaction, or a health surface | [`architecture/observability.md`](architecture/observability.md) |
-| nothing; this retired document is deleted in a docs-only change | [`architecture/background-jobs.md`](architecture/background-jobs.md) |
-| nothing; this retired document is deleted in a docs-only change | [`architecture/background-job-session.md`](architecture/background-job-session.md) |
-| nothing; this retired document is deleted in a docs-only change | [`architecture/background-job-direct-chat.md`](architecture/background-job-direct-chat.md) |
-| nothing; this retired document is deleted in a docs-only change | [`architecture/background-job-message-journal.md`](architecture/background-job-message-journal.md) |
-| nothing; this retired document is deleted in a docs-only change | [`architecture/background-job-occupancy.md`](architecture/background-job-occupancy.md) |
-| nothing; this retired document is deleted in a docs-only change | [`architecture/background-job-quiet-runs.md`](architecture/background-job-quiet-runs.md) |
-| nothing; this retired document is deleted in a docs-only change | [`architecture/job-triggers.md`](architecture/job-triggers.md) |
-| nothing; this retired document is deleted in a docs-only change | [`architecture/specialist-job-start.md`](architecture/specialist-job-start.md) |
-| nothing; this retired document is deleted in a docs-only change | [`architecture/engagements.md`](architecture/engagements.md) |
-| nothing; this retired document is deleted in a docs-only change | [`architecture/engagement-completion-gate.md`](architecture/engagement-completion-gate.md) |
-| nothing; this retired document is deleted in a docs-only change | [`architecture/engagement-failure-and-restart.md`](architecture/engagement-failure-and-restart.md) |
-| nothing; this retired document is deleted in a docs-only change | [`architecture/engagement-finalization.md`](architecture/engagement-finalization.md) |
-| nothing; this retired document is deleted in a docs-only change | [`architecture/engagement-inbound-disclosure.md`](architecture/engagement-inbound-disclosure.md) |
-| nothing; this retired document is deleted in a docs-only change | [`architecture/engagement-launch-detach.md`](architecture/engagement-launch-detach.md) |
-| nothing; this retired document is deleted in a docs-only change | [`architecture/engagement-terminal-telling.md`](architecture/engagement-terminal-telling.md) |
-| nothing; this retired document is deleted in a docs-only change | [`architecture/engagement-transcript-reaping.md`](architecture/engagement-transcript-reaping.md) |
-| nothing; this retired document is deleted in a docs-only change | [`architecture/engagement-turn-admission.md`](architecture/engagement-turn-admission.md) |
-| nothing; this retired document is deleted in a docs-only change | [`architecture/specialist-open-conversations.md`](architecture/specialist-open-conversations.md) |
 | personas, bindings, prompt composition, the per-surface admission ceilings, or the binding digest | [`architecture/personality.md`](architecture/personality.md) |
 | plugin environment resolution or withholding, the plugin env conf file, or the plugin media outbox | [`architecture/plugin-runtime.md`](architecture/plugin-runtime.md) |
 | plugin installation, artifact identity, or protected-tool declarations | [`architecture/plugins.md`](architecture/plugins.md) |
