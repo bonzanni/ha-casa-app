@@ -1562,14 +1562,6 @@ class Agent:
         self._unsub_reset = session_registry.add_reset_listener(
             lambda key: self._pool.close_key(key, reset=True),
         )
-        # A specialist's conversation keeps its pad under its session key for
-        # as long as its session lives; an explicit reset (``/new``) ends the
-        # session, and the pad goes with it. Only keys this agent opened a pad
-        # for are touched.
-        self._pad_keys: set[str] = set()
-        self._unsub_pad_reset = (
-            session_registry.add_reset_listener(self._release_pad)
-            if self._runs_specialist_session else (lambda: None))
 
         # Layer-5 capability boot log: one INFO line per Agent construction
         # (boot AND reload — reload._construct_agent builds a fresh Agent), so
@@ -4649,7 +4641,8 @@ class Agent:
         return None
 
     def _as_main(
-        self, options: ClaudeAgentOptions, main: MainIdentity,
+        self, options: ClaudeAgentOptions, main: MainIdentity, *,
+        pad_callers: Any = None,
     ) -> ClaudeAgentOptions:
         """*options* with what only a main's session carries: its name, by
         which another main addresses it, and the echo of each message Casa
@@ -4660,12 +4653,20 @@ class Agent:
         names or else the main's, at the effort Casa passes for that model,
         on the role's own prompt as a run for another agent's task
         gets it and the helper's rules (``role_tree.worker_prompt``), with the
-        memory reads it can call (``role_tree.worker_callable_tools``): no
+        tools of Casa's it can call, its memory reads and its own pad
+        (``role_tree.worker_callable_tools``): no
         memory view, nothing of the chat, nothing only the main is told; and
         the hook that checks whom the session writes to and what
         a helper calls; and the hook that, after a compaction, tells the
         session which of its helpers are still running; and the long-session
         compaction window every main is started with.
+
+        *pad_callers* is the table the pad of *options* was attached with
+        (``scratchpad.PadCallers``): the hook records in it who makes each
+        call to the pad and the pad's handler reads it, so the main and each
+        helper work on a pad of their own. A pad attached without one works
+        on one key whoever calls, so options that carry such a pad are
+        refused.
 
         Last of all, every hook of the session is wrapped so that a helper's
         call runs under the helper's own record (``role_tree.wrap_hooks``):
@@ -4675,11 +4676,17 @@ class Agent:
         from claude_runtime import long_session_env
         from hooks import main_compaction_matcher, tree_matcher
 
+        servers = options.mcp_servers if isinstance(options.mcp_servers, dict) else {}
+        if scratchpad.SERVER in servers and pad_callers is None:
+            # A helper may call the pad: one that cannot tell its callers
+            # apart would hand every helper the main's notes.
+            raise RuntimeError("a main's pad must know who calls it")
         hooks = dict(options.hooks or {})
         hooks["PreToolUse"] = [
             *hooks.get("PreToolUse", []),
             tree_matcher(_live_role_map,
-                         functools.partial(_wake_colleague, main.role)),
+                         functools.partial(_wake_colleague, main.role),
+                         pad_callers=pad_callers),
         ]
         hooks["SessionStart"] = [*hooks.get("SessionStart", []),
                                  main_compaction_matcher()]
@@ -4691,18 +4698,17 @@ class Agent:
         # A helper is not offered those it would be refused.
         offered = [f"mcp__casa-framework__{t.name}" for t in
                    tools_mod.select_casa_tools(frozenset(options.allowed_tools))]
-        if scratchpad.SERVER in (options.mcp_servers or {}):
+        if scratchpad.SERVER in servers:
             offered.append(scratchpad.GRANT)
         _kept, hidden = role_tree.worker_casa_tools(offered)
-        # The helper is told the memory reads it can call: those it is offered
-        # and kept, less what the session denies, when the framework server
-        # is attached.
-        servers = options.mcp_servers if isinstance(options.mcp_servers, dict) else {}
+        # The helper is told the tools of Casa's it can call: those it is
+        # offered and kept, less what the session denies; the memory reads
+        # when the framework server is attached, the pad when the pad is.
         casa_tools = tuple(
             name for name in role_tree.worker_callable_tools(
                 offered, options.disallowed_tools or ())
-            if name.startswith("mcp__casa-framework__")
-        ) if "casa-framework" in servers else ()
+            if name == scratchpad.GRANT
+            or (name.startswith("mcp__casa-framework__") and "casa-framework" in servers))
         return dataclasses.replace(
             options,
             hooks=hooks,
@@ -4792,14 +4798,19 @@ class Agent:
         )
 
         extras = _session_extras_var.get()
+        pad_callers = None
         if extras is not None:
             if resume_sid is None:
                 specialist_session.release_pad(channel_key)
-            options = extras.apply(options)
-            if extras.pad is not None:
-                self._pad_keys.add(channel_key)
+            if main is not None and extras.pad is not None:
+                # One table for this build, so for this one client: its tree
+                # hook records who makes each call to the pad and the pad's
+                # handler reads it. A client built again gets its own.
+                import scratchpad
+                pad_callers = scratchpad.PadCallers()
+            options = extras.apply(options, callers=pad_callers)
         if main is not None:
-            options = self._as_main(options, main)
+            options = self._as_main(options, main, pad_callers=pad_callers)
         return sdk_logging.with_stderr_callback(options, engagement_id=None)
 
     def _make_on_message(
@@ -5179,11 +5190,10 @@ class Agent:
     async def aclose(self) -> None:
         """Release pooled SDK clients + reset hook. Safe to call twice; called
         by reload (old instance) and casa_core shutdown."""
-        for name in ("_unsub_reset", "_unsub_pad_reset"):
-            try:
-                getattr(self, name, lambda: None)()
-            except Exception:  # noqa: BLE001
-                pass
+        try:
+            getattr(self, "_unsub_reset", lambda: None)()
+        except Exception:  # noqa: BLE001
+            pass
         await self._pool.aclose()
 
     @property
@@ -5194,15 +5204,6 @@ class Agent:
         with the specialist's own surface — its options from the specialist
         builder, its session extras — never the resident's."""
         return getattr(self.config, "kind", "") == "specialist"
-
-    async def _release_pad(self, channel_key: str) -> None:
-        """Reset listener: the session of *channel_key* ended, so its pad goes
-        (unless a binding can still resume it)."""
-        if channel_key not in self._pad_keys:
-            return
-        self._pad_keys.discard(channel_key)
-        import specialist_session
-        specialist_session.release_pad(channel_key)
 
     async def _maybe_prepend_health_notice(
         self, text: str,

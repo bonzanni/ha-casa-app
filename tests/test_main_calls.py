@@ -854,8 +854,12 @@ async def test_a_message_with_no_name_to_go_to_is_refused(options_home, tool_inp
     assert wake.asked == []
 
 
-@pytest.mark.parametrize("tool", sorted(role_tree.WORKER_CASA_TOOLS))
-async def test_a_helper_may_read_memory(tool):
+@pytest.mark.parametrize("tool", [
+    "mcp__casa-framework__search_memory", "mcp__casa-framework__browse_memory_day",
+    "mcp__casa-framework__open_memory", "mcp__casa-pad__scratchpad",
+])
+async def test_a_helper_may_read_memory_and_call_the_pad(tool):
+    assert tool in role_tree.WORKER_CASA_TOOLS and len(role_tree.WORKER_CASA_TOOLS) == 4
     hook = _tree_hook(_Wake())
     with _reading_finance_main():
         assert _reason(await hook(_call(tool, by=W1, tool_input={"query": "rent"}),
@@ -865,6 +869,7 @@ async def test_a_helper_may_read_memory(tool):
 @pytest.mark.parametrize("tool", [
     "mcp__casa-framework__correct_memory", "mcp__casa-framework__ask_user",
     "mcp__casa-framework__stop_work", "mcp__casa-framework__set_reminder",
+    "mcp__casa-pad__other",
 ])
 async def test_a_helper_may_call_nothing_else_of_casas(tool):
     hook = _tree_hook(_Wake())
@@ -875,6 +880,72 @@ async def test_a_helper_may_call_nothing_else_of_casas(tool):
         # the main itself may
         assert _reason(await hook(_call(tool), "t", {})) is None
 
+
+
+# --- a helper's own pad, in a real main -------------------------------------------------------------
+
+async def test_a_helper_keeps_notes_of_its_own_from_its_first_call_to_new(main):
+    """Alex's real main, built by his turn: the hooks its client carries run as
+    the SDK runs them, the pad is the session's own server, the route is the
+    one Casa mounts. The main and its helper each write their own pad, by the
+    tool and through the helper's plugin call; the helper's end deletes
+    nothing; ``/new`` ends them all."""
+    import scratchpad
+    from session_registry import reset_channel
+    from test_scratchpad import _rpc
+
+    alex, home = main.alex, main.home
+    await _helper_running(home, alex)
+    options, theirs = alex.entry().options, scratchpad.helper_key(ALEX_KEY, W1)
+    pads = scratchpad.PADS
+
+    async def _pad(tid: str, by: str | None = None, **args) -> tuple[str, bool]:
+        """One call to the pad tool: every hook that sees it, then its server."""
+        data = _call(scratchpad.GRANT, by=by, tool_input=args, tid=tid)
+        for hook in _callbacks(alex, "PreToolUse", matcher=None):
+            assert _reason(await _as_the_session(alex, hook, data)) is None
+        reply = await _rpc(options, "tools/call", {
+            "name": "scratchpad", "arguments": args, "_meta": {"claudecode/toolUseId": tid}})
+        return reply["result"]["content"][0]["text"], reply["result"].get("isError", False)
+
+    async def _route(body: dict) -> dict:
+        req = make_mocked_request("POST", "/internal/broker/pad")
+
+        async def _json():
+            return {"client": _client(alex), "section": "page", **body}
+        req.json = _json
+        return json.loads((await operator_calls.build_pad_handler()(req)).body)
+
+    assert (await _pad("toolu_p1", op="write", text="the main's"))[1] is False
+    assert (await _pad("toolu_p2", W1, op="write", text="the helper's"))[1] is False
+    assert pads.lines(ALEX_KEY) == ["the main's"] and pads.lines(theirs) == ["the helper's"]
+    assert (await _pad("toolu_p3", W1, op="read"))[0].endswith("the helper's")
+
+    # the helper's plugin call: its code names the call and reaches the helper's pad
+    assert await _as_the_session(alex, _admission(alex), _call(BROWSE, by=W1, tid="toolu_b1")) == {}
+    assert await _route({"tool_use_id": "toolu_b1", "op": "append", "text": "a row"}) == {
+        "lines": 1, "bytes": 5}
+    assert pads.lines(theirs) == ["the helper's", "## page", "a row"]
+    assert pads.lines(ALEX_KEY) == ["the main's"]
+    # with no name it reaches no pad while the call in flight is the helper's
+    assert (await _route({"op": "write", "text": "x"}))["error"] == "ambiguous_call"
+    assert (await _route({"op": "read"}))["error"] == "ambiguous_call"
+
+    # the helper ends: its notes stay, and it finds them when it is continued by its id
+    alex.sdk.feed(updated(W1, "completed"), notified(W1))
+    await alex.sdk.read()
+    assert pads.lines(theirs) == ["the helper's", "## page", "a row"]
+    alex.sdk.feed(started(W1))
+    await alex.sdk.read()
+    assert (await _pad("toolu_p4", W1, op="read", section=""))[0].endswith("the helper's")
+    # the main's own plugin call, unnamed as an older plugin sends it: the main's pad
+    assert await _as_the_session(alex, _admission(alex), _call(BROWSE, tid="toolu_b2")) == {}
+    assert await _route({"op": "write", "text": "its own"}) == {"lines": 1, "bytes": 7}
+    assert pads.lines(ALEX_KEY) == ["the main's", "## page", "its own"]
+
+    await reset_channel(ALEX_KEY, home.registry)
+
+    assert pads.keys() == [] and pads._clients == {}
 
 
 # --- the log lines of a helper's life ---------------------------------------------------------------

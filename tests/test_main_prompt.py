@@ -348,6 +348,48 @@ async def test_a_helper_is_told_the_memory_reads_it_can_call(wired, monkeypatch)
         reads="search_memory, open_memory")
 
 
+PAD_HALF = ("you have a scratchpad of your own, kept for a day after you last use it: on long "
+            "work keep your list and progress there")
+
+
+async def test_a_helper_is_told_of_its_pad_only_when_its_session_has_one(wired, monkeypatch):
+    import scratchpad
+    monkeypatch.setattr(scratchpad, "PADS", scratchpad.PadStore())
+    alex = wired.finance
+
+    async def _line(built) -> str | None:
+        helper = (await built(alex, _typed("finance", bot=FINANCE_BOT))).agents[
+            "finance-worker"].prompt
+        rules = WORKER_RULES.format(name="Alex")
+        assert rules in helper
+        return helper[helper.index(rules) + len(rules):].removeprefix("\n") or None
+
+    with_pad = options_world._built_with_pad
+    # A turn of Alex's conversation has the pad; this household serves no
+    # casa-framework server, so the line is about the pad alone.
+    assert await _line(with_pad) == f"- Of Casa's own tools, {PAD_HALF}."
+    # Built with no pad (nothing decided the session's extras): no line.
+    assert await _line(_built) is None
+    # With memory reads it can call: one line, the reads and the pad.
+    _casa_server(wired, monkeypatch)
+    granted = list(alex.config.tools.allowed)
+    _tools(alex, allowed=[*granted, "mcp__casa-framework__search_memory",
+                          "mcp__casa-framework__open_memory"])
+    assert await _line(with_pad) == (
+        "- Of Casa's own tools, you can read memory (search_memory, open_memory) and "
+        f"{PAD_HALF}.")
+    assert await _line(_built) == MEMORY_LINE.format(reads="search_memory, open_memory")
+    # A role that disallows the pad has none, and its helper is told of none.
+    for denied in (scratchpad.GRANT, f"mcp__{scratchpad.SERVER}"):
+        _tools(alex, disallowed=[denied])
+        assert await _line(with_pad) == MEMORY_LINE.format(
+            reads="search_memory, open_memory")
+    # The main is told of its own pad as it always was, and nothing new.
+    _tools(alex, disallowed=[])
+    main = (await with_pad(alex, _typed("finance", bot=FINANCE_BOT))).system_prompt
+    assert main.count(scratchpad.PROMPT_LINE) == 1 and "scratchpad of your own" not in main
+
+
 # --- every other session -------------------------------------------------------------------------
 
 _OTHERS = {

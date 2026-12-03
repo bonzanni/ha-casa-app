@@ -25,7 +25,8 @@ when there are two (the deposit route's rule):
 * ``POST /internal/broker/action-judgement``     — the check of one browsing
   action (``action_judgement``).
 * ``POST /internal/broker/pad``                  — put text into the conversation's
-  pad, or read it back, with no model in between (``scratchpad``).
+  pad, or read it back, with no model in between (``scratchpad``); in a role's
+  main session, into the pad of whoever made the call the request names.
 
 The record is forgotten at the call's PostToolUse / PostToolUseFailure, or
 after ``OPERATOR_CALL_CAP_S``. The operator question Casa itself posts
@@ -80,6 +81,10 @@ class OperatorCalls:
         self._lock = threading.Lock()
         self._now = now
         self._calls: dict[tuple[str, str], OperatorCall] = {}
+        # A main's client: every call id it has opened a record under, and those
+        # it opened a second time. Kept until the client closes.
+        self._seen: dict[str, set[str]] = {}
+        self._reused: dict[str, set[str]] = {}
 
     def _sweep_locked(self) -> None:
         now = self._now()
@@ -107,6 +112,14 @@ class OperatorCalls:
             opened_at=self._now(), agent_id=agent_id, capped=capped)
         with self._lock:
             self._sweep_locked()
+            if not capped:
+                # A main's session, whose records are closed with its client
+                # (``close_client``): an id it opens twice names two calls
+                # from then on (:meth:`reused`).
+                seen = self._seen.setdefault(client_id, set())
+                if tool_use_id in seen:
+                    self._reused.setdefault(client_id, set()).add(tool_use_id)
+                seen.add(tool_use_id)
             self._calls[(client_id, tool_use_id)] = call
         return call
 
@@ -121,7 +134,11 @@ class OperatorCalls:
             lambda call: call.client_id == client_id and call.agent_id == agent_id)
 
     def close_client(self, client_id: str) -> int:
-        """Close every record of *client_id*. Returns how many."""
+        """Close every record of *client_id*, and forget the ids it opened.
+        Returns how many records."""
+        with self._lock:
+            self._seen.pop(client_id, None)
+            self._reused.pop(client_id, None)
         return self._close_where(lambda call: call.client_id == client_id)
 
     def _close_where(self, closes: Callable[[OperatorCall], bool]) -> int:
@@ -130,6 +147,13 @@ class OperatorCalls:
             for key in keys:
                 del self._calls[key]
         return len(keys)
+
+    def reused(self, client_id: str, tool_use_id: str) -> bool:
+        """Whether *client_id*, a main's client, has opened a record under
+        *tool_use_id* more than once in its life: a request that names that
+        id may then be either call's."""
+        with self._lock:
+            return tool_use_id in self._reused.get(client_id, ())
 
     def find(self, client_id: str, tool_use_id: "str | None" = None
              ) -> "tuple[OperatorCall | None, str | None]":
@@ -437,17 +461,40 @@ _PAD_REFUSALS = {
 }
 
 
+_PAD_UNNAMED_HELPER = ("The call in flight is a helper's; name it (tool_use_id) to reach "
+                       "that helper's pad.")
+_PAD_REUSED_ID = ("This client has had two calls under this tool_use_id; the pad cannot tell "
+                  "which one the request serves.")
+
+
 def build_pad_handler():
     """``{"client", "tool_use_id"?, "op": "write"|"append"|"read", "section", "text"?,
     "offset"?}`` ⇒ ``{"lines", "bytes"}`` (the section after a write or append) | ``{"text",
     "next"}`` (at most ``scratchpad.ROUTE_READ_CHARS`` from ``offset``) | ``{"error",
     "message"}``. The pad is the one the client's own tool reaches; the request is served
     only during a call of that client, found as every route finds it (the client and,
-    when the body names one, the call's ``tool_use_id``)."""
+    when the body names one, the call's ``tool_use_id``).
+
+    A main's client (``PadStore.serves_helpers``) has a pad for the main and one for each
+    helper. There a request that names its call works on the pad of whoever made that call,
+    by Casa's record of it: the helper's when the record carries a helper's id, else the
+    main's. A request that names none is found as on every route and served only when the call found
+    is the main's own, from the main's pad; when it is a helper's the request is refused
+    (``ambiguous_call``), and so is a named request whose id the client has opened twice
+    (``OperatorCalls.reused``). Every other client is served as described above."""
     async def handler(request):
         call, body, err = await _found(request)
         if call is None:
             return _reply({"error": err, "message": _PAD_REFUSALS[err]})
         import scratchpad
-        return _reply(scratchpad.PADS.from_plugin(body["client"], body))
+        client, helper = body["client"], None
+        if scratchpad.PADS.serves_helpers(client):
+            if body.get("tool_use_id") is None:
+                if call.agent_id is not None:
+                    return _reply({"error": "ambiguous_call", "message": _PAD_UNNAMED_HELPER})
+            elif CALLS.reused(client, call.tool_use_id):
+                return _reply({"error": "ambiguous_call", "message": _PAD_REUSED_ID})
+            else:
+                helper = call.agent_id
+        return _reply(scratchpad.PADS.from_plugin(client, body, helper=helper))
     return handler

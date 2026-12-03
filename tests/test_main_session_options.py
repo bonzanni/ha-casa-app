@@ -333,22 +333,126 @@ async def test_a_helper_is_not_offered_the_casa_tools_it_would_be_refused(home):
     assert not set(hidden) & set(opts.disallowed_tools)
 
 
-async def test_a_specialists_helper_is_not_offered_its_mains_pad(home):
+async def _built_with_pad(agent: Agent, msg: BusMessage):
+    """As :func:`_built`, inside a turn of a specialist's conversation: the
+    turn's session extras (its pad among them) are decided, as its turn
+    decides them."""
     import specialist_session
-    key = build_scoped_session_key("telegram", "finance", OPERATOR)
+    key = build_scoped_session_key(msg.channel, agent.config.role, msg.context.get("chat_id"))
     token = agent_mod._session_extras_var.set(
-        specialist_session.session_env_and_pad(home.finance.config, {}, run_id=key))
+        specialist_session.session_env_and_pad(agent.config, {}, run_id=key))
     try:
-        opts = await _built(home.finance, _typed("finance", bot=FINANCE_BOT))
+        return await _built(agent, msg)
     finally:
         agent_mod._session_extras_var.reset(token)
 
-    assert "mcp__casa-pad__scratchpad" in opts.allowed_tools
+
+_PAD = "mcp__casa-pad__scratchpad"
+_UNCHECKED = "This call could not be checked, so it was not made. Try it again."
+
+
+async def _pad_call(opts, tid: str, **args) -> tuple[str, bool]:
+    """One pad call as the CLI delivers it to the session's own pad server."""
+    from test_scratchpad import _rpc
+    reply = await _rpc(opts, "tools/call", {"name": "scratchpad", "arguments": args,
+                                            "_meta": {"claudecode/toolUseId": tid}})
+    return reply["result"]["content"][0]["text"], reply["result"].get("isError", False)
+
+
+def _pad_input(tid: str, **who) -> dict:
+    return {**_COMMON, **who, "tool_name": _PAD, "tool_input": {"op": "write", "text": "x"},
+            "tool_use_id": tid}
+
+
+async def test_a_specialists_helper_is_offered_the_pad_and_has_one_of_its_own(home, monkeypatch):
+    """The options a specialist's main is really built with: the pad is not
+    among the tools its helper is denied, and the hook and the pad's handler
+    of that one build know the same callers, so a helper's call lands in the
+    helper's pad and the main's in the main's."""
+    import scratchpad
+    pads = scratchpad.PadStore()
+    monkeypatch.setattr(scratchpad, "PADS", pads)
+    key = build_scoped_session_key("telegram", "finance", OPERATOR)
+    opts = await _built_with_pad(home.finance, _typed("finance", bot=FINANCE_BOT))
+
+    assert _PAD in opts.allowed_tools
     hidden = _helper(opts, "finance").disallowedTools
-    assert "mcp__casa-pad__scratchpad" in hidden
+    assert _PAD not in hidden
     assert "mcp__casa-framework__send_message" in hidden
-    assert hidden == [n for n in [*_offered_casa_tools(opts), "mcp__casa-pad__scratchpad"]
+    assert hidden == [n for n in [*_offered_casa_tools(opts), _PAD]
                       if role_tree.worker_call_refusal(n) is not None]
+    assert pads.serves_helpers(opts.env["CASA_BROKER_CLIENT"]) is True
+
+    matcher, = _tree_matchers(opts)
+    hook, = matcher.hooks
+    helper = _HELPER["agent_id"]
+    with _reading_finance_main():
+        assert await hook(_pad_input("toolu_h", **_HELPER), "toolu_h", {}) == {}
+        assert await hook(_pad_input("toolu_m"), "toolu_m", {}) == {}
+    assert (await _pad_call(opts, "toolu_h", op="write", text="the helper's"))[1] is False
+    assert (await _pad_call(opts, "toolu_m", op="write", text="the main's"))[1] is False
+    assert pads.lines(key) == ["the main's"]
+    assert pads.lines(scratchpad.helper_key(key, helper)) == ["the helper's"]
+    # a call the hook of this client never announced reaches nothing
+    assert await _pad_call(opts, "toolu_unseen", op="write", text="x") == (_UNCHECKED, True)
+
+    # A client built again for the conversation has callers of its own: what
+    # the first client's hook saw says nothing to the second. (Built here for
+    # a fresh session, which lets the old session's pad and its helpers' go.)
+    again = await _built_with_pad(home.finance, _typed("finance", bot=FINANCE_BOT))
+    assert pads.keys() == []
+    with _reading_finance_main():
+        assert await hook(_pad_input("toolu_2", **_HELPER), "toolu_2", {}) == {}
+    assert await _pad_call(again, "toolu_2", op="write", text="x") == (_UNCHECKED, True)
+    assert pads.keys() == []
+    again_hook, = _tree_matchers(again)[0].hooks
+    with _reading_finance_main():
+        assert await again_hook(_pad_input("toolu_3", **_HELPER), "toolu_3", {}) == {}
+    assert (await _pad_call(again, "toolu_3", op="write", text="anew"))[1] is False
+    assert pads.keys() == [scratchpad.helper_key(key, helper)]
+
+    # The same agent's session that is not a main (the per-turn path, a
+    # delegated run) keeps the pad it always had: no table, its own key.
+    import specialist_session
+    token = agent_mod._session_extras_var.set(
+        specialist_session.session_env_and_pad(home.finance.config, {}, run_id="S-run"))
+    try:
+        plain = await home.finance._build_options(
+            channel="telegram", resume_sid=None, channel_key="S-run")
+    finally:
+        agent_mod._session_extras_var.reset(token)
+    assert not plain.agents
+    assert (await _pad_call(plain, "toolu_any", op="write", text="a run's"))[1] is False
+    assert pads.lines("S-run") == ["a run's"]
+    assert pads.serves_helpers(plain.env["CASA_BROKER_CLIENT"]) is False
+
+
+async def test_a_residents_helper_has_no_pad(home):
+    """Nothing attaches a pad to a resident's client, so its helper is
+    offered none and told of none."""
+    import scratchpad
+    opts = await _built(home.assistant, _typed())
+
+    assert scratchpad.SERVER not in opts.mcp_servers and _PAD not in opts.allowed_tools
+    assert "scratchpad" not in _helper(opts, "assistant").prompt
+
+
+async def test_a_main_is_not_built_around_a_pad_whose_callers_it_does_not_know(home):
+    """A pad attached with no table works on one key whoever calls: a main,
+    whose helpers may call the pad, is never built around one."""
+    import scratchpad
+    msg = _typed("finance", bot=FINANCE_BOT)
+    main = _main_of(home.finance, msg)
+    plain = scratchpad.attach(tools_mod._build_specialist_options(
+        home.finance.config, main=True), "S1")
+
+    with pytest.raises(RuntimeError, match="pad"):
+        home.finance._as_main(plain, main)
+    table = scratchpad.PadCallers()
+    known = scratchpad.attach(tools_mod._build_specialist_options(
+        home.finance.config, main=True), "S1", callers=table)
+    assert _PAD not in _helper(home.finance._as_main(known, main, pad_callers=table),
+                               "finance").disallowedTools
 
 
 def _assistant_with_session(tmp_path, session: dict):

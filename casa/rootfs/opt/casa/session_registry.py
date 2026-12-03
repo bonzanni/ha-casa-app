@@ -581,16 +581,35 @@ async def reset_channel(channel_key: str, registry: SessionRegistry) -> list[str
     A reset holds the per-key write gate for its whole body — the mandated
     global order is ``session_write_gate -> pool entry lock``, and this
     function goes on to enter a pool entry lock through ``notify_reset``.
+
+    The conversation's scratchpad and those of its helpers are let go after
+    the listeners have run, under the same gate (:func:`_release_pad`).
     """
     from session_gate import session_write_gate
 
     async with session_write_gate(channel_key):
         ended = await _reset_locked(channel_key, registry)
+        # The conversation's pad goes, and its helpers' pads: here, once the
+        # listeners have closed the old client and joined what it was running
+        # (a helper still alive during the close can write once more), and
+        # still under the gate, before a next turn builds anything.
+        _release_pad(channel_key)
     # The session ended: the memory writer files what is pending at its next
     # pass. A signal only — the reset never waits for the writer.
     from memory import writer as memory_writer
     memory_writer.session_ended()
     return ended
+
+
+def _release_pad(channel_key: str) -> None:
+    """Let the scratchpad kept under *channel_key* go, with its helpers'
+    (``specialist_session.release_pad``; a key with none is left as it is). A
+    failure is logged: it never fails the reset."""
+    try:
+        import specialist_session
+        specialist_session.release_pad(channel_key)
+    except Exception:  # noqa: BLE001
+        logger.exception("reset: scratchpad not released for %s", channel_key)
 
 
 async def _reset_locked(channel_key: str, registry: SessionRegistry) -> list[str]:

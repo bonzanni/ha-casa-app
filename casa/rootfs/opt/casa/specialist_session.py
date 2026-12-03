@@ -9,7 +9,8 @@ its chat — gets two things its options builder does not give it:
   compacted at the default size.
 * **Its pad** (:mod:`scratchpad`), keyed by the session: the pad tool, its
   grant and its prompt line. A stored-call turn runs Casa's one pinned call,
-  so it has none. A long-run role keeps the pad's tool loaded up front.
+  so it has none. A long-run role keeps the pad's tool loaded up front. In a
+  role's main session each helper has a pad of its own beside the main's.
 
 :func:`session_env_and_pad` decides both once, for one session; the
 caller applies them to its options (:meth:`SessionExtras.apply`) and runs
@@ -49,23 +50,29 @@ class SessionExtras:
     cleanup: Callable[[], None]
 
     def apply(self, options: Any, *, task: "str | None" = None,
-              words: "str | None" = None) -> Any:
+              words: "str | None" = None,
+              callers: "scratchpad.PadCallers | None" = None) -> Any:
         """*options* with the env overrides and the pad. A conversation's
         first attach passes its *task*, and the operator's *words* when the
-        turn has them: they open a pad that does not exist yet as its brief."""
+        turn has them: they open a pad that does not exist yet as its brief.
+        The build of a main's options passes *callers*, the table its tree
+        hook is given too, so each helper of the main has a pad of its own
+        (``scratchpad.attach``)."""
         if self.env:
             options = dataclasses.replace(options, env={**options.env, **self.env})
         if self.pad is not None:
             from plugin_bindings import BINDINGS
             brief = {"task": task, "words": words} if task is not None else {}
-            options = scratchpad.attach(options, self.pad.key, eager=self.pad.eager, **brief)
+            options = scratchpad.attach(options, self.pad.key, eager=self.pad.eager,
+                                        callers=callers, **brief)
             scratchpad.PADS.expire(BINDINGS.holds_session)
         return options
 
 
 def release_pad(session_id: str) -> None:
-    """The pad of *session_id* goes, unless a binding can still resume the
-    session (a binding minted during the run names it from then on)."""
+    """The pad of *session_id* goes, and with it the pads of the helpers its
+    conversation had, unless a binding can still resume the session (a
+    binding minted during the run names it from then on)."""
     from plugin_bindings import BINDINGS
     if not BINDINGS.holds_session(session_id):
         scratchpad.PADS.discard(session_id)

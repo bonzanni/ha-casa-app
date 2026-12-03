@@ -859,6 +859,36 @@ async def test_sweeper_closes_idle_and_overage(monkeypatch):
     assert made[0].disconnected
 
 
+async def test_every_sweep_pass_expires_idle_pads(monkeypatch, tmp_path):
+    """A pad unused for a day goes at the pool's next pass, whatever the pool holds: a main
+    that is always busy is never picked for closing, and opens no new client either."""
+    import plugin_bindings
+    import scratchpad
+    now = [1_000_000.0]
+    pads = scratchpad.PadStore(now=lambda: now[0])
+    monkeypatch.setattr(scratchpad, "PADS", pads)
+    monkeypatch.setattr(plugin_bindings, "BINDINGS",
+                        plugin_bindings.BindingStore(str(tmp_path / "b.json")))
+    theirs = scratchpad.helper_key("S1", "a3f09c2d18e47b560")
+    pads.register("c1", "S1", helpers=True)
+    pads.put("S1", ["the main's"])
+    pads.put(theirs, ["an ended helper's"])
+    pool = _mk_pool(FakeRegistry())
+    await pool._sweep_once()                        # nothing is a day old yet
+    assert sorted(pads.keys()) == sorted(["S1", theirs])
+    now[0] += scratchpad.IDLE_S - 1
+    pads.respond("S1", {"op": "read"})              # the main still uses its own
+    now[0] += 1
+    await pool._sweep_once()                        # no client to close, and still it runs
+    assert pads.keys() == ["S1"]
+    assert pads._clients == {"c1": "S1"}
+    # a failing expiry never stops the sweep of clients
+    def _boom(owned):
+        raise RuntimeError("boom")
+    monkeypatch.setattr(pads, "expire", _boom)
+    await pool._sweep_once()
+
+
 async def test_idle_bound_clamped_to_freshness(monkeypatch):
     """AR-4: idle can never exceed the channel freshness window."""
     from datetime import timedelta

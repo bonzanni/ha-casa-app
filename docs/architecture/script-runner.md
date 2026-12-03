@@ -15,7 +15,8 @@ and the prelude under `/opt/casa/run`, the uid drop, the limits and the syscall 
 each refuses and what observes it on every run; the digest that ties the loaded profile to the
 code; Casa's side in `pad_run.py` (slots, wall clock, the frame rule, the result's shape, the
 apply under the pad's stamp, the reply); the kill-by-uid ladder in `uid_kill.py`; and what
-`boot` proves before `run` is offered. The pad itself, its key and the route are
+`boot` proves before `run` is offered. The pad itself, its key (in a role's main session the
+caller's own: the main's, or the calling helper's) and the route are
 [`scratchpad.md`](scratchpad.md).
 
 ## Mental model
@@ -90,7 +91,9 @@ and the text together, refuses any other rule of the child text whose path could
 sentinel, and runs in the pre-push gate). A child of another text allows only its own name,
 so the open is refused in both directions and the box refuses with exit 106.
 
-**Casa's side (`pad_run.run`).** Before the spawn: `run` is ready and available, the pad is
+**Casa's side (`pad_run.run`).** It is given the key of the pad the call works on, so in a
+main's client a helper's run is over the helper's pad and holds only that pad as running.
+Before the spawn: `run` is ready and available, the pad is
 not already running, a slot is free (parked slots get the ladder again first), the pad's
 snapshot is taken with its stamp and each section's header line kept aside
 (`snapshot_sections`; a name two sections share refuses, and so does a `## ` header whose name

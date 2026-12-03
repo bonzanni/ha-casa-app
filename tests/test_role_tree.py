@@ -234,8 +234,9 @@ _HELPER_REFUSED = ("This tool of Casa's is available only to the main conversati
     "mcp__casa-framework__search_memory",
     "mcp__casa-framework__browse_memory_day",
     "mcp__casa-framework__open_memory",
+    "mcp__casa-pad__scratchpad",
 ])
-def test_a_worker_keeps_plugins_skills_and_memory_reads(tool):
+def test_a_worker_keeps_plugins_skills_memory_reads_and_the_pad(tool):
     assert role_tree.worker_call_refusal(tool) is None
 
 
@@ -247,7 +248,10 @@ def test_a_worker_keeps_plugins_skills_and_memory_reads(tool):
     "mcp__casa-framework__delegate_to_agent",
     "mcp__casa-framework__guest_access",
     "mcp__casa-framework__correct_memory",
-    "mcp__casa-pad__scratchpad",
+    "mcp__casa-framework__stop_work",
+    "mcp__casa-pad__other",
+    "mcp__casa-pad",
+    "mcp__casa-other__scratchpad",
 ])
 def test_a_worker_is_refused_every_other_tool_of_casas(tool):
     assert role_tree.worker_call_refusal(tool) == _HELPER_REFUSED
@@ -264,9 +268,9 @@ def test_a_worker_is_not_offered_exactly_the_tools_it_would_be_refused():
     assert hidden == [n for n in names if role_tree.worker_call_refusal(n) is not None]
     assert kept == [n for n in names if role_tree.worker_call_refusal(n) is None]
     # literals: a test that only re-applied the rule would pass with it emptied
-    assert {"mcp__casa-framework__send_message", "mcp__casa-framework__ask_user",
-            "mcp__casa-pad__scratchpad"} <= set(hidden)
-    assert {"mcp__casa-framework__search_memory", "mcp__plugin_x__y", "Read"} <= set(kept)
+    assert {"mcp__casa-framework__send_message", "mcp__casa-framework__ask_user"} <= set(hidden)
+    assert {"mcp__casa-framework__search_memory", "mcp__casa-pad__scratchpad",
+            "mcp__plugin_x__y", "Read"} <= set(kept)
 
 
 _SERVED = ("mcp__casa-framework__send_message", "mcp__casa-framework__search_memory",
@@ -283,10 +287,34 @@ def test_a_worker_is_told_only_the_tools_of_casas_it_can_call(denied, kept):
     assert role_tree.worker_callable_tools(_SERVED, denied) == kept
 
 
-def test_the_memory_reads_a_worker_keeps_are_tools_casa_has():
+def test_what_a_worker_keeps_of_casas_are_tools_casa_has():
+    import scratchpad
     import tools
     served = {f"mcp__casa-framework__{t.name}" for t in tools.CASA_TOOLS}
-    assert role_tree.WORKER_CASA_TOOLS <= served
+    assert role_tree.WORKER_CASA_TOOLS <= served | {scratchpad.GRANT}
+    assert scratchpad.GRANT == "mcp__casa-pad__scratchpad" in role_tree.WORKER_CASA_TOOLS
+
+
+def test_a_worker_is_told_of_the_pad_only_among_the_tools_it_can_call(loaded):
+    pad = ("you have a scratchpad of your own, kept for a day after you last use it: on long "
+           "work keep your list and progress there")
+    cfg = loaded["with_chat"]
+    reads = ("mcp__casa-framework__search_memory", "mcp__casa-framework__open_memory")
+
+    def _last(tools) -> str:
+        return role_tree.worker_prompt(cfg, "Role prompt.", tools).splitlines()[-1]
+
+    assert _last(("mcp__casa-pad__scratchpad",)) == f"- Of Casa's own tools, {pad}."
+    assert _last((*reads, "mcp__casa-pad__scratchpad")) == (
+        f"- Of Casa's own tools, you can read memory (search_memory, open_memory) and {pad}.")
+    assert _last(reads) == (
+        "- Of Casa's own tools, you can read memory (search_memory, open_memory).")
+    assert "Of Casa's own tools" not in role_tree.worker_prompt(cfg, "Role prompt.", ())
+    # what the session offers and the role denies is not something it can call
+    assert role_tree.worker_callable_tools(
+        [*reads, "mcp__casa-pad__scratchpad"], ["mcp__casa-pad"]) == reads
+    assert role_tree.worker_callable_tools(
+        [*reads, "mcp__casa-pad__scratchpad"], []) == (*reads, "mcp__casa-pad__scratchpad")
 
 
 # --- what Casa reads off the stream ---------------------------------------------------------
@@ -653,6 +681,7 @@ def test_the_fixed_values():
         "mcp__casa-framework__search_memory",
         "mcp__casa-framework__browse_memory_day",
         "mcp__casa-framework__open_memory",
+        "mcp__casa-pad__scratchpad",
     })
     with pytest.raises(dataclasses.FrozenInstanceError):
         _identity().person = SOMEONE_ELSE
