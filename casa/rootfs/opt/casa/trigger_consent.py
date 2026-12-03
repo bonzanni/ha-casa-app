@@ -10,8 +10,10 @@ flavor on the generic :class:`authz_grants.ChallengeCoordinator`:
 * Approve → record the ack in :mod:`trigger_acks` (the SYNCHRONOUS commit
   step, mirroring the GrantKey mint) and fire a reconcile so the route goes
   live — never an agent-continuation dispatch.
-* Deny / expiry → the trigger stays unrouted (``trigger_pending_ack``);
-  the next lifecycle reconcile may re-prompt.
+* Deny / expiry → the trigger stays unrouted (``trigger_pending_ack``). A
+  later reconcile pass asks a denied consent again; a card that timed out
+  unanswered is recorded in :mod:`consent_lapses`, and the passes do not post
+  it again while that record stands (``consent_reprompt`` does).
 
 Taps ride the SAME validated Telegram DM callback path as authz grants
 (broker scope ``authz:<bot>:<chat>``): the handler fail-closes on the meta's
@@ -34,9 +36,8 @@ from plugin_triggers import ack_identity
 
 logger = logging.getLogger(__name__)
 
-# Consent TTL: ten minutes before the keyboard expires (re-prompted on the
-# next reconcile-with-prompt, e.g. any plugin lifecycle mutation). Since #498
-# the authz-challenge TTL matches this value — every operator ask class lives
+# Consent TTL: ten minutes before the keyboard expires. Since #498 the
+# authz-challenge TTL matches this value — every operator ask class lives
 # 600 s (a human on a phone; no turn blocks on either keyboard).
 TRIGGER_CONSENT_TTL_S = 600.0
 
@@ -197,6 +198,10 @@ def prompt_trigger_consent(
         # absent and the finish hook edits the internal-error text — a
         # consent that failed to persist must never activate a route.
         import consent_denials
+        import consent_lapses
+        # Either button is an answer: an earlier card's timeout no longer
+        # keeps the passes from asking.
+        consent_lapses.forget(artifact_id, "trigger", identity)
         if idx != 0:
             # #494: latest decision is a Deny — commit-ordered record so the
             # on-demand re-prompt path never nags past it (expiry records
@@ -256,11 +261,18 @@ def prompt_trigger_consent(
             logger.exception("setup-episode feed failed (plugin=%s)", plugin)
 
     def _finish_factory(message_id: int, req: Any) -> Callable[[dict], Any]:
+        # Built when the post returns. A request that settled while the card
+        # was being posted never stood where it could be answered.
+        stood = not req._future.done()
+
         async def _finish(outcome: dict) -> None:
             o = outcome.get("outcome") if isinstance(outcome, dict) else None
             if o != "answered":
                 import ask_retirement
 
+                if o == "no_answer" and stood:
+                    import consent_lapses
+                    consent_lapses.record(artifact_id, "trigger", identity)
                 # #933: the reason the broker delivered names the cause;
                 # a withdrawal is not an expiry.
                 await channel.edit_dm_message(

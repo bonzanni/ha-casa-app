@@ -12330,6 +12330,14 @@ def _invalidate_lifecycle(*, artifact_id: "str | None" = None,
         except Exception:  # noqa: BLE001
             logger.warning("trigger-ack artifact revoke failed (%s)",
                            artifact_id, exc_info=True)
+        # #1748: the artifact changed or left, so a consent card of its that
+        # timed out unanswered may be posted again when it is next pending.
+        try:
+            import consent_lapses
+            consent_lapses.forget_artifact(artifact_id)
+        except Exception:  # noqa: BLE001
+            logger.warning("consent-lapse artifact forget failed (%s)",
+                           artifact_id, exc_info=True)
     for target in roles or ():
         role = normalize_role(target)
         GRANTS.purge_role(role)
@@ -15346,7 +15354,9 @@ async def _revoke_event_consents(name: str, tool: str) -> None:
     "this returns), and retire its per-trigger secrets. A later re-approval "
     "mints fresh secrets, so the plugin's setup tool must re-provision the "
     "external service; the consent DM re-prompts on the next plugin "
-    "mutation or casa_reload_triggers.",
+    "mutation or casa_reload_triggers, except for a consent whose earlier "
+    "card timed out unanswered and that the operator has not denied: while "
+    "that timeout is on record, consent_reprompt posts its card.",
     {"type": "object", "properties": {"name": {"type": "string"}},
      "required": ["name"]},
 )
@@ -15474,7 +15484,9 @@ async def _remove_plugin_callbacks(name: str, tool: str = "plugin_remove") -> No
     "a plugin (by its effective name), and unroute its /callback/<effective> "
     "endpoint IMMEDIATELY (it stops accepting deposits before this returns). "
     "A later re-approval re-consents; the consent DM re-prompts on the next "
-    "plugin mutation or reload.",
+    "plugin mutation or reload, except for a consent whose earlier card "
+    "timed out unanswered and that the operator has not denied: while that "
+    "timeout is on record, consent_reprompt posts its card.",
     {"type": "object",
      "properties": {"plugin": {"type": "string"}, "name": {"type": "string"}},
      "required": ["plugin", "name"]},
@@ -15607,7 +15619,10 @@ def _open_keyboard_label(kind: str) -> str:
     "consent_reprompt",
     "Re-issue the operator's pending plugin-consent DM keyboards (trigger, "
     "callback, and event consents) whose original prompt expired or was "
-    "missed. This is the ONLY way to re-surface a consent on demand — a "
+    "missed. Call it only when the operator asks for a consent question "
+    "again: it checks the pending consents of all plugins and posts a card "
+    "wherever one is needed. "
+    "This is the ONLY way to re-surface a consent on demand — a "
     "question asked any other way (ask_user, for one) commits "
     "nothing however it is answered. Posts nothing for consents the "
     "operator explicitly DENIED (those re-prompt only on the next plugin "

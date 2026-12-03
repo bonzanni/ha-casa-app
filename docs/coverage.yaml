@@ -37,6 +37,8 @@
   doc: architecture/callbacks.md
 - item: casa/rootfs/opt/casa/consent_denials.py
   doc: architecture/plugin-mutation-tools.md
+- item: casa/rootfs/opt/casa/consent_lapses.py
+  doc: architecture/plugin-mutation-tools.md
 - item: casa/rootfs/opt/casa/callback_episodes.py
   doc: architecture/callback-delivery.md
 - item: casa/rootfs/opt/casa/callback_http.py

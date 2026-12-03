@@ -1503,3 +1503,202 @@ async def test_without_a_removal_the_same_artifact_never_retries_end_to_end(env)
     await _reconcile(env)
     assert len(env.dispatched) == 3
     assert _obligation()["status"] == "failed"
+
+
+# ---------------------------------------------------------------------------
+# #1748 — a consent card that timed out unanswered. A later pass does not post
+# it again, and that changes NOTHING about what the consent holds back: the
+# identity stays pending, stays a member of the sealed round, and setup waits.
+# The cards here are real ones on a recording DM, and a lapse is the card's own
+# timeout with the consent TTL shortened.
+# ---------------------------------------------------------------------------
+
+def _roles():
+    return {"assistant": SimpleNamespace(channels=["webhook"])}
+
+
+def _lifecycle_inputs(state):
+    def _resolver(target):
+        return SimpleNamespace(registry_valid=True, plugins=[state.plugin],
+                               issues=[])
+
+    def _entries():
+        return [{"name": "gmail", "artifact_id": state.plugin.artifact_id,
+                 "targets": ["resident:assistant"]}]
+    return _resolver, _entries
+
+
+def _callback_identity():
+    return cb_ack_identity("gmail", EFFECTIVE, declaration_digest(
+        {"declared": DECLARED, "effective": EFFECTIVE}))
+
+
+@pytest.fixture
+def dm(env, monkeypatch):
+    """``env`` with a reachable operator DM, one callback consent and consent
+    cards that expire after ``consent_lapse_steps.TTL_S``."""
+    import agent as agent_mod
+    import consent_denials
+    import consent_lapse_steps as steps
+    import consent_lapses
+    from test_callback_reconcile import _FakeChannelManager
+
+    steps.short_ttl(monkeypatch)
+    monkeypatch.setattr(consent_denials, "_denied", set())
+    # An Approve on a re-issued card reconciles off the live runtime; these
+    # rows run the lifecycle pair themselves instead.
+    monkeypatch.setattr(agent_mod, "active_runtime", None, raising=False)
+    env.telegram = steps.Telegram()
+    env.channel_manager = _FakeChannelManager(env.telegram)
+    env.plugin = _plugin(callbacks=True)
+    env.steps = steps
+
+    async def lapse():
+        """The install's pass posts the card and nobody answers it."""
+        await _reconcile(env)
+        await steps.settle()
+        assert len(env.telegram.posts) == 1
+        await steps.expire()
+
+    async def reprompt():
+        """``consent_reprompt``'s callback half; returns the nonce the
+        re-issued card was given."""
+        import callback_consent
+        seen: dict = {}
+        real = callback_consent.prompt_callback_consent
+
+        def spy(**kwargs):
+            seen.update(kwargs)
+            return real(**kwargs)
+
+        resolver, entries = _lifecycle_inputs(env)
+        runtime = SimpleNamespace(trigger_registry=env.registry,
+                                  role_configs=_roles(),
+                                  channel_manager=env.channel_manager)
+        with monkeypatch.context() as m:
+            m.setattr(callback_consent, "prompt_callback_consent", spy)
+            report: list = []
+            await cr.reprompt_pending(runtime, report=report,
+                                      acks=env.cb_acks, resolver=resolver,
+                                      entries=entries)
+        await steps.settle()
+        (row,) = report
+        assert await row["handle"].settled_post() == "posted"
+        return seen["setup_nonce"]
+
+    env.lapse, env.reprompt = lapse, reprompt
+    env.lapsed = lambda: consent_lapses.lapsed(
+        "art-1", "callback", _callback_identity())
+    return env
+
+
+@pytest.mark.asyncio
+async def test_a_lapsed_consent_is_still_pending_still_a_member_and_still_holds_setup(dm):
+    """Pins INV-TOOL-016: nothing that decides acks, routing, round membership,
+    settlement or dispatch reads the lapse record. Red case demonstrated:
+    dropping the lapsed identity from the pass's pending set before the round
+    is sealed, instead of skipping only its keyboard, leaves the obligation
+    refused with no sealed round, and this test fails on the round's
+    verdict."""
+    await dm.lapse()
+    # An unanswered card settles its round as a denial: one note, no run.
+    assert _obligation()["status"] == "refused"
+    assert len(dm.notes) == 1
+
+    await _reconcile(dm)               # the pair, then the setup worker
+    await dm.steps.settle()
+
+    assert len(dm.telegram.posts) == 1                 # not posted again
+    assert dm.lapsed()
+    assert dm.dispatched == []                         # setup still waits
+    ident = _callback_identity()
+    resolver, entries = _lifecycle_inputs(dm)
+    pending = cr.compute_desired(role_configs=_roles(), acks=dm.cb_acks,
+                                 resolver=resolver, entries=entries).pending
+    assert [p["identity"] for p in pending] == [ident]  # still pending
+    rnd = pse._load()["rounds"].get("gmail") or {}
+    assert rnd.get("verdict") is True                  # an authoritative round
+    assert {i: m["state"] for i, m in rnd["members"].items()} == {
+        ident: "open"}                                 # …with the member open
+    row = _obligation()
+    assert (row["status"], row["gate"]) == ("pending", "awaiting_verdict")
+    assert dm.cb_acks.get(ident) is None               # never read as given
+    assert dm.registry.get_callback(EFFECTIVE) is None  # and never routed
+
+
+@pytest.mark.asyncio
+async def test_a_lapse_rearms_setup_once_however_many_passes_follow(dm):
+    await dm.lapse()
+
+    for _ in range(3):
+        await _reconcile(dm)
+        await dm.steps.expire()        # whatever a pass posted times out too
+
+    assert len(dm.telegram.posts) == 1
+    row = _obligation()
+    assert (row["status"], row["gate"], row["gen"]) == (
+        "pending", "awaiting_verdict", 1)
+    assert len(dm.notes) == 1                          # the one refusal note
+    assert dm.dispatched == []
+
+
+@pytest.mark.asyncio
+async def test_reprompt_right_after_a_lapse_posts_a_card_that_runs_setup_once(dm):
+    """The lapse consumed the round, so a ``consent_reprompt`` before any
+    other pass has no open member to read a nonce from. Its card is still the
+    committing one."""
+    await dm.lapse()
+    assert dm.lapsed()
+    assert pse._load()["rounds"] == {}
+
+    nonce = await dm.reprompt()
+
+    assert nonce == ""
+    assert len(dm.telegram.posts) == 2                 # posted despite the record
+    assert dm.lapsed()
+    await dm.steps.tap(0)                              # Approve
+    assert dm.cb_acks.get(_callback_identity()) is not None
+    assert not dm.lapsed()
+    await _reconcile(dm)
+    await _reconcile(dm)
+    assert len(dm.dispatched) == 1
+
+
+@pytest.mark.asyncio
+async def test_reprompt_after_one_more_pass_carries_the_open_members_nonce(dm):
+    await dm.lapse()
+    await _reconcile(dm)                               # re-arms, seals a round
+    await dm.steps.settle()
+    assert len(dm.telegram.posts) == 1
+    sealed = pse.open_member_nonce("gmail", _callback_identity())
+    assert sealed
+
+    nonce = await dm.reprompt()
+
+    assert nonce == sealed
+    assert len(dm.telegram.posts) == 2
+    assert dm.lapsed()
+    await dm.steps.tap(0)                              # Approve
+    assert dm.cb_acks.get(_callback_identity()) is not None
+    assert not dm.lapsed()
+    await _reconcile(dm)
+    await _reconcile(dm)
+    assert len(dm.dispatched) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_pass_while_the_reissued_card_is_open_posts_no_second_card(dm):
+    await dm.lapse()
+    assert dm.lapsed()
+    assert await dm.reprompt() == ""
+
+    await _reconcile(dm)                # seals a round beside the open card
+    await dm.steps.settle()
+
+    assert len(dm.telegram.posts) == 2
+    assert len(dm.steps.open_cards()) == 1
+    await dm.steps.tap(0)                              # Approve
+    assert not dm.lapsed()
+    await _reconcile(dm)
+    await _reconcile(dm)
+    assert len(dm.dispatched) == 1

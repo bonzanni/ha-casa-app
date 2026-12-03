@@ -1337,3 +1337,97 @@ async def test_a_cancellation_during_the_reload_finds_the_settlement_done(
     assert log == ["retire", "teardown", "reload-entered"]
     # The lock the tool held is free again — nothing is drained on this path.
     assert not tools._PLUGIN_TOOLS_LOCK.locked()
+
+
+# ---------------------------------------------------------------------------
+# #1748 — the agents call consent_reprompt when the operator asks, not on
+# their own. The tool has no plugin selector: it re-posts every pending
+# consent card, so a call made because one card expired brings back the cards
+# of every other plugin too. These rules live in shipped prose, so each test
+# pins a whole sentence, collapsed on whitespace.
+# ---------------------------------------------------------------------------
+
+_ADD_RECIPE = "configurator/doctrine/recipes/plugin/add.md"
+_INSTALL_RECIPE = "configurator/doctrine/recipes/specialist/install.md"
+_ASSISTANT_PROMPT = "agents/assistant/prompts/system.md"
+
+
+def _shipped_prose(rel: str) -> str:
+    import re
+    from pathlib import Path
+    path = (Path(__file__).resolve().parents[1]
+            / "casa/rootfs/opt/casa/defaults" / rel)
+    assert path.is_file(), f"doctrine surface moved: {path}"
+    return re.sub(r"\s+", " ", path.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("rel, sentence", [
+    (_ADD_RECIPE,
+     "Call `consent_reprompt` only when the operator asks for the question "
+     "again, and relay its result."),
+    (_ADD_RECIPE,
+     "Do not call it because health shows `*_pending_ack` or because a card "
+     "expired: it checks the pending consents of every plugin and posts a "
+     "card wherever one is needed."),
+    (_ADD_RECIPE,
+     "If a consent card expired during your run and the operator had not "
+     "denied that consent, say in your answer that the approval is still "
+     "open and that the operator can ask for the card again."),
+    (_INSTALL_RECIPE,
+     "Call `consent_reprompt` only when the operator asks for the question "
+     "again, and relay its result."),
+    (_INSTALL_RECIPE,
+     "If the card expired during your run and the operator had not denied "
+     "that consent, say in your answer that the approval is still open and "
+     "that the operator can ask for the card again."),
+    (_ASSISTANT_PROMPT,
+     "When the user asks for a consent question again, call "
+     "`consent_reprompt`"),
+    (_ASSISTANT_PROMPT, "Call it only on the user's request."),
+    (_ASSISTANT_PROMPT,
+     "When you learn that a consent card expired or that an approval is "
+     "still open, and the user had not denied that consent, tell the user "
+     "that and that they can ask for the card again."),
+])
+def test_agents_reissue_a_consent_card_only_when_asked(rel, sentence):
+    assert sentence in _shipped_prose(rel), sentence
+
+
+@pytest.mark.parametrize("rel, unprompted", [
+    (_ADD_RECIPE,
+     "when health shows `*_pending_ack` and no keyboard is live, call "
+     "`consent_reprompt`"),
+    (_INSTALL_RECIPE,
+     "when it expired or was missed, call `consent_reprompt`"),
+    (_ASSISTANT_PROMPT,
+     "If the user missed a consent prompt or it expired, call "
+     "`consent_reprompt`"),
+])
+def test_no_agent_is_told_to_reissue_a_card_on_its_own(rel, unprompted):
+    assert unprompted not in _shipped_prose(rel)
+
+
+def test_the_tool_description_says_when_to_call_it():
+    import re
+    import tools
+    desc = re.sub(r"\s+", " ", tools.consent_reprompt.description)
+    assert ("Call it only when the operator asks for a consent question "
+            "again: it checks the pending consents of all plugins and posts a "
+            "card wherever one is needed.") in desc, desc
+    # a consent with a card still open, and a denied one, get no new card
+    assert "re-posts every pending consent" not in desc
+
+
+@pytest.mark.parametrize("tool_name", ["trigger_ack_revoke",
+                                       "callback_ack_revoke"])
+def test_a_revoke_tool_names_the_way_back_for_a_card_that_timed_out(tool_name):
+    """A revoke leaves the consent pending. A reload asks it again unless an
+    earlier card for it timed out unanswered and the operator has not denied
+    it; the description says which tool posts that one. (A denied consent is
+    asked by the reload and refused by consent_reprompt.)"""
+    import re
+    import tools
+    desc = re.sub(r"\s+", " ", getattr(tools, tool_name).description)
+    assert ("except for a consent whose earlier card timed out unanswered "
+            "and that the operator has not denied: while that timeout is on "
+            "record, consent_reprompt posts its card") in desc, desc

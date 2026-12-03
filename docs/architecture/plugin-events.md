@@ -209,8 +209,8 @@ published map before deleting its ack record, under the pre-send gate's
 dispatch-admission lock, so no dispatch is admitted once the call returns, and stores the revoke as a denial beside the acks in the same write, also for a subscription never approved (a removal or update stores none and drops the subscriber's denials with its acks). A
 denied or revoked subscription is off on its own (unrouted, no `event_pending_ack` row),
 and a Deny tap reconciles at once, so the plugin's other subscriptions keep routing; an
-unanswered one holds back the set. A plugin mutation or reload re-asks it;
-`consent_reprompt` ([`plugin-mutation-tools.md`](plugin-mutation-tools.md)) skips it. The denial is kept in `/data/event_acks.json` and holds across a restart; it is read only where a subscription has no ack and never routes one.
+unanswered one holds back the set. A plugin mutation or reload re-asks a denied or revoked
+one and `consent_reprompt` ([`plugin-mutation-tools.md`](plugin-mutation-tools.md)) skips it; for an unanswered one whose card timed out it is the reverse (INV-TOOL-016). The denial is kept in `/data/event_acks.json` and holds across a restart; it is read only where a subscription has no ack and never routes one.
 
 **Explicitly out of scope** (future hardening, not present today): casa-brokered emission
 (nothing yet lets casa compose or filter an emission on its way through), per-plugin

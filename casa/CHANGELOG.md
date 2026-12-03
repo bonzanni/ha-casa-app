@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.391.6] - 2026-12-03
+
+### Fixed
+
+- A plugin's approval question that you left unanswered is no longer posted again every time something unrelated changes, for example when another specialist is installed or upgraded. Casa asks once; if the card runs out unanswered and you had not denied it, it stays listed as waiting for your approval, and you can ask the assistant for the question again at any time. Casa asks again on its own when that plugin changes, and a question you answered with Deny is still asked again as before.
+- The assistant and the configuration assistant no longer re-send approval questions on their own after one expired; if you had not denied it, they tell you it is still open.
+
 ## [0.391.5] - 2026-12-03
 
 ### Fixed

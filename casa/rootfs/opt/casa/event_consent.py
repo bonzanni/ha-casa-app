@@ -12,13 +12,15 @@ are mirrored here) and, on the identity side, of :mod:`trigger_consent`:
 * Approve → record the ack in :mod:`event_acks` (the SYNCHRONOUS commit
   step, before any await) and fire a reconcile so delivery starts — never
   an agent-continuation dispatch.
-* Deny / expiry → the subscription stays undelivered; the next lifecycle
-  reconcile may re-prompt. A Deny is stored as a denial in :mod:`event_acks`
-  (the same synchronous commit step), so it is off on its own, also after a
-  restart, and the Deny fires the same reconcile an Approve does, so the
-  subscriber's other approved subscriptions route at once; after an expiry
-  nothing is stored: it is still ``event_pending_ack`` and holds back the
-  subscriber's others.
+* Deny / expiry → the subscription stays undelivered. A Deny is stored as a
+  denial in :mod:`event_acks` (the same synchronous commit step), so it is
+  off on its own, also after a restart, and the Deny fires the same reconcile
+  an Approve does, so the subscriber's other approved subscriptions route at
+  once; a later reconcile pass asks it again. After an expiry no decision is
+  stored: it is still ``event_pending_ack`` and holds back the subscriber's
+  others. The timeout itself is recorded in :mod:`consent_lapses`, and the
+  passes do not post the card again while that record stands
+  (``consent_reprompt`` does).
 
 **Deliberately standalone from the plugin-setup round ledger** (Critical-2,
 review round 1): unlike the trigger/callback consent flavors, event consent
@@ -157,6 +159,10 @@ def prompt_event_consent(
         # the denial. An exception here is swallowed+logged by the callback;
         # ``acked`` stays absent and the finish hook edits the internal-error
         # text — a consent that failed to persist must never start delivery.
+        import consent_lapses
+        # Either button is an answer: an earlier card's timeout no longer
+        # keeps the passes from asking.
+        consent_lapses.forget(artifact_id, "event", identity)
         if idx != 0:
             # The latest decision is a Deny, stored beside the acks so the
             # subscription stays off across a restart (#1666) and the
@@ -172,11 +178,18 @@ def prompt_event_consent(
         meta["acked"] = True
 
     def _finish_factory(message_id: int, req: Any) -> Callable[[dict], Any]:
+        # Built when the post returns. A request that settled while the card
+        # was being posted never stood where it could be answered.
+        stood = not req._future.done()
+
         async def _finish(outcome: dict) -> None:
             o = outcome.get("outcome") if isinstance(outcome, dict) else None
             if o != "answered":
                 import ask_retirement
 
+                if o == "no_answer" and stood:
+                    import consent_lapses
+                    consent_lapses.record(artifact_id, "event", identity)
                 # #933: the reason the broker delivered names the cause;
                 # a withdrawal is not an expiry.
                 await channel.edit_dm_message(

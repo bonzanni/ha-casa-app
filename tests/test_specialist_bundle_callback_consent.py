@@ -347,6 +347,27 @@ class TestLeavingASpecialistBundleRevokesItsCallbackConsent:
         assert not w.routed("auth")
         assert len(w.pending("auth")) == 1
 
+    async def test_a_reinstall_asks_again_for_a_card_that_had_expired_unanswered(
+            self, monkeypatch, tmp_path):
+        """#1748: a card that timed out unanswered is not posted again by a
+        later pass, and the uninstall erases that record with the artifact, so
+        a reinstall of the same download is asked."""
+        import consent_lapse_steps as steps
+        w = _world(monkeypatch, tmp_path, acked=())
+        steps.short_ttl(monkeypatch)
+        w.library["install"] = [w.plugin("auth")]      # the same download
+        await w.reconcile()
+        assert len(w.cards("auth")) == 1
+        await steps.expire()                           # nobody answered it
+        await w.reconcile()
+        assert len(w.cards("auth")) == 1               # not posted again
+
+        await _uninstall(w)
+        await _run(w, "install")
+
+        assert len(w.pending("auth")) == 1
+        assert len(w.cards("auth")) == 2               # the operator is asked
+
     @pytest.mark.parametrize("op", ["upgrade", "rollback"])
     async def test_a_plugin_the_new_generation_drops_loses_its_consent(
             self, monkeypatch, tmp_path, op):
