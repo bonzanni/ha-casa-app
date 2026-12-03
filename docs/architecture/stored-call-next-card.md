@@ -86,7 +86,9 @@ those keys makes the deposit `bad_proposal` (other members are ignored, as on an
 counts toward the six, its label is the author's, and its kind is `close` (`calls` holds `None`
 at its index). Casa never adds one. Its tap runs the whole admission chain and the one claim
 and commit of any settling tap, so the card is settled: every later tap on it answers a toast
-("already answered" while the settlement is remembered, "expired" after) and runs nothing. The
+("already answered" while the settlement is remembered, "expired" once its deadline has passed
+with the record still held, that the card no longer works after)
+and runs nothing. The
 finish hook then removes the keyboard by one markup-only edit (`clear_dm_keyboard`, an explicit
 empty keyboard), so the text stays exactly as posted, with no line added; nothing else follows —
 no lane use, no plugin call, no model turn, no note, no notice. A removal

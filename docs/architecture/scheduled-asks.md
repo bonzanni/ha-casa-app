@@ -106,7 +106,8 @@ What it does not cover: exactly-once. The crash window between "decided" and "di
 resolves toward at-most-once — the opposite of INV-JOB-004's choice, and deliberately so: a
 duplicated answer makes a resident act twice on one confirmation, while a lost one leaves an
 unanswered question in a session that keeps working. A record still `posting` at boot may
-also leave an orphaned keyboard on screen, which a tap answers with "expired". Nor does it
+also leave an orphaned keyboard on screen, which a tap answers by saying the card no longer works and
+to ask again. Nor does it
 cover a `settling` record that carries no terminal text, or one whose message id was never
 captured: neither gives the edit anything truthful to say or anywhere to land, and both are
 dropped in silence. Nor does it cover whether the replayed edit LANDS. It is attempted once and
@@ -114,7 +115,7 @@ the record is dropped either way, because the transport answers a transient reje
 message the operator has deleted with the same failure, so retaining the record to retry would
 retain it at every boot for the one that will never succeed. A replay that fails leaves exactly
 the state a record with no persisted text leaves: the keyboard as posted, nothing dispatched, and
-a tap answered with "expired".
+a tap answered by saying the card no longer works.
 
 **INV-JOB-007**: Every terminal outcome of a scheduled question — answered, expired, or cancelled for any reason — is delivered back to the session that asked, as a machine-authored scheduled turn.
 
@@ -239,7 +240,8 @@ the lane at admission.
 **The keyboard's post fails, or the process dies while a question is still `posting`.** The
 record exists before the keyboard does (INV-JOB-013), so a post that never lands is settled
 by the next boot's reconcile rather than restored, and a keyboard that did land for a record
-the process lost is answered at a tap with "expired" — the crash window resolves toward
+the process lost is answered at a tap by saying the card no longer works — the crash window
+resolves toward
 at-most-once, deliberately.
 
 **The process dies between deciding a terminal outcome and editing the keyboard.** The record

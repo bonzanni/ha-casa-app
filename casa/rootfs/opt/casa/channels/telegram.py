@@ -327,12 +327,19 @@ class _SurrogateSafeRequest(HTTPXRequest):
 # The bot's public id: the digits before the token's colon in the request URL.
 _BOT_ID_IN_URL = re.compile(r"/bot(\d+):")
 
+#: The answer to a tap on a question or decision card Casa holds no record
+#: of: the records live in memory, so a restart forgets every card, and a
+#: settled card's record lapses (a question's a minute after it ends, a
+#: decision's at its deadline). The tap says what to do instead.
+_FORGOTTEN_CARD_TOAST = "This card no longer works. Ask again and I'll send a new one."
+
 #: The toasts Casa's tap handlers answer with that name an outcome and carry
 #: nothing else. Only these are logged: other answers (the dormant-card line,
 #: a card that moved to an agent's chat) name a persona or an agent.
 _LOGGED_TOASTS = frozenset({
     "✔", "expired", "invalid", "not for you", "already answered", "replaced",
     "already finished", "already finishing", "stopping…", "Cancelling…",
+    _FORGOTTEN_CARD_TOAST,
 })
 
 
@@ -2631,6 +2638,7 @@ class TelegramChannel(Channel):
             meta = (settled[0] if settled is not None
                     else BROKER.get_meta(namespace="proposal", scope=scope, request_id=rid))
             if meta is None:
+                toast = _FORGOTTEN_CARD_TOAST
                 return
             # the card is this bot's: another bot's proposal in the same chat
             # (equal chat ids, equal message ids) is never settled here
@@ -3787,6 +3795,7 @@ class TelegramChannel(Channel):
                 )
             )
             if meta is None:
+                toast = _FORGOTTEN_CARD_TOAST
                 return
             # the question is this bot's: Telegram routes a tap to the bot
             # that posted the keyboard, and the index must agree

@@ -23,7 +23,9 @@ once the tap is authorised: `proposal` is [`stored-call-buttons.md`](stored-call
 carries the namespace and request id; resolution is bound to the operator the request was
 posted for. A tap from someone else is refused. The parser still accepts a legacy permission
 format, but a broker namespace's callback resolves only while its request lives in this
-process's broker, so a button from before a restart is expired however well it parses. Ahead of
+process's broker, so a button whose request this process holds no record of (after a restart,
+unless start-up restored it as it does a scheduled question) is answered "This card no longer
+works. Ask again and I'll send a new one." (`_FORGOTTEN_CARD_TOAST`) however well it parses. Ahead of
 every namespace's handler, a tap on Casa's bot whose card records an agent that now declares
 its own chat is answered with one line naming that chat (`_refuse_moved_card`, INV-OWN-009). The
 namespaces are `_CALLBACK_NAMESPACES`; `proposal` is
@@ -102,7 +104,8 @@ broker as stale, so what survives is a misleading display, never a wrong outcome
 
 ## Failure behavior
 
-**A broker button from before a restart** is expired however well its data parses (above).
+**A broker button whose request Casa holds no record of** answers that the card no longer
+works, however well its data parses (above).
 **A tap comes from someone else.** It is refused before the broker claim (INV-TG-002). **The
 settle edit does not land.** The resolution stands and the keyboard may stay visible
 (INV-TG-007). The channel's other failures are [`telegram-failures.md`](telegram-failures.md).

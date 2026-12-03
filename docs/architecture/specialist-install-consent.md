@@ -26,7 +26,7 @@ its staged manifest declares; the model is told to keep every granted power on t
 fallback carries them too, as the consent text below lists `Casa tools:` from the inspection
 the request tool rebuilds from the checked staged component (`tools._inspection_from_checked`),
 just as the inspect tool's own inspection does. A further layer backs the ceiling at
-load, for installs that predate it.
+every load of an installed specialist.
 
 **The consent text reads in the order the operator decides by**
 (`specialist_install_consent.render_install_consent_message`). Cut to fit the challenge size
@@ -66,9 +66,10 @@ can widen them. A retired name is left out of the grants at install
 (`specialist_install.role_tool_grants`) and at load, so a published component that still
 declares one installs and runs without it.
 
-What it does not cover: an install materialized before the ceiling existed — its
-runtime.yaml is clamped at load with a warning (the specialist keeps running minus the
-forbidden grants). Non-casa entries — CC built-ins, plugin servers — are
+What it does not cover: an installed runtime.yaml that names a Casa tool outside the
+ceiling (an install made before the ceiling existed, or an edit after install) — it is
+clamped with a warning at every load, at start and at a reload alike
+(`agent_loader.load_agent_from_dir`; the specialist keeps running minus those grants). Non-casa entries — CC built-ins, plugin servers — are
 governed by the role schema and the bundled-plugin consent surfaces, not this list.
 
 **INV-SPEC-017**: The environment names a specialist install consent lists as required, and the `required_env_vars` its commit reports, are exactly the names Casa would withhold the bundled plugin on — a reference the withhold gate exempts is disclosed as referenced and never presented as an ask.

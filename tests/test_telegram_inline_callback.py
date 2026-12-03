@@ -351,7 +351,7 @@ class TestResidentRejectionPaths:
         await self._assert_rejected(
             ch, update, "expired", _fresh_broker, "rid-nomsg", f"dm:{BOT}:500")
 
-    async def test_no_live_meta_expired(
+    async def test_no_live_meta_says_the_card_no_longer_works(
         self, fake_telegram_bot, _fresh_broker,
     ):
         ch = _mk_dm_channel(fake_telegram_bot)
@@ -359,7 +359,8 @@ class TestResidentRejectionPaths:
             data="v1|resident_ask|no-such|0", chat_id=500, user_id=999,
         )
         await self._assert_rejected(
-            ch, update, "expired", _fresh_broker, "no-such", f"dm:{BOT}:500")
+            ch, update, "This card no longer works. Ask again and I'll send a new one.",
+            _fresh_broker, "no-such", f"dm:{BOT}:500")
 
     async def test_wrong_chat_expired(
         self, fake_telegram_bot, _fresh_broker,

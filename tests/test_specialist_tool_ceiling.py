@@ -135,6 +135,32 @@ def test_a_reload_does_not_grant_a_retired_tool(tmp_path: Path, monkeypatch, cap
     assert not [r for r in caplog.records if "query_engager" in r.getMessage()]
 
 
+def test_a_load_from_its_directory_strips_casa_tools_outside_the_ceiling(
+        tmp_path: Path, caplog):
+    """A hot reload loads one specialist straight from its directory: a Casa
+    tool outside the ceiling written into its installed runtime.yaml is
+    stripped there, with one warning naming it, exactly as at start."""
+    import logging
+
+    from agent_loader import load_agent_from_dir
+    from test_agent_loader import _seed_role_artifact, _seed_specialist
+
+    kept = ["Read", "mcp__casa-framework__search_memory"]
+    offenders = ["mcp__casa-framework__delegate_to_agent", "mcp__casa-framework"]
+    specialists_root = tmp_path / "specialists"
+    d = _seed_specialist(specialists_root, "finance")
+    (d / "runtime.yaml").write_text(
+        (d / "runtime.yaml").read_text() + "tools:\n  allowed:\n"
+        + "".join(f"    - {t}\n" for t in [kept[0], offenders[0], kept[1], offenders[1]]))
+    _seed_role_artifact(tmp_path / "roles", "specialist", "finance")
+    with caplog.at_level(logging.WARNING):
+        cfg = load_agent_from_dir(str(d), policies=None, roles_dir=str(tmp_path / "roles"),
+                                  specialists_root=specialists_root)
+    assert cfg.tools.allowed == kept
+    [warning] = [r for r in caplog.records if "consumer-safe ceiling" in r.getMessage()]
+    assert all(t in warning.getMessage() for t in offenders)
+
+
 @pytest.mark.parametrize("grant", [
     "mcp__casa-framework__no_such_tool",            # unknown Casa tool
     "mcp__casa-framework__delegate_to_agent",       # outside the ceiling

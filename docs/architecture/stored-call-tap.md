@@ -37,7 +37,8 @@ the proposal's whole hour; only after every check has passed, so someone else is
 told "not for you". The memory lives in the process and keeps a chat's latest 256 settled
 proposals (`_PROPOSAL_SETTLED_PER_CHAT`). A tap on one it has dropped from that bound is answered
 from the broker's record, as before the memory existed: "already answered" while an answered
-proposal's record lasts (`_RETIRE_S`, 60 seconds from its settlement), "expired" otherwise.
+proposal's record lasts (`_RETIRE_S`, 60 seconds from its settlement); once no record is
+left, the tap answers that the card no longer works and to ask again (`_FORGOTTEN_CARD_TOAST`).
 
 **A tap is one use of the agent's lane, re-checked under its lock on one captured build
 input.** Under the executing agent's lane lock ([`agent-lane.md`](agent-lane.md)), immediately before the session build, Casa captures ONCE exactly the
@@ -141,7 +142,8 @@ exit sweep, which ends every task at once (Casa-wide behaviour, not S5's).
 
 **A callback by someone else, in the wrong chat, on another message, with a bad index, after
 expiry, after a restart, a second tap, or a tap on a replaced proposal.** A toast only —
-`expired`, `invalid`, `not for you`, `already answered`, `replaced`; the keyboard is
+`expired`, `invalid`, `not for you`, `already answered`, `replaced`, or for a card Casa
+holds no record of, "This card no longer works. Ask again and I'll send a new one."; the keyboard is
 untouched, nothing runs.
 
 **A re-check fails** (agent unavailable, not this chat's card, plugin unassigned, plugin changed, profile, plugin
@@ -175,7 +177,8 @@ buttons only answer a toast. For a `📎` tap the notice is only `Finance ☑ �
 be cleared.`: it names no destination and nothing is applied.
 
 **Casa restarts.** The broker, the settled-proposal memory, the lanes and the agents'
-faults are gone; a tap on an older keyboard answers "expired".
+faults are gone; a tap on an older keyboard answers that the card no longer works and to ask
+again.
 
 ## Extension points
 

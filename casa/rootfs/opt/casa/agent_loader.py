@@ -1395,6 +1395,21 @@ def load_agent_from_dir(
             raise LoadError(
                 f"agent {role_from_path!r}: specialist binding activation failed: {exc}"
             ) from exc
+        # #541 layer 2 — load-time clamp: an installed runtime.yaml can carry
+        # casa-framework grants outside the tool ceiling (an install made
+        # before the ceiling existed, or an edit after install). Strip them
+        # with a WARN (not fatal: the specialist keeps running minus those
+        # grants). Every path that builds a specialist's configuration —
+        # the start scan and a reload alike — comes through here.
+        from specialist_component import specialist_casa_tool_violations
+        _violations = specialist_casa_tool_violations(cfg.tools.allowed)
+        if _violations:
+            logger.warning(
+                "specialist %s: stripping casa-framework grants outside the "
+                "consumer-safe ceiling from tools.allowed: %r (#541)",
+                cfg.role, _violations)
+            cfg.tools.allowed = [
+                t for t in cfg.tools.allowed if t not in set(_violations)]
 
     return cfg
 
@@ -1714,21 +1729,6 @@ def load_all_specialists(
             # whole scan.
             failed.append((entry, str(exc)))
             continue
-        # #541 layer 2 — load-time clamp: an install materialized BEFORE the
-        # tool ceiling existed can carry forbidden casa-framework grants in
-        # its runtime.yaml. Strip them with a WARN (not boot-fatal: the
-        # specialist keeps running minus the forbidden grants). The clamped
-        # cfg is what _build_specialist_options sees, so every launch
-        # inherits it.
-        from specialist_component import specialist_casa_tool_violations
-        _violations = specialist_casa_tool_violations(cfg.tools.allowed)
-        if _violations:
-            logger.warning(
-                "specialist %s: stripping casa-framework grants outside the "
-                "consumer-safe ceiling from tools.allowed: %r (#541)",
-                cfg.role, _violations)
-            cfg.tools.allowed = [
-                t for t in cfg.tools.allowed if t not in set(_violations)]
         found[cfg.role] = cfg
     return found, failed
 

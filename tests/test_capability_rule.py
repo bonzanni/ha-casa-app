@@ -219,15 +219,19 @@ def _post(tool, response):
             "tool_response": response}
 
 
-async def call_tool(role: str, origin: dict, tool: str, *, client="c1", tu="tu-1"):
+async def call_tool(role: str, origin: dict, tool: str, *, client="c1", tu="tu-1",
+                    main=False, agent_id=None):
     """One plugin call of *role* on a turn of *origin*, through the real
     admission and result hooks: ``("denied", reason)``, ``("delivered", receipt)``
-    or ``("withheld", body)``."""
+    or ``("withheld", body)``. *main*: the session is the role's main;
+    *agent_id*: the helper (a sub-agent of the session) that makes the call."""
     store = rb.ReferenceStore()
-    admit = rb.make_plugin_admission_hook(role, _map(), client_id=client, store=store)
+    admit = rb.make_plugin_admission_hook(role, _map(), client_id=client, store=store,
+                                          main=main)
     result = rb.make_result_hook(_map(), client_id=client, store=store)
+    pre = {**_pre(tool), **({"agent_id": agent_id} if agent_id else {})}
     with _Origin(origin):
-        verdict = await admit(_pre(tool), tu, {})
+        verdict = await admit(pre, tu, {})
         if verdict:
             return "denied", verdict["hookSpecificOutput"]["permissionDecisionReason"]
         if tool not in DEPOSITS:
@@ -426,19 +430,20 @@ async def test_run_admission_with_no_delivery_posts_nothing(world):
     assert sends(world.casa) == [] and sends(world.alex) == []
 
 
-# -- a helper's posts under a task the operator started do not notify --------------------------
+# -- a helper's posts in the operator's own chat do not notify ---------------------------------
 
 UNDER_HIS_TASK = {"_operator_task": True}
 TURNS = [
-    pytest.param(lambda: colleague_asks("finance", ALEX_CHAT, **UNDER_HIS_TASK), True,
-                 id="a-colleague-asked-under-the-operators-task"),
-    pytest.param(lambda: colleague_asks("finance", ALEX_CHAT), False,
-                 id="a-colleague-asked-outside-it"),
-    pytest.param(lambda: colleague_asks("finance", ALEX_CHAT, _operator_task="yes"), False,
-                 id="a-mark-that-is-not-true"),
-    pytest.param(lambda: ellen_delegates("finance", ALEX_CHAT) | UNDER_HIS_TASK, False,
-                 id="the-resident-asked-under-the-operators-task"),
-    pytest.param(lambda: own_turn("finance", FINANCE_BOT), False, id="its-own-chat"),
+    pytest.param(lambda: own_turn("finance", FINANCE_BOT), True, "a1", True,
+                 id="a-helper-in-its-main"),
+    pytest.param(lambda: own_turn("finance", FINANCE_BOT), True, None, False,
+                 id="the-main-itself"),
+    pytest.param(lambda: colleague_asks("finance", ALEX_CHAT, **UNDER_HIS_TASK), False, "a1",
+                 False, id="a-colleague-asked-under-the-operators-task"),
+    pytest.param(lambda: colleague_asks("finance", ALEX_CHAT), False, None, False,
+                 id="a-colleague-asked"),
+    pytest.param(lambda: own_turn("finance", FINANCE_BOT), False, None, False,
+                 id="its-own-chat-outside-a-main"),
 ]
 
 
@@ -457,12 +462,12 @@ def message_posts(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("turn,silent", TURNS)
-async def test_a_plugin_message_notifies_unless_a_colleague_asked_under_the_operators_task(
-        world, message_posts, turn, silent):
+@pytest.mark.parametrize("turn,main,agent_id,silent", TURNS)
+async def test_a_plugin_message_notifies_unless_a_helper_of_the_main_posted_it(
+        world, message_posts, turn, main, agent_id, silent):
     """The message is delivered and filed the same either way; only the
     notification differs."""
-    outcome, detail = await call_tool("finance", turn(), NOTE)
+    outcome, detail = await call_tool("finance", turn(), NOTE, main=main, agent_id=agent_id)
     assert outcome == "delivered" and detail["casa_delivery"]["status"] == "delivered"
     [(to, post, options)] = message_posts
     assert options == {"silent": silent}
@@ -482,7 +487,7 @@ async def test_a_helpers_link_and_question_notify_as_before(world, message_posts
     """A sign-in link and a card with buttons need the operator: they are sent
     exactly as on any other turn."""
     outcome, _ = await call_tool(
-        "finance", colleague_asks("finance", ALEX_CHAT, **UNDER_HIS_TASK), tool)
+        "finance", own_turn("finance", FINANCE_BOT), tool, main=True, agent_id="a1")
     assert outcome == "delivered"
     [(name, (chat, _text))] = sends(world.alex)
     assert (name, chat) == (method, OPERATOR)
@@ -490,14 +495,15 @@ async def test_a_helpers_link_and_question_notify_as_before(world, message_posts
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("turn", [t.values[0] for t in TURNS],
+@pytest.mark.parametrize("turn,main,agent_id", [t.values[:3] for t in TURNS],
                          ids=[t.id for t in TURNS])
-async def test_a_run_status_card_never_notifies(world, monkeypatch, turn):
+async def test_a_run_status_card_never_notifies(world, monkeypatch, turn, main, agent_id):
     """The call is recorded by the real admission hook, with the facts of its
     turn; whatever they are, the runs it starts are admitted and their status
     card is sent without a notification."""
     monkeypatch.setattr(pc, "CONTINUATIONS", SimpleNamespace(request=lambda *a: "queued"))
-    assert (await call_tool("finance", turn(), RUNS))[0] == "admitted"
+    assert (await call_tool("finance", turn(), RUNS, main=main,
+                            agent_id=agent_id))[0] == "admitted"
     call, err = operator_calls.CALLS.find("c1")
     assert err is None
     out = await run_admission.request_admission(call, [RUN], "k1")

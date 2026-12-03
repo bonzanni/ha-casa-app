@@ -17,6 +17,7 @@ the real resume gate. Only the HA transport is faked.
 from __future__ import annotations
 
 import asyncio
+import re
 from datetime import datetime, timezone
 
 import pytest
@@ -422,9 +423,12 @@ async def test_error_call_line_carries_a_bounded_single_line_excerpt(caplog):
             if "ha_facade_call" in r.getMessage()
         ]
         expected = repr(" ".join(text.split())[:200])
-        assert lines == [
-            f"ha_facade_call tool=HassTurnOn ok=False ms=0 error={expected}"
-        ]
+        # The elapsed time is whatever the runner took; the line's shape is
+        # what is pinned.
+        assert len(lines) == 1
+        assert re.fullmatch(
+            r"ha_facade_call tool=HassTurnOn ok=False ms=[0-9]+ error="
+            + re.escape(expected), lines[0])
         assert "SECRET_ARG" not in caplog.text
     finally:
         await facade.aclose()

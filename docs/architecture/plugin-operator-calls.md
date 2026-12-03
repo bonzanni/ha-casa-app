@@ -119,10 +119,10 @@ continuation reads it (`Confirmations.card_for_binding`, the newest `admitted` r
 binding that still holds one) when it is queued, and its narration replies to it
 ([`plugin-continuations.md`](plugin-continuations.md)).
 
-**A helper's own posts under the operator's task do not buzz.** When the call's turn carries
-Casa's operator-task proof and its requester is a specialist, not the resident
-(`handoff.helper_under_operator_task` over the call's origin and its own chain), the admission hook opens the call quiet
-(`ReferenceStore.open_call(quiet=True)`, `_InFlight.quiet`), and an `operator_message` slot it
+**A helper's own posts in the operator's chat do not buzz.** When the call is a helper's (its
+hook input carries an `agent_id`) in a role's main, the admission hook opens the call quiet
+(`ReferenceStore.open_call(quiet=True)`, `_InFlight.quiet`); the main's own calls and every
+call of another session are not quiet. An `operator_message` slot a quiet call
 delivers is posted with every rich message, and any unformatted resend of one, sent without a notification
 (`TelegramChannel.deliver_operator_message(silent=True)`); the message is delivered, filed and
 receipted exactly as otherwise. A link, a file, a question and a proposal card need the
@@ -189,11 +189,7 @@ be carried in by no external context, and nothing in Casa sets them on a new tur
 binding keeps them among its plain markers, and the continuation and relay turns rebuilt
 from it carry them on ([`plugin-continuations.md`](plugin-continuations.md)) through
 `provenance.carry_task_proof`, which keeps the mark only as the literal `True` and the count
-only as an int of one or more; a child origin copies its parent's. `handoff.helper_under_operator_task`
-— the mark on the origin and a chain longer than the resident and the agent itself, so the
-requester is a specialist — is what run admission and the result broker read for a helper's
-runs and posts. The chain is the caller's
-own: a recorded call's origin keeps scalars only.
+only as an int of one or more; a child origin copies its parent's.
 
 ## Contracts & invariants
 

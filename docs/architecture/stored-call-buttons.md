@@ -90,7 +90,7 @@ proposals per bot and chat; the 33rd deposit is withheld. A non-empty `revision`
 earlier live proposals of the same chat, plugin and role carrying the same revision (their
 keyboards are edited to `↻ replaced`, and a tap on one answers "replaced"). A post not proven is withheld and
 unregistered, unless its send broke off (a timeout, a lost link): its card may be on screen and stays. A Casa restart empties the broker: a tap on an older keyboard answers
-"expired".
+"This card no longer works. Ask again and I'll send a new one." (`_FORGOTTEN_CARD_TOAST`).
 
 **A tap's result may bring the next card (#1302), or replace the tapped card in place
 (#1339)** — [`stored-call-next-card.md`](stored-call-next-card.md).
@@ -110,7 +110,7 @@ id yet and leaves the terminal line for the poster, which applies `↻ replaced`
 message lands; no live record remains for it, and a tap on it answers "replaced".
 
 **Casa restarts.** The broker and the settled-proposal memory are gone; a tap on an older
-keyboard answers "expired", and a `📎` arming is forgotten.
+keyboard answers "This card no longer works. Ask again and I'll send a new one.", and a `📎` arming is forgotten.
 
 ## Extension points
 
