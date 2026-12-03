@@ -523,30 +523,24 @@ def test_a_call_is_quiet_only_when_it_is_opened_quiet():
     assert store._inflight[("c1", "b")].quiet is True
 
 
-ASKED_BY_A_COLLEAGUE = {**DM, "role": "assistant", "_delegation_id": "d-1",
-                        "delegation_depth": 2,
-                        "_handoff_chain": ("assistant", "browser", "finance")}
-
-
-@pytest.mark.parametrize("origin,quiet", [
-    pytest.param(DM, False, id="its-own-turn"),
-    pytest.param({**ASKED_BY_A_COLLEAGUE, "_operator_task": True}, True,
-                 id="a-colleague-asked-under-the-operators-task"),
-    pytest.param(ASKED_BY_A_COLLEAGUE, False, id="a-colleague-asked-outside-it"),
-    pytest.param({**ASKED_BY_A_COLLEAGUE, "_operator_task": True,
-                  "_handoff_chain": ("assistant", "finance"), "delegation_depth": 1},
-                 False, id="the-resident-asked-under-the-operators-task"),
+@pytest.mark.parametrize("main,agent_id,quiet", [
+    pytest.param(True, "a1", True, id="a-helper-in-his-main"),
+    pytest.param(True, None, False, id="the-main-itself"),
+    pytest.param(False, "a1", False, id="a-sub-agent-of-another-session"),
+    pytest.param(False, None, False, id="another-session-itself"),
 ])
 @pytest.mark.asyncio
-async def test_admission_opens_a_call_quiet_only_for_a_helper_under_the_operators_task(
-        origin, quiet):
+async def test_admission_opens_a_call_quiet_only_for_a_helper_of_a_main(
+        main, agent_id, quiet):
     """An ordinary capability call (it asks Casa nothing and runs on no erase
-    turn) is admitted on every one of these turns; what differs is whether its
-    messages will notify."""
+    turn) is admitted in every one of these sessions; what differs is whether
+    its messages will notify."""
     store, _ = _store()
-    hook = rb.make_plugin_admission_hook("finance", _map(), client_id="c1", store=store)
-    with _Origin(origin):
-        assert await hook(_pre(FETCH), "call-1", {}) == {}
+    hook = rb.make_plugin_admission_hook("finance", _map(), client_id="c1", store=store,
+                                         main=main)
+    data = {**_pre(FETCH), **({"agent_id": agent_id} if agent_id else {})}
+    with _Origin(DM):
+        assert await hook(data, "call-1", {}) == {}
     assert store._inflight[("c1", "call-1")].quiet is quiet
 
 

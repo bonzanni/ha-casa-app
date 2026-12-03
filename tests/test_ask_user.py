@@ -953,7 +953,7 @@ class TestShutdownDrainsRealAskFinishHook:
 
 
 class TestRestartStaleToast:
-    async def test_fresh_process_broker_unknown_key_is_expired_via_no_meta(
+    async def test_fresh_process_broker_unknown_key_says_the_card_no_longer_works(
         self, _fresh_broker,
     ):
         """Simulates a Casa restart: the per-test `_fresh_broker` fixture
@@ -986,7 +986,8 @@ class TestRestartStaleToast:
         ) is None
 
         await ch._on_inline_callback(update, context=None)
-        cq.answer.assert_awaited_once_with("expired")
+        cq.answer.assert_awaited_once_with(
+            "This card no longer works. Ask again and I'll send a new one.")
 
 
 # ---------------------------------------------------------------------------

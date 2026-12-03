@@ -1339,7 +1339,6 @@ def make_plugin_admission_hook(
                 store.close_call(client_id, str(tool_use_id or ""))
         try:
             import agent as agent_mod
-            from handoff import child_chain, helper_under_operator_task
             if owner is not None:
                 # S5 §5.3: the pin, before anything with a side effect
                 why = owner.pin(tool_name, (input_data or {}).get("tool_input") or {})
@@ -1453,10 +1452,9 @@ def make_plugin_admission_hook(
                            origin=dict(agent_mod.origin_var.get(None) or {}),
                            agent_id=agent_id, capped=not main)
                 recorded = True
-            # A helper working on a task the operator started with someone
-            # else: what this call posts for reading does not notify.
-            origin = agent_mod.origin_var.get(None)
-            quiet = helper_under_operator_task(origin, child_chain(origin, role))
+            # A helper of a main works for the operator in his own chat: what
+            # its call posts for reading does not notify.
+            quiet = main and agent_id is not None
             if entry.kind == "capability":
                 store.open_call(
                     client_id=client_id, artifact_id=entry.artifact_id,

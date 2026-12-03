@@ -30,6 +30,8 @@ from operator_delivery_support import _Manager
 
 OPERATOR = 42
 RID = "f" * 32
+# the answer to a tap on a card Casa holds no record of (a restart forgot it)
+FORGOTTEN = "This card no longer works. Ask again and I'll send a new one."
 
 
 class _FakeBot:
@@ -195,8 +197,8 @@ async def test_a_callback_without_a_message_or_an_actor_is_expired_before_any_lo
     assert live == [RID] and env.taps == [] and env.bot.edited == []
 
 
-async def test_an_unknown_request_is_expired(env):
-    assert await _tap(env, _cq()) == "expired"
+async def test_an_unknown_request_says_the_card_no_longer_works(env):
+    assert await _tap(env, _cq()) == FORGOTTEN
 
 
 async def test_a_live_record_whose_chat_differs_is_expired(env):
@@ -247,15 +249,14 @@ async def test_a_valid_tap_commits_once_and_the_handler_dispatches_nothing_itsel
     assert tap["meta"]["calls"][1]["canonical"] == '{"choice":"no"}'
 
 
-async def test_a_tap_after_expiry_or_after_a_restart_is_expired(env):
+async def test_a_tap_after_expiry_is_expired_and_after_a_restart_says_the_card_no_longer_works(env):
     req = env.register()
     env.broker.cancel(namespace="proposal", scope=f"proposal:{BOT}:{OPERATOR}", request_id=RID, reason="timeout")
     await _settle()
     assert await _tap(env, _cq()) == "expired"
     assert "⌛" in env.bot.edited[-1]["text"]
-    fresh = vb.VerdictBroker()                       # a restart: the broker is empty
-    vb.BROKER = fresh
-    assert await _tap(env, _cq()) == "expired"
+    _restart(env)                                    # the broker and the channel are empty
+    assert await _tap(env, _cq()) == FORGOTTEN
 
 
 async def test_a_superseded_proposal_is_edited_and_a_tap_on_it_is_replaced(env):
@@ -316,7 +317,7 @@ async def test_a_tap_on_a_settled_proposal_answers_what_happened(env, monkeypatc
     assert env.taps == before
     expected = {"operator": "already answered" if settled == "answered" else "replaced",
                 "someone else": "not for you", "deconfigured": "not for you",
-                "other message": "expired", "restart": "expired"}[case]
+                "other message": "expired", "restart": FORGOTTEN}[case]
     assert toast == expected
 
 
@@ -503,7 +504,7 @@ async def test_a_settled_proposal_is_forgotten_at_its_deadline(env, monkeypatch)
     assert RID in env.ch._proposal_settled
     req.meta["deadline"] = asyncio.get_running_loop().time() - 1   # the hour is over
     update = _cq()
-    assert await _tap(env, update) == "expired"
+    assert await _tap(env, update) == FORGOTTEN                     # no record is left
     assert RID not in env.ch._proposal_settled
     assert update.callback_query.answer.await_count == 1 and len(env.taps) == 1
 

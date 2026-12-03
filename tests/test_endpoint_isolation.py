@@ -401,7 +401,9 @@ async def test_a_tap_on_111_looks_only_in_111s_lanes(pair):
     broker, _scope = _seed("dm", "resident_ask", FINANCE_BOT, FINANCE_BOT, "rid-3")
     update = _tap("v1|resident_ask|rid-3|0")
     await pair.casa._on_inline_callback(update, None)
-    update.callback_query.answer.assert_awaited_once_with("expired")
+    # Casa's bot holds no record of it: the answer for a card it does not know
+    update.callback_query.answer.assert_awaited_once_with(
+        "This card no longer works. Ask again and I'll send a new one.")
 
 
 # ---------------------------------------------------------------------------

@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.391.5] - 2026-12-03
+
+### Fixed
+
+- Tapping a button on a question or proposal card that Casa no longer has a record of, for example one posted before a restart, now answers "This card no longer works. Ask again and I'll send a new one." instead of the single word "expired".
+- While a helper works on something you asked for in your own chat with an agent, its progress lines arrive without a notification sound. Proposal cards, links, files and questions still notify.
+- A specialist is offered only the Casa tools it is allowed to have after a reload of that specialist too. Until now a tool outside that set, written into an installed specialist's configuration, stayed available to it until Casa restarted.
+
 ## [0.391.4] - 2026-12-03
 
 ### Fixed
