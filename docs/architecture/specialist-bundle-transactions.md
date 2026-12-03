@@ -87,7 +87,8 @@ compensating sequencer of a failed transaction resets none.
 rollback, once the transaction has released its lock, the own-chat lifecycle's hook runs
 (dormancy for a chat no longer declared, back for one declared again), and the bot's
 self-setup runs again when the bound persona changed; the result says `own_chat: "offer_due"`
-when the agent declares a chat it has no bot for yet. Casa posts no offer itself: the
+when the agent declares a chat it has no bot for yet, and, after an upgrade or rollback, no
+offer of it still stands. Casa posts no offer itself: the
 configurator says so in its answer and the resident makes the offer with `offer_own_chat`. A committed uninstall releases the agent's bot, and Casa posts the card that offers its
 deletion; the result carries `own_chat: {bot, released}`. A hook's failure is logged and never
 turns a committed change into a failed one: the next boot reconciles ([`own-voice-lifecycle.md`](own-voice-lifecycle.md)).

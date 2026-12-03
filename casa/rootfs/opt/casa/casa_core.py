@@ -1817,9 +1817,13 @@ async def _notify_plugin_health_locked(channel_manager: Any, path: str) -> None:
     # Sol #17: the body must span issues AND warnings — new_fingerprints now
     # includes warning fingerprints, so filtering only `issues` would announce a
     # count of 0 for a warning-only change (and mark it notified anyway).
+    # #1746: a row Casa never announces is neither named nor marked.
     entries = [e for e in (list(report.get("issues", []))
                            + list(report.get("warnings", [])))
-               if e.get("fingerprint") in fp_set]
+               if e.get("fingerprint") in fp_set
+               and plugin_health.announced(e.get("reason_code"))]
+    if not entries:
+        return
     # #1053: an install walks its plugin through states that are expected on
     # the way (consent pending, a setup-provided value not wired yet, setup
     # still to run…), and a setting it is about to wire reads as missing until

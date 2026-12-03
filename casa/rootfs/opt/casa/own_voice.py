@@ -55,6 +55,21 @@ def own_chat_state(role: str) -> OwnChatState:
     return _lifecycle().state(role)
 
 
+def offer_standing(role: str) -> bool:
+    """Whether an offer of *role*'s own chat stands in the resident's chat:
+    its card is recorded, it still offers (a deleted bot's release turns it
+    into the deletion notice and clears ``offered_at``), and no bot of *role*
+    was created since it was posted (a bot created from it answered it, and
+    the card then follows that bot)."""
+    lc = _lifecycle()
+    agent = lc.store.agents.get(role) or {}
+    offered = agent.get("offered_at")
+    if agent.get("offer_card") is None or not offered:
+        return False
+    return not any(rec.get("role") == role and (rec.get("created_at") or "") >= offered
+                   for rec in lc.store.bots.values())
+
+
 def chat_was_opened(role: str) -> bool:
     """Whether the operator has opened *role*'s own chat on the bot it has:
     true from the turn that opened it, whatever state the chat is in since,
