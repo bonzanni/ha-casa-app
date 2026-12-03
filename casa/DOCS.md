@@ -430,7 +430,7 @@ docker ps --format '{{.Names}}' | grep casa
 
 ## Agent configuration
 
-Agent YAML files are stored in `/config/agents/`. Default configs are created on first boot and never overwritten. You can edit them freely.
+Agent YAML files are stored in `/config/agents/`. Default configs are created on first boot. You can edit them freely. When a new version changes an agent's default tool or server lists (`tools.allowed`, `tools.disallowed` and `mcp_server_names` in its `runtime.yaml`), the entries you added and removed are kept and the version's changes are merged in. When Casa merges a version's changes into a `runtime.yaml` you edited, it tells you on Telegram what was added and removed; a file you never edited is simply updated, without a message. To keep a tool off across versions, list it under `tools.disallowed`. One exception: an agent's own conversation with you always keeps `Agent`, `Task` and `SendMessage` (the tools it uses to run helpers and talk to other agents), so listing those there has no effect.
 
 Each agent config supports: `name`, `role`, `model`, `personality`, `tools`, `mcp_server_names`, `memory`, `session`, `channels`, `tts`, `voice_errors`, and `cwd`. See the default `assistant.yaml` for a full example.
 

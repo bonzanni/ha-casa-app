@@ -1120,9 +1120,10 @@ async def notify_config_sync(
     *,
     report_path: str = "/data/config-sync-report.json",
 ) -> None:
-    """If the boot reconciler overwrote any runtime customization, send the
-    operator a heads-up through Casa's own Telegram endpoint, then mark the
-    report notified to avoid duplicate alerts on an svc-only restart.
+    """If the boot reconciler overwrote any runtime customization, or merged
+    a release's changes into the name lists of a customised ``runtime.yaml``,
+    send the operator a heads-up through Casa's own Telegram endpoint, then
+    mark the report notified to avoid duplicate alerts on an svc-only restart.
 
     Sent directly, not as an LLM turn: a config-overwrite is a system event
     the operator must always see, and an assistant turn could stay silent.
@@ -1164,7 +1165,22 @@ async def _notify_config_sync_locked(channel_manager: Any,
         or report.get("casabak") or report.get("entries_dropped")
         or destructive_merges
     )
-    if not over:
+    # A runtime.yaml whose name lists were merged: one line naming what the
+    # release added and removed. A merge that applied no list change is
+    # silent; a reverted one is in the overwrite list instead.
+    ver = report.get("image_version", "the latest update")
+    list_lines = []
+    for m in report.get("merged", []):
+        changes = "; ".join(
+            f"{verb} {', '.join(m[verb])}" for verb in ("added", "removed")
+            if m.get(verb))
+        if not changes or m.get("reverted"):
+            continue
+        kept = ("Your tool and server lists were kept; other settings were "
+                "replaced." if m.get("top_level_changed")
+                else "Your own changes were kept.")
+        list_lines.append(f"{ver} changed {m['path']}: {changes}. {kept}")
+    if not over and not list_lines:
         return
 
     paths = list(dict.fromkeys(
@@ -1174,7 +1190,6 @@ async def _notify_config_sync_locked(channel_manager: Any,
         + destructive_merges
         + list(report.get("casabak", []))
     ))
-    ver = report.get("image_version", "the latest update")
     listed = ", ".join(paths[:8]) + ("…" if len(paths) > 8 else "")
     content = (
         f"Heads up: applying {ver} overwrote {len(paths)} of your config "
@@ -1182,6 +1197,7 @@ async def _notify_config_sync_locked(channel_manager: Any,
         "Say 'reconcile config' and I'll show what changed (via git history) "
         "and carry any of it back."
     )
+    content = "\n".join(([content] if over else []) + list_lines)
 
     channel = _casa_endpoint(channel_manager)
     if channel is None or not getattr(channel, "is_ready", True):
