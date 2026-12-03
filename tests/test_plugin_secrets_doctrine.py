@@ -69,6 +69,19 @@ def test_secrets_recipe_names_the_world_state_as_the_vault_source():
     assert "(see `config.yaml`)" not in text
 
 
+def test_secrets_recipe_says_when_a_running_agent_takes_the_new_values():
+    """What the configurator tells a person after a reload: when an agent
+    that is already in a conversation runs on the new values, and where to
+    see that it does not yet."""
+    text = _read(_SECRETS)
+    assert ("An agent already in a conversation takes the new values at the next "
+            "message it gets, from you or from a colleague, while it has no turn and "
+            "no helper running, on the same conversation. Until then it keeps the old "
+            "values; `verify_plugin_state` shows `previous_settings_in_use` until it "
+            "has changed over.") in text
+    assert "inherit env at next spawn" not in text
+
+
 def test_add_recipe_makes_wiring_a_required_stage():
     text = _read(_ADD)
     # #1077: the vault-search account is owed for every required variable (the

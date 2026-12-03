@@ -86,6 +86,23 @@ compared against the aware clock, so it is rejected as an invalid entry like any
 value. Nothing rewrites the offending entry, so a gate that treated such a value as an error
 rather than a rejection would fail the same way on every subsequent turn for that channel.
 
+**INV-TURN-018**: A pooled client is reused by a turn of Casa's only if it was built after the latest change to the plugin environment, or it has a turn running or a helper alive; otherwise that turn replaces it and resumes the same conversation. A colleague's message is delivered to a connected main only under the same condition; otherwise the main is first started with a turn of Casa's.
+
+A session's CLI process, and the plugin servers it starts, keep the environment of the
+moment the client connected, so a `plugin_env` reload cannot reach a warm client.
+`plugin_env_conf.applied_generation` counts the reloads that changed a plugin variable
+([`plugin-runtime.md`](plugin-runtime.md)). Each pooled turn hands the pool that count, a
+client carries the count it was built at, and a client built at another count is closed and
+rebuilt like one with a mismatched session id, resuming the conversation. One kept for its
+work in flight is logged (`pool: <key> keeps the plugin settings it started with while it has
+work in flight`). The SDK delivers a colleague's message without a turn of Casa's, so
+`Agent.wake_main` applies the rule before the message is let through
+([`role-trees.md`](role-trees.md)). What it does not cover: a main whose helpers never end
+never changes over; a background shell command of the main's own is not work in flight, and
+the replacement ends it as any close does; a delegated run's client is outside the pool and
+keeps its settings until the run ends; and the replacement resumes as any cold connect does,
+starting afresh where that would.
+
 **INV-TURN-002**: An error result of a turn Casa runs on a pooled client invalidates the pool entry before the client can return to warm, unless `interrupt_turn` asked the CLI to stop that turn; an entry is never left warm after any other error result of such a turn.
 
 The sequencing is looser than "before anything else": the error result is still forwarded to

@@ -175,6 +175,7 @@ class ManagedSdkClient:
     def __init__(self, options, *, origin_ctxvar, cid_ctxvar,
                  make_client=None,
                  monotonic=time.monotonic, binding_digest: str = "",
+                 env_generation: int = 0,
                  tree: "TreeBinding | None" = None,
                  between_turns: Callable[[], dict] | None = None,
                  on_fact: Callable[[Any, float | None, bool], Awaitable[None]] | None = None,
@@ -191,6 +192,10 @@ class ManagedSdkClient:
         # Never mutated to a new identity in place — an identity change forces
         # a fresh ManagedSdkClient.
         self.binding_digest = binding_digest
+        # How often the plugin environment had changed when this client was
+        # built (``plugin_env_conf.applied_generation``): its process keeps
+        # the environment it connected with.
+        self.env_generation = env_generation
         self.origin_holder: dict = {}
         self.cid_box = _CidBox()
         # What a stop finds the turn in flight by, kept from the turn's start
@@ -1387,6 +1392,7 @@ class SdkClientPool:
                    on_success: Callable[[str], Awaitable[None]] | None = None,
                    on_decision: Callable[[str | None, bool, int | None], None] | None = None,
                    binding_digest: str = "",
+                   env_generation: int = 0,
                    tree_factory: Callable[[], dict] | None = None,
                    stop_key: str | None = None,
                    ) -> PoolTurnResult:
@@ -1400,6 +1406,11 @@ class SdkClientPool:
         ``between_turns``, ``on_fact``, ``on_lost``, ``on_closed``); it is
         called when a client is built, after its options. A warm client
         built the other way is not reused.
+
+        ``env_generation`` is how often the plugin environment has changed
+        (``plugin_env_conf.applied_generation``). A warm client built at
+        another count is replaced, resuming its conversation, unless it has
+        work in flight: then it is kept, on the settings it started with.
 
         When provided, ``on_ran`` is called once, before ``on_success``,
         when the turn ended with a result the client took as a success
@@ -1483,7 +1494,16 @@ class SdkClientPool:
                     # connect: a client built for the other kind of session
                     # is closed below like any stale one.
                     and entry.is_main == (tree_factory is not None)
+                    # A client's process keeps the plugin environment it
+                    # connected with. One built before the last change is
+                    # replaced, resuming its conversation, unless that would
+                    # cut work in flight.
+                    and (entry.env_generation == env_generation
+                         or entry.work_in_flight)
                 )
+                if reusable and entry.env_generation != env_generation:
+                    logger.info("pool: %s keeps the plugin settings it started "
+                                "with while it has work in flight", channel_key)
                 if not reusable:
                     if entry.state == "warm":
                         await entry.aclose()
@@ -1495,6 +1515,7 @@ class SdkClientPool:
                         make_client=self._make_client or _default_make_client,
                         monotonic=self._monotonic,
                         binding_digest=binding_digest,
+                        env_generation=env_generation,
                         **(tree_factory() if tree_factory is not None else {}),
                     )
                     fresh_client.lock = entry.lock    # keep the held lock
@@ -2038,6 +2059,15 @@ class SdkClientPool:
             if entry.cut_settled:
                 self._draining.pop(entry, None)
         self._forget_settled()
+
+    def behind(self, env_generation: int) -> list[str]:
+        """The keys of the connected clients built at another count of
+        plugin-environment changes than *env_generation*. Such a client runs
+        on the settings it started with until a turn replaces it or it is
+        closed."""
+        return [key for key, entry in list(self._entries.items())
+                if entry.state in ("warm", "in_turn")
+                and entry.env_generation != env_generation]
 
     def _channel_of(self, channel_key: str) -> str:
         return channel_key.partition("-")[0]

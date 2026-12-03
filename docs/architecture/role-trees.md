@@ -139,7 +139,7 @@ role whose chat the person has not opened, or whose bot is not up, cannot be rea
 sender is told why: to have the person open a chat he has never opened, or that the role
 cannot be reached right now when a chat he opened before is not open now, whatever keeps it
 so, or its bot is not up (`Agent._chat_unreachable`); a connected main is taken as it is;
-an idle one is started by a line of
+an idle one, or one idle on outdated plugin settings (INV-TURN-018), is started by a line of
 Casa's ("<sender> is about to write to you. Nothing to do yet.") and the sender waits until
 its session is connected, for at most `role_tree.WAKE_WAIT_S` (60 s; the hook's own timeout is
 that and `hooks.TREE_HOOK_SPARE_S`, 30 s, more). A message Casa lets through is counted in the

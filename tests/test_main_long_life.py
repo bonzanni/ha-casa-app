@@ -164,7 +164,7 @@ class Rig:
                 "on_fact": on_fact}
 
     def turn(self, prompt: str = "hello", *, cid: str = "c1", main: bool = True,
-             handed: list | None = None) -> asyncio.Task:
+             handed: list | None = None, env_generation: int = 0) -> asyncio.Task:
         async def options(is_fresh, resume_sid):
             self.builds.append((is_fresh, resume_sid))
             return "main" if main else "other"
@@ -175,7 +175,7 @@ class Rig:
         return asyncio.create_task(self.pool.turn(
             channel_key=KEY, channel="telegram", prompt=prompt, origin={"cid": cid},
             cid=cid, build_options=options, on_message=on_message, on_success=self.publish,
-            tree_factory=self._tree if main else None))
+            tree_factory=self._tree if main else None, env_generation=env_generation))
 
     async def wrote(self) -> str:
         return await asyncio.wait_for(self.writes.get(), WAIT)
@@ -659,3 +659,45 @@ async def test_any_other_session_start_adds_nothing(source):
     # a compaction with no helper alive, or in a task bound to no main
     assert await _session_start("compact", TreeState()) == {}
     assert await _session_start("compact", None) == {}
+
+
+# --- the plugin environment changed while the main has work in flight -------------------------
+
+async def test_a_changed_plugin_environment_waits_for_a_main_with_work_in_flight(rig, caplog):
+    """The pool is told at each turn how often the plugin environment has
+    changed. A main built before the last change keeps its client, and the
+    settings it started with, while a helper of its is alive; once the helper
+    has ended, its next turn is on a new client that resumes the conversation."""
+    await first_turn(rig, started(W1, description="Check the bank statements"))
+    main = rig.client
+
+    with caplog.at_level("INFO", logger="sdk_client_pool"):
+        task = rig.turn("Any news?", env_generation=1)
+        u = await rig.wrote()
+        assert rig.clients == [main] and main.disconnects == 0
+        main.feed(init(), echo(u), text("Not yet."), result())
+        turn = await asyncio.wait_for(task, WAIT)
+    assert rig.builds == [(False, SID)]
+    assert rig.entry_client().helpers_alive() == ["Check the bank statements"]
+    assert [r.getMessage() for r in caplog.records
+            if r.name == "sdk_client_pool" and "plugin settings" in r.getMessage()] == [
+        f"pool: {KEY} keeps the plugin settings it started with while it has work in flight"]
+
+    main.feed(updated(W1, "completed"))
+    await main.read()
+    task = rig.turn("And now?", env_generation=1)
+    u = await rig.wrote()
+    assert len(rig.clients) == 2 and main.disconnects == 1
+    rig.client.feed(init(), echo(u), text("Done."), result())
+    turn = await asyncio.wait_for(task, WAIT)
+    # the same conversation, resumed on the new client
+    assert (turn.sid, turn.resume_sid, turn.is_fresh) == (SID, SID, False)
+    assert rig.builds == [(False, SID), (False, SID)]
+    assert contents(rig.client) == ["And now?"]
+
+    # the new client is the current one: nothing replaces it at the next turn
+    task = rig.turn("Thanks.", env_generation=1)
+    u = await rig.wrote()
+    rig.client.feed(init(), echo(u), text("ok"), result())
+    await asyncio.wait_for(task, WAIT)
+    assert len(rig.clients) == 2 and rig.client.disconnects == 0

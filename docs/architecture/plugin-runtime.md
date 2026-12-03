@@ -27,7 +27,15 @@ not-ready state instead (INV-PLUG-009).
 
 Two more attachment paths are easy to miss. **Plugin environment values live in a
 mode-0600 conf file** re-sourced into the process only by the plugin-env reload scope —
-deleting an entry from the file changes nothing until that reload runs. Every writer holds
+deleting an entry from the file changes nothing until that reload runs. The reload changes
+Casa's own environment; a session that is already running keeps the values its process
+connected with. So the reload counts a change (`plugin_env_conf.note_applied_change`; its
+actions carry `plugin_env_changed` only when a variable was set, changed, dropped or could no
+longer be resolved), and each agent's session is replaced at its next turn, on the same
+conversation, once nothing is in flight on it (INV-TURN-018 in
+[`sdk-client-pool.md`](sdk-client-pool.md)). Until then `verify_plugin_state` adds
+`previous_settings_in_use: true` to the row of an agent that holds a session from before the
+change; the field is information and grades nothing. Every writer holds
 one lock across its read-modify-write, so overlapping edits cannot lose one another; an
 Erase everything uninstall deletes the removed plugin's lines itself and runs the reload
 ([`plugin-erasure.md`](plugin-erasure.md), INV-PLUG-040). **Plugin media

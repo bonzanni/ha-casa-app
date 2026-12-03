@@ -33,6 +33,7 @@ from claude_agent_sdk import (
 )
 
 import guest_run
+import plugin_env_conf
 import plugin_registry
 import role_tree
 import tool_descriptions
@@ -2877,6 +2878,10 @@ class Agent:
                     # What a Stop on this turn's draft finds it by.
                     stop_key=scope.stop_key,
                     binding_digest=self.config.binding_digest,
+                    # A client built before the plugin environment last
+                    # changed is replaced by the pool once nothing is in
+                    # flight on it.
+                    env_generation=plugin_env_conf.applied_generation(),
                     on_message=on_message,
                     # The pool's verdict that the turn ended with a result it
                     # took as a success, given before the session is published.
@@ -4560,11 +4565,22 @@ class Agent:
         return close()
 
     def _main_connected(self, identity: MainIdentity) -> bool:
-        """Whether the session of *identity*'s main has a live process now:
-        its pooled client is a main's and is idle or in a turn."""
+        """Whether the session of *identity*'s main has a live process now
+        that a colleague's message can go to as it is: its pooled client is a
+        main's, is idle or in a turn, and was built since the plugin
+        environment last changed or has work in flight. The pool reuses a
+        client for a turn of Casa's by the same rule."""
         entry = self._pool._entries.get(identity.channel_key)
         return (entry is not None and entry.is_main
-                and entry.state in ("warm", "in_turn"))
+                and entry.state in ("warm", "in_turn")
+                and (entry.env_generation == plugin_env_conf.applied_generation()
+                     or entry.work_in_flight))
+
+    def previous_settings_in_use(self) -> bool:
+        """Whether a connected session of this agent's was started before the
+        plugin environment last changed, and so still runs on the earlier
+        values. For ``verify_plugin_state``; read-only."""
+        return bool(self._pool.behind(plugin_env_conf.applied_generation()))
 
     async def wake_main(self, sender: str) -> str | None:
         """Make sure this agent's main is there to take a message from the
@@ -4580,7 +4596,14 @@ class Agent:
         whatever turn it is in. An idle one is started with a turn of its
         own, a line of Casa's dispatched like any message, and the sender
         waits until its session is connected, for at most
-        ``role_tree.WAKE_WAIT_S``."""
+        ``role_tree.WAKE_WAIT_S``. A connected main with nothing in flight
+        whose client was built before the plugin environment last changed is
+        started the same way: the line's turn replaces its client, and the
+        sender waits for the new one (:meth:`_main_connected`).
+
+        The colleague's message itself is delivered by the SDK, not by a
+        turn of Casa's, so this is the one place its recipient's plugin
+        settings can be brought up to date before it arrives."""
         role = self.config.role
         name = (self.config.character.name or "").strip() or role
         unreachable = f"{name} can't be reached right now."

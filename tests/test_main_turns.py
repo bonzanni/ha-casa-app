@@ -56,6 +56,7 @@ from own_voice_world import (
     ALEX_BOT, CASA_BOT, OPERATOR, NetworkError, World, created, make_lifecycle, specialist,
     update,
 )
+from plugin_env_support import applied_at_start, reload_with
 from plugin_fixtures import mk_registry
 from plugin_registry import reload_snapshot
 from provenance import turn_provenance
@@ -716,6 +717,62 @@ async def test_a_connected_main_is_not_waited_on(home):
     for side in (ellen, alex):
         side.sdk.feed(text("done"), result())
         await side.finished()
+
+
+async def test_an_idle_connected_main_behind_on_the_plugin_settings_is_started_anew(
+        home, monkeypatch):
+    """A colleague's message reaches a connected main without a turn of
+    Casa's. An idle main whose session was started before the plugin
+    environment last changed would answer it on the old values, so it is
+    woken like one that is not connected: the wake line's turn replaces its
+    client, on the same conversation, and the sender waits for that."""
+    alex = home.alex
+    applied_at_start(monkeypatch, "old")
+    await his_turn(home, alex, "hello")
+    first = alex.sdk.last
+    assert alex.entry().state == "warm"
+    await reload_with(monkeypatch, "new")
+    alex.sdk.connect_gate = asyncio.Event()
+
+    waking = asyncio.create_task(alex.agent.wake_main("Ellen"))
+    await settle()
+    assert not waking.done()                        # the sender waits
+    await until(lambda: len(alex.sdk.clients) == 2)
+    assert first.disconnects == 1 and alex.entry().state == "new"
+    assert not waking.done()                        # until the new session is connected
+    alex.sdk.connect_gate.set()
+    assert await asyncio.wait_for(waking, WAIT) is None
+
+    assert notes_of(alex) == ["Ellen is about to write to you. Nothing to do yet."]
+    assert alex.sdk.last.options.resume == SID      # the conversation he was in
+    u = await alex.sdk.wrote()
+    alex.sdk.feed(init(), echo(u), text("Standing by."), result())
+    await alex.finished()
+    assert said(alex.bot) == ["ok"]                 # he is shown nothing of it
+
+    # the session is on the current settings now: taken as it is
+    assert await asyncio.wait_for(alex.agent.wake_main("Ellen"), 1.0) is None
+    await settle()
+    assert len(notes_of(alex)) == 1 and len(alex.sdk.clients) == 2
+
+
+async def test_a_main_behind_on_the_plugin_settings_with_a_helper_alive_is_taken_as_it_is(
+        home, monkeypatch):
+    """Replacing its client would end the helper: the main keeps the settings
+    it started with, and a colleague's message goes to it as it is."""
+    alex = home.alex
+    applied_at_start(monkeypatch, "old")
+    await his_turn(home, alex, "hello", started(W1))
+    await reload_with(monkeypatch, "new")
+    assert alex.entry().state == "warm" and alex.entry().helpers_alive() == ["a job"]
+
+    waking = asyncio.create_task(alex.agent.wake_main("Ellen"))
+    await settle()
+    assert notes_of(alex) == [] and len(alex.sdk.clients) == 1
+    assert alex.sdk.last.disconnects == 0 and alex.entry().helpers_alive() == ["a job"]
+    assert await asyncio.wait_for(waking, 1.0) is None
+    alex.sdk.feed(updated(W1, "completed"))
+    await alex.sdk.read()
 
 
 async def test_waking_an_idle_main_starts_it_with_a_note_turn(home):

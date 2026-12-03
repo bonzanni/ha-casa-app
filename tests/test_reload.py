@@ -717,6 +717,101 @@ class TestReloadPluginEnv:
         assert os.environ["PLAIN_A"] == "a"
         assert "REF_B" not in os.environ
 
+    @pytest.mark.parametrize("before, after, changed", [
+        ({"CASA_TEST_A": "1"}, {"CASA_TEST_A": "1"}, False),
+        ({"CASA_TEST_A": "1"}, {"CASA_TEST_A": "2"}, True),
+        ({}, {"CASA_TEST_A": "1"}, True),
+        ({"CASA_TEST_A": "1"}, {}, True),
+        ({"CASA_TEST_A": "1"}, {"CASA_TEST_A": "op://v/i/f"}, True),
+        ({"CASA_TEST_A": "op://v/i/f"}, {"CASA_TEST_A": "op://v/i/f"}, False),
+    ], ids=["the same value", "another value", "a new entry", "a dropped entry",
+            "no longer resolved", "still not resolved"])
+    async def test_the_reload_says_whether_the_plugin_environment_changed(
+            self, monkeypatch, before, after, changed):
+        """A reload that leaves every plugin variable as it was is not a
+        change: it adds no ``plugin_env_changed`` action and does not move
+        the count running sessions are compared with. One that sets another
+        value, adds or drops a variable, or can no longer resolve one, does
+        both, once."""
+        import plugin_env_conf
+        import reload as reload_mod
+        import tools as tools_mod
+        from reload import dispatch, register_handler, reload_plugin_env
+        register_handler("plugin_env", reload_plugin_env)
+        monkeypatch.setattr(tools_mod, "_regenerate_plugin_health", lambda extra: None)
+
+        def _resolve(value):
+            if value.startswith("op://"):
+                raise RuntimeError("op read failed")
+            return value
+        monkeypatch.setattr("secrets_resolver.resolve", _resolve)
+        monkeypatch.setenv("CASA_TEST_A", "from an earlier start")
+        monkeypatch.setattr(reload_mod, "_PLUGIN_ENV_LAST_KEYS", {"CASA_TEST_A"})
+        runtime = _make_runtime()
+        monkeypatch.setattr("plugin_env_conf.read_entries", lambda: before)
+        await dispatch("plugin_env", runtime=runtime)
+
+        monkeypatch.setattr("plugin_env_conf.read_entries", lambda: after)
+        before_count = plugin_env_conf.applied_generation()
+        result = await dispatch("plugin_env", runtime=runtime)
+
+        assert result["status"] == "ok"
+        assert ("plugin_env_changed" in result["actions"]) is changed
+        count = plugin_env_conf.applied_generation()
+        assert count - before_count == int(changed)
+        again = await dispatch("plugin_env", runtime=runtime)
+        assert "plugin_env_changed" not in again["actions"]
+        assert plugin_env_conf.applied_generation() == count
+        monkeypatch.setattr("plugin_env_conf.read_entries",
+                            lambda: {"CASA_TEST_A": "yet another"})
+        await dispatch("plugin_env", runtime=runtime)
+        assert plugin_env_conf.applied_generation() == count + 1
+
+    async def test_a_reload_cancelled_during_a_lookup_still_counts_its_change(
+            self, monkeypatch):
+        """A reload cancelled while it resolves a later entry, then retried,
+        leaves the new value in the environment AND the count moved past
+        what a client built before the first attempt holds: otherwise that
+        client is never found behind and keeps the old value."""
+        import threading
+        import plugin_env_conf
+        import reload as reload_mod
+        import tools as tools_mod
+        from reload import reload_plugin_env
+        monkeypatch.setattr(tools_mod, "_regenerate_plugin_health", lambda extra: None)
+
+        started, release = threading.Event(), threading.Event()
+        calls = {"B": 0}
+
+        def _resolve(value):
+            if value == "op://v/i/b":
+                calls["B"] += 1
+                if calls["B"] == 1:
+                    started.set()
+                    release.wait(5)
+                return "b"
+            return value
+        monkeypatch.setattr("secrets_resolver.resolve", _resolve)
+        monkeypatch.setenv("CASA_TEST_A", "1")
+        monkeypatch.setenv("CASA_TEST_B", "b")
+        monkeypatch.setattr(reload_mod, "_PLUGIN_ENV_LAST_KEYS",
+                            {"CASA_TEST_A", "CASA_TEST_B"})
+        monkeypatch.setattr("plugin_env_conf.read_entries",
+                            lambda: {"CASA_TEST_A": "2",
+                                     "CASA_TEST_B": "op://v/i/b"})
+        built_at = plugin_env_conf.applied_generation()
+
+        task = asyncio.create_task(reload_plugin_env(_make_runtime()))
+        await asyncio.to_thread(started.wait, 5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        release.set()
+
+        await reload_plugin_env(_make_runtime())
+        assert os.environ["CASA_TEST_A"] == "2"
+        assert plugin_env_conf.applied_generation() == built_at + 1
+
     async def test_regenerates_plugin_health_after_env_applied(self, monkeypatch):
         """P4b (2026-07-18 self-containment plan): a secrets-only repair must
         clear a stale-red plugin-health.json — reload regenerates + notifies

@@ -16352,6 +16352,16 @@ def _tool_verify_plugin_state(
                     row["ready"] = False
                     row["reasons"] = ["reload_required"]
                     stale_targets.append(target)
+                # Information only: a connected session of this agent's was
+                # started before the plugin environment last changed and
+                # still runs on the earlier values. Never grades the row,
+                # and a failed read leaves the field out.
+                try:
+                    behind = agent.previous_settings_in_use()
+                except Exception:  # noqa: BLE001
+                    behind = False
+                if behind is True:
+                    row["previous_settings_in_use"] = True
             else:
                 row["state"] = "dormant"
         elif tier == "executor":
@@ -16452,7 +16462,9 @@ _SETUP_PROVIDED_REASON = (
     "Check tool readiness, secret resolution, and MCP cache status for a "
     "plugin. Readiness rows cover the assignments Casa serves; an ignored "
     "worker (executor:) assignment is listed under desired.ignored_targets "
-    "and is not graded, because it is never loaded.",
+    "and is not graded, because it is never loaded. A row with "
+    "previous_settings_in_use: true is an agent whose running session "
+    "still uses the plugin settings from before their last change.",
     {"plugin_name": str},
 )
 async def verify_plugin_state(args: dict) -> dict:

@@ -148,7 +148,11 @@ required var.
 
 `plugin-env.conf` is re-sourced into `os.environ` by
 `casa_reload(scope='plugin_env')` — sub-second, in-process.
-A live agent's MCP-server subprocesses inherit env at next spawn.
+An agent already in a conversation takes the new values at the next
+message it gets, from you or from a colleague, while it has no turn and
+no helper running, on the same conversation. Until then it keeps the old
+values; `verify_plugin_state` shows `previous_settings_in_use` until it
+has changed over.
 The reload also **regenerates `plugin-health.json`** from the new
 effective environment (action `plugin_health_regenerated`), so a
 now-resolved plugin clears its stale health issue without a registry

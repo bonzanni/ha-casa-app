@@ -26,8 +26,26 @@ _VAR_NAME_RE = re.compile(r"^[A-Z_][A-Z0-9_]*$")
 _WRITE_LOCK = threading.Lock()
 
 
+# How many reloads have changed the plugin environment since Casa started.
+_applied_generation = 0
+
+
 class PluginEnvConfError(ValueError):
     """Raised on invalid var names or I/O failure."""
+
+
+def applied_generation() -> int:
+    """How many times a ``plugin_env`` reload has changed the plugin
+    environment since Casa started. A session's process, and the plugin
+    servers it starts, keep the environment of the moment it connected: a
+    client built at an earlier count runs on the values of that moment."""
+    return _applied_generation
+
+
+def note_applied_change() -> None:
+    """A reload has changed the plugin environment (``reload.reload_plugin_env``)."""
+    global _applied_generation
+    _applied_generation += 1
 
 
 def read_entries() -> dict[str, str]:

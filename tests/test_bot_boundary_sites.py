@@ -560,6 +560,7 @@ IDENTITY_SITE_HITS = {
     },
     "sdk_client_pool.py": {
         "SdkClientPool.__init__": 1, "SdkClientPool._counted": 1, "SdkClientPool._drop": 2,
+        "SdkClientPool.behind": 1,
         "SdkClientPool._enforce_caps._lru": 1,
         "SdkClientPool._entry_stub": 2, "SdkClientPool._evict": 2,
         "SdkClientPool._sweep_once": 2, "SdkClientPool.close_key": 2, "SdkClientPool.turn": 6,
