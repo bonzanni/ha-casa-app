@@ -337,8 +337,10 @@ def compute_desired(
                 continue
 
             if acks.get(identity) is None:
-                # Still listed, so a plugin mutation or reload re-asks it
-                # and consent_reprompt reports it denied — the way back.
+                # Still listed, so a plugin mutation or reload re-asks a
+                # denied one (the way back: consent_reprompt reports it
+                # denied) and an unanswered one whose card has not already
+                # timed out (consent_reprompt re-issues that one).
                 out.consent_needed.append(declared)
                 if acks.is_denied(identity):
                     # The operator turned THIS subscription off (Deny, or
@@ -568,6 +570,7 @@ def _fire_consent_prompts(pending: "list[dict]", *, role_configs: dict,
                           channel_manager: Any, acks: Any,
                           resolver: Any, entries: Any) -> None:
     import authz_grants
+    import consent_lapses
     import event_consent
     import trigger_consent
 
@@ -600,6 +603,17 @@ def _fire_consent_prompts(pending: "list[dict]", *, role_configs: dict,
 
     for p in pending:
         try:
+            # #1748: a card for this subscription already timed out
+            # unanswered. Only the KEYBOARD is skipped: the subscription is
+            # still waiting for its answer. A denied one is asked as always:
+            # consent_reprompt refuses it, so this pass is its way back.
+            if (consent_lapses.lapsed(p["artifact_id"], "event", p["identity"])
+                    and not acks.is_denied(p["identity"])):
+                logger.info(
+                    "event consent card not posted again: the last one "
+                    "expired unanswered (subscriber=%s emitter=%s event=%s)",
+                    p["subscriber"], p["emitter"], p["event"])
+                continue
             event_consent.prompt_event_consent(
                 coordinator=authz_grants.CHALLENGES, channel=channel,
                 chat_id=chat_id, operator_id=operator_id,

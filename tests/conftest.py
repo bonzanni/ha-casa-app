@@ -600,6 +600,23 @@ def _approval_card_model_unreachable(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _consent_lapses_in_test_tmp(tmp_path):
+    """#1748: the record of consent cards that timed out unanswered is a file
+    under ``/data``, plus the state a failed write left in the module. Each
+    test gets its own file in its tmp dir and a module that holds nothing: no
+    test writes under ``/data`` and none reads what another test left. The
+    patch is this fixture's own, for the whole test, so a test that undoes its
+    ``monkeypatch`` does not put the ``/data`` path back.
+    ``consent_lapses`` imports only the standard library and ``atomic_io``,
+    so this is safe in the SDK-less root lane."""
+    import consent_lapses
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(consent_lapses, "PATH", tmp_path / "consent-lapses.json")
+        patch.setattr(consent_lapses, "_unsaved", None)
+        yield
+
+
+@pytest.fixture(autouse=True)
 def _fresh_pad_store(monkeypatch):
     """Give every test a fresh scratchpad store, so one test's pads never leak
     into the next."""

@@ -150,8 +150,13 @@ surface whose Approve commits; a consent question relayed through an ask (your
 own question, or the assistant's `ask_user`) renders an identical
 Approve/Deny, accepts the tap, acks it — and commits NOTHING, wedging setup
 behind a consent the operator believes they gave. So NEVER re-ask a consent
-yourself: when health shows `*_pending_ack` and no keyboard is live, call
-`consent_reprompt` and relay its result. It reports consents the operator
+yourself. Call `consent_reprompt` only when the operator asks for the question
+again, and relay its result. Do not call it because health shows
+`*_pending_ack` or because a card expired: it checks the pending consents of
+every plugin and posts a card wherever one is needed. If a consent card
+expired during your run and the operator had not denied that consent, say in
+your answer that the approval is still open and that the operator can ask for
+the card again. `consent_reprompt` reports consents the operator
 explicitly DENIED without re-asking them (a new mutation or `casa_reload`
 re-asks) and fails typed (`delivery_failed`) when no keyboard could actually
 be delivered — do not report success it does not claim.

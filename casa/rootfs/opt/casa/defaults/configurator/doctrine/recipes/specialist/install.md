@@ -232,8 +232,11 @@ call `plugin_add` for a specialist's declared plugin — see `recipes/plugin/add
   `*_pending_ack` after commit) through your own question, or asking the
   assistant to `ask_user` it (#494): those surfaces accept the Approve tap and
   commit NOTHING — the routing ledger stays empty and setup wedges. The
-  server-posted DM keyboard is the only committing surface; when it expired or
-  was missed, call `consent_reprompt` and relay its result.
+  server-posted DM keyboard is the only committing surface. Call
+  `consent_reprompt` only when the operator asks for the question again, and
+  relay its result. If the card expired during your run and the operator had
+  not denied that consent, say in your answer that the approval is still open
+  and that the operator can ask for the card again.
 - Re-approving a DIFFERENT re-fetch under the same slug: a second `specialist_install_inspect` call
   yields a NEW `root_digest` (and a NEW `receipt_id`) if the repo moved (or any bundled
   persona/corpus/plugin dependency changed), and other settings are other values: either needs a

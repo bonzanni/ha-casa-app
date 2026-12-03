@@ -117,8 +117,10 @@ artifact-publishing paths — `plugin_add`, `plugin_update`, and a specialist's 
 plugins — without a hook at any of them. The setup tool itself is resolved at dispatch
 time from the current manifest, so an update that changes `casa.setupTool` while leaving
 `casa.callbacks` byte-identical still runs the new tool without binding the setup
-contract into a consent identity. A denial marks the obligation refused rather than
-dispatching; a later re-prompt for the same artifact re-arms it, which is also how a
+contract into a consent identity. A denial marks its round member denied, and so does a card
+nobody answered; when the authoritative round settles with a denied member the obligation is
+refused rather than dispatched, and the next lifecycle pass that sees a consent still pending
+re-arms it, which is also how a
 re-consent that re-mints a secret gets setup re-run on an unchanged artifact. A plugin
 that names a setup tool only in a producer handoff or a README, with no `casa.setupTool`,
 has no supported automatic path before v1.0 — nobody runs it, and the configurator says
@@ -203,11 +205,14 @@ reported.
 
 **A consent round settles with any denial.** The obligation is refused and nothing is
 dispatched; the operator gets one note naming re-consent as the way forward, not a manual
-run they have no tool call for. A later re-prompt for the same artifact re-arms it — via
-`ensure_obligation` when a lifecycle pass sees the consent pending again, or, for an
+run they have no tool call for. The obligation is re-armed for the same artifact via
+`ensure_obligation` when a lifecycle pass sees the consent pending again, whether that pass
+posts a card or, for a card that timed out unanswered, does not (INV-TOOL-016). After a
+recorded timeout with no explicit denial the row is re-armed once and then holds as
+`pending`/`awaiting_verdict` with the consent an open member of its round; a denied consent is asked again by each prompting pass; each of those cards that ends denied or unanswered marks its round member denied, and the row is refused again when the authoritative round settles with a denial, for the next pass to re-arm. For an
 approval arriving through the on-demand [`consent_reprompt`](plugin-mutation-tools.md)
 path after the round was already consumed (an expired keyboard settles its member as
-denied), via the same synchronous commit step that persists the ack: a refused obligation
+denied), it is re-armed by the same synchronous commit step that persists the ack: a refused obligation
 whose exact artifact still resolves is re-armed to `pending`/`awaiting_verdict`, and the
 approve-time reconcile's fresh authoritative seal releases it.
 

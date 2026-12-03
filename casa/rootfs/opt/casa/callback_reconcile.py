@@ -893,6 +893,8 @@ def _fire_consent_prompts(
 ) -> None:
     import authz_grants
     import callback_consent
+    import consent_denials
+    import consent_lapses
     import trigger_consent
 
     # Rule C: a consent card is Casa's own and goes to the operator's chat on
@@ -923,6 +925,20 @@ def _fire_consent_prompts(
     # plugin's setup tool while a consent is still open.
     for p in pending:
         try:
+            # #1748: a card for this consent already timed out unanswered.
+            # Only the KEYBOARD is skipped, here, after the round was sealed:
+            # the consent is still pending and still a member. A denied
+            # consent is asked as always: consent_reprompt refuses it, so
+            # this pass is its way back.
+            if (consent_lapses.lapsed(
+                    p["artifact_id"], "callback", p["identity"])
+                    and not consent_denials.denied(
+                        consent_denials.key("callback", p["identity"]))):
+                logger.info(
+                    "callback consent card not posted again: the last one "
+                    "expired unanswered (plugin=%s callback=%s)",
+                    p["plugin"], p["effective"])
+                continue
             callback_consent.prompt_callback_consent(
                 coordinator=authz_grants.CHALLENGES, channel=channel,
                 chat_id=chat_id, operator_id=operator_id, acks=acks,

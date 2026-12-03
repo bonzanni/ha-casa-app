@@ -10,8 +10,10 @@ digest). This module is the callback flavor on the generic
 * Approve → record the ack in :mod:`callback_acks` (the SYNCHRONOUS commit
   step, before any await) and fire a reconcile so the endpoint opens — never
   an agent-continuation dispatch.
-* Deny / expiry → the callback stays closed (``callback_pending_ack``); the
-  next lifecycle reconcile may re-prompt.
+* Deny / expiry → the callback stays closed (``callback_pending_ack``). A
+  later reconcile pass asks a denied consent again; a card that timed out
+  unanswered is recorded in :mod:`consent_lapses`, and the passes do not post
+  it again while that record stands (``consent_reprompt`` does).
 
 What the operator is approving is deliberately NARROWER than a trigger, and
 the prose says so: a callback grants no turn into a role and no memory access,
@@ -121,6 +123,10 @@ def prompt_callback_consent(
         # absent and the finish hook edits the internal-error text — a consent
         # that failed to persist must never open an endpoint.
         import consent_denials
+        import consent_lapses
+        # Either button is an answer: an earlier card's timeout no longer
+        # keeps the passes from asking.
+        consent_lapses.forget(artifact_id, "callback", identity)
         if idx != 0:
             # #494: the operator's latest decision is a Deny — recorded in
             # this same commit-ordered step so the on-demand re-prompt path
@@ -174,11 +180,18 @@ def prompt_callback_consent(
             logger.exception("setup-episode feed failed (plugin=%s)", plugin)
 
     def _finish_factory(message_id: int, req: Any) -> Callable[[dict], Any]:
+        # Built when the post returns. A request that settled while the card
+        # was being posted never stood where it could be answered.
+        stood = not req._future.done()
+
         async def _finish(outcome: dict) -> None:
             o = outcome.get("outcome") if isinstance(outcome, dict) else None
             if o != "answered":
                 import ask_retirement
 
+                if o == "no_answer" and stood:
+                    import consent_lapses
+                    consent_lapses.record(artifact_id, "callback", identity)
                 # #933: the reason the broker delivered names the cause;
                 # a withdrawal is not an expiry.
                 await channel.edit_dm_message(

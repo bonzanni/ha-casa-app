@@ -286,7 +286,8 @@ leaves the plugin unroutable.
 **Re-issuing an expired consent DM** is the `consent_reprompt` tool's job — the prompt-only
 re-issue shared by all three consent kinds (its contract is in
 [`plugin-mutation-tools.md`](plugin-mutation-tools.md)), which skips triggers the operator
-explicitly denied.
+explicitly denied. A later reconcile pass is the reverse: it posts a denied consent's card and
+not one that timed out unanswered (INV-TOOL-016).
 
 **Changing when reconciliation runs** changes what a stale overlay can survive. It is hooked
 at boot, at plugin lifecycle changes, at consent and revocation, and at exactly four reload

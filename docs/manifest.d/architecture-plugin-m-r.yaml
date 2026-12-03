@@ -4,19 +4,22 @@
 
 - doc: architecture/plugin-mutation-tools.md
   summary: What the plugin and specialist mutation tools guarantee — the commit-then-converge ordering and what an envelope may claim about an integration.
-  when_changing: plugin mutation sequencing, a plugin or specialist mutation envelope, what a result may say about an integration being live, or re-issuing a plugin-consent DM on demand
+  when_changing: plugin mutation sequencing, a plugin or specialist mutation envelope, what a result may say about an integration being live, re-issuing a plugin-consent DM on demand, or when a reconcile pass posts a plugin-consent card again
   covers:
     - casa/rootfs/opt/casa/tools.py::plugin_add
     - casa/rootfs/opt/casa/tools.py::_to_thread_settled
     - casa/rootfs/opt/casa/consent_denials.py
+    - casa/rootfs/opt/casa/consent_lapses.py
   tests:
     - tests/test_plugin_tools.py
     - tests/test_assistant_prompts.py
     - tests/test_plugin_confirmed_refusal_leaves_artifact.py
     - tests/test_plugin_tools_cancel_settles.py
+    - tests/test_consent_lapses.py
   related: [architecture/tools-interface.md, architecture/plugins.md, architecture/plugin-setup.md, architecture/plugin-health.md, architecture/plugin-secret-exploration.md, architecture/plugin-removal.md]
-  defines_invariants: [INV-TOOL-003, INV-TOOL-004, INV-TOOL-005, INV-TOOL-015]
+  defines_invariants: [INV-TOOL-003, INV-TOOL-004, INV-TOOL-005, INV-TOOL-015, INV-TOOL-016]
   invariant_tests:
+    INV-TOOL-016: [tests/test_consent_lapses.py::test_a_card_that_timed_out_unanswered_is_not_posted_by_later_passes, tests/test_consent_lapses.py::test_a_denied_consent_whose_next_card_lapses_is_still_asked, tests/test_consent_lapses.py::test_consent_reprompt_posts_a_lapsed_card_and_keeps_the_record, tests/test_consent_lapses.py::test_approve_on_a_later_card_erases_the_record, tests/test_consent_lapses.py::test_deny_on_a_later_card_erases_the_record, tests/test_consent_lapses.py::test_plugin_remove_erases_the_record_so_a_reinstall_is_asked, tests/test_consent_lapses.py::test_plugin_update_erases_the_old_artifacts_record, tests/test_consent_lapses.py::test_a_withdrawn_card_leaves_no_record, tests/test_consent_lapses.py::test_a_card_posted_after_its_request_timed_out_leaves_no_record, tests/test_consent_lapses.py::test_a_corrupt_record_file_makes_the_pass_ask, tests/test_consent_lapses.py::test_after_a_failed_write_nothing_is_suppressed_until_a_write_succeeds, tests/test_consent_lapses.py::test_a_failed_erasure_on_plugin_remove_still_lets_a_reinstall_be_asked, tests/test_consent_lapses.py::test_an_erasure_that_could_not_read_the_file_drops_what_the_file_held, tests/test_consent_lapses.py::test_an_erasure_on_plugin_remove_that_cannot_read_the_file_still_lets_a_reinstall_be_asked, tests/test_plugin_setup_single_runner.py::test_a_lapsed_consent_is_still_pending_still_a_member_and_still_holds_setup]
     INV-TOOL-003: [tests/test_plugin_tools.py::test_envelope_pre_activation_failure_is_pinned_shape]
     INV-TOOL-015: [tests/test_plugin_tools_cancel_settles.py::test_cancelled_plugin_add_holds_the_lock_until_its_worker_finishes, tests/test_plugin_tools_cancel_settles.py::test_every_thread_hop_under_the_plugin_lock_settles_through_cancellation]
     INV-TOOL-004: [tests/test_plugin_tools.py::test_envelope_committed_but_not_ready]

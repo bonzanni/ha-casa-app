@@ -39,8 +39,9 @@ So the hand-back is gone and this facility is the only runner. The model:
   secret gets setup re-run on an unchanged artifact. ``refused`` is therefore a
   record of the last settlement rather than a permanent barrier — Casa's
   consent layer does not persist a denial either (an unacked consent stays
-  pending and is re-prompted), and the barrier that matters is that nothing
-  dispatches without a release.
+  pending; a pass asks it again unless its card timed out unanswered, which
+  ``consent_reprompt`` re-issues), and the barrier that matters is that
+  nothing dispatches without a release.
 * **The setup tool is resolved at DISPATCH time**, live from the current
   manifest — which is why an update that changes ``casa.setupTool`` while
   leaving ``casa.callbacks`` byte-identical still runs the NEW tool (attempt
@@ -874,8 +875,9 @@ def ensure_obligation(*, plugin: str, artifact_id: str,
 
     ``consent_pending`` says whether the reconciler currently sees an
     UNACKED consent for this exact artifact. A terminal row plus a pending
-    consent means setup is owed again — the operator is about to be prompted
-    afresh, and an approval must be able to run setup — so the row is RE-ARMED
+    consent means setup is owed again — the consent can still be approved (on
+    a card this pass posts, or on one ``consent_reprompt`` re-issues), and an
+    approval must be able to run setup — so the row is RE-ARMED
     to ``pending`` with the next generation. That is what makes a
     revoked-then-reapproved trigger re-run setup on an unchanged artifact,
     whose secret is re-minted and would otherwise leave the external service

@@ -159,6 +159,40 @@ assert each shipped surface carries the prohibition and has not reverted to a
 previously-shipped phrasing, which is not the same as proving no new phrasing can express the
 claim.
 
+**INV-TOOL-016**: A plugin consent card that timed out unanswered is recorded for the plugin's artifact, and while the record stands no reconcile pass posts a card for that consent again unless the operator explicitly denied it; a tap on a later card for it or the artifact's invalidation erases the record, `consent_reprompt` posts whatever the record says, and nothing that decides acks, routing, setup-round membership, settlement or setup dispatch reads it.
+
+The record is `consent_lapses` (`/data/consent-lapses.json`: artifact id to `<kind>:<identity>`,
+for trigger, callback and event consents). A card's finish hook writes it on the broker's
+timeout, and only when the card's post returned while its request was still live: a failed
+post, an unreachable DM, a withdrawn card and a shutdown write nothing. Its one reader is each
+reconciler's prompt loop, which runs after the setup state is sealed, so a consent with a
+record and no explicit denial is still pending, still unrouted and still listed in plugin
+health. A trigger or
+callback consent's timeout settles its setup-round member as denied, and the member is open
+again once an authoritative pass reseals the round; an event consent is outside the
+setup-round ledger and stays undelivered and pending. A pass posts a denied consent with or without a record, because
+`consent_reprompt` refuses a denied one. Either button on a later card erases the record, and
+`tools._invalidate_lifecycle` erases every record of the artifact it is given. A file
+that does not exist is an empty store. When a read cannot establish what the file holds (a
+read error, or content that is not a valid store) or a write fails, no card is held back for
+any consent until a later write succeeds: a failed write keeps its state in memory, and what
+an unreadable file held is dropped by that later write, so an erasure that could not be read
+or written suppresses nothing. Every failure of this state ends in asking.
+
+What it does not cover: an artifact that leaves by a path that does not call
+`_invalidate_lifecycle` (a specialist upgrade that failed after its registry swap and was
+kept, journal replay, quarantine) and is later added again as the same artifact keeps its
+record, so no pass posts its card; plugin health still lists it and `consent_reprompt` posts
+it. Compensation of a failed specialist upgrade invalidates every artifact that upgrade
+published, so the records of plugins that did not change are erased and their cards are
+posted once more. A callback denial is keyed without the artifact, so a Deny under one
+artifact counts for the next artifact with the same declaration, and passes keep posting that
+card until Casa restarts. Unassigning and reassigning a plugin with an unchanged consent
+identity erases nothing. The answer window opens when the request is registered, so the time
+the card takes to write and post comes out of it. An erasure whose write failed lives in
+memory until a write succeeds: if Casa restarts first, the file still holds the record and no
+pass posts that card.
+
 **A mutation result also carries what the default vault holds for the plugin's unresolved
 secrets** — `secret_candidates`: ids, roles and types, never an operator-typed string, wired by nothing here. Its contract, the vault
 tools it shares a projection with, and the classified `op` failure are
@@ -242,8 +276,12 @@ keyboards were needed and none could be delivered, the result is a typed
 for an event subscription, revoked with `event_ack_revoke`) are
 skipped and reported `denied` rather than re-asked — the latest decision is recorded in the
 same synchronous commit step that persists the ack (Approve clears, Deny records, expiry
-writes nothing), so agent-driven re-issue can never nag past a Deny while mutations and
-reloads re-ask as they always did. Trigger and callback denials live in the in-process
+writes nothing there), so agent-driven re-issue can never nag past a Deny while mutations and
+reloads re-ask a denied consent; what a pass does with an unanswered one is INV-TOOL-016. The
+tool has no plugin selector: it checks the pending consents of all plugins and posts a card
+wherever one is needed, so the shipped recipes and the
+assistant's prompt call it only when the operator asks for the question again. Trigger and
+callback denials live in the in-process
 `consent_denials` registry, which a restart empties; an event subscription's denial is
 stored with its acks in `/data/event_acks.json` and survives one. Any other
 challenge the `ChallengeCoordinator` holds open for the operator DM — a specialist or
@@ -290,12 +328,14 @@ verifies and pins the envelope.
 - `casa/rootfs/opt/casa/tools.py::plugin_add`
 - `casa/rootfs/opt/casa/tools.py::_to_thread_settled`
 - `casa/rootfs/opt/casa/consent_denials.py`
+- `casa/rootfs/opt/casa/consent_lapses.py`
 
 **Tests**
 - `tests/test_plugin_tools.py`
 - `tests/test_assistant_prompts.py`
 - `tests/test_plugin_confirmed_refusal_leaves_artifact.py`
 - `tests/test_plugin_tools_cancel_settles.py`
+- `tests/test_consent_lapses.py`
 
 **Related**
 - [`architecture/tools-interface.md`](../architecture/tools-interface.md)

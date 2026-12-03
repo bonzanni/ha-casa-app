@@ -211,7 +211,8 @@ route until the operator re-consents.
 
 **An expired consent DM is recovered on demand by `consent_reprompt`** (see
 [`plugin-mutation-tools.md`](plugin-mutation-tools.md)); a consent relayed through any ask
-surface commits nothing.
+surface commits nothing. A later reconcile pass does not post a card that timed out
+unanswered again; it does post a denied one (INV-TOOL-016).
 
 **Registering a redirect URI with a provider** uses `redirect_uri`, joining the validated base
 with `callback/<effective>` — the exact string the provider must be given, matched byte-for-byte
