@@ -17,8 +17,15 @@
    erase its own data" in `recipes/plugin/remove.md` with
    `specialist_uninstall(slug=..., erase_data=...)` in place of `plugin_remove`.
    The specialist is uninstalled only when every bundled eraser reported its
-   erasure complete; relay each report in `erase_reports` verbatim.
-3. Only now, unwire the delegate references step 1 found by applying ONLY the edit step of
+   erasure complete; relay each report in `erase_reports` verbatim. The eraser's own results
+   (`erase_choice_pending`, `erasure_running`, `erase_not_confirmed`, `erase_unavailable`) are
+   handled as that section says, including the call it asks for again.
+   Any other `ok: false`: skip steps 3 and 5 (edit no `delegates.yaml`, commit nothing), do
+   step 4, and relay the result's `outcome` as written (when it has none, its `kind` and any `detail` it carries);
+   say nothing about which version runs or is in place beyond what `outcome` says. When it has
+   `compensation_failed: true`, also tell the operator that Casa must be restarted before
+   this specialist is changed again.
+3. Only after `ok: true` in step 2, unwire the delegate references step 1 found by applying ONLY the edit step of
    `recipes/delegate/unwire.md` (do NOT run its commit or answer — steps 5–6 below
    do that once). Remove it from every other specialist's list step 1 found too, with
    `specialist_set_delegates` as `recipes/delegate/unwire.md` describes: that list minus the

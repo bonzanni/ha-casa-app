@@ -2114,6 +2114,224 @@ async def test_a_pending_install_commit_names_its_resume_inputs(
 
 
 @pytest.mark.asyncio
+async def test_a_pending_install_resume_needs_a_fresh_approval(monkeypatch, tmp_path) -> None:
+    """#1738: a commit that lands pending-configuration has used its run's
+    approval, so the resume it names, called again in the same run, is refused
+    `approval_used` before the library is reached (recipes/specialist/install.md
+    step 5 asks for a fresh approval instead)."""
+    from types import SimpleNamespace
+    import specialist_install
+    import specialist_receipt
+    from tools import specialist_install_commit
+
+    staged, component, root_digest = _stage_real_component(tmp_path, name="resume")
+    receipt_id = "8" * 32
+    monkeypatch.setattr(
+        specialist_receipt, "load",
+        lambda rid, *a, **k: SimpleNamespace(receipt_id=rid, receipt_digest="", plugins=()))
+    instance = SimpleNamespace(slug=component.slug, state="pending-configuration",
+                               last_activation_error="missing config: token")
+    txn = SimpleNamespace(slug=component.slug, removed_artifact_ids=(), new_artifact_ids=(),
+                          journal_path=str(tmp_path / "journal.json"))
+    core = _Counter((instance, txn))
+    monkeypatch.setattr(specialist_install, "commit_specialist_install", core)
+    _stub_bundle_sequencer(monkeypatch)
+    args = {"component_id": component.component_id, "version": component.version,
+            "slug": component.slug, "staged_dir": str(staged),
+            "root_digest": root_digest, "receipt_id": receipt_id}
+
+    async def _first_then_resume(a):
+        first = await specialist_install_commit.handler(a)
+        resume = {k: v for k, v in _payload(first).items() if k in _RESUME_KEYS}
+        second = await specialist_install_commit.handler({**a, **resume,
+                                                          "slug": component.slug})
+        return first, second
+
+    first, second = await _approved_call(
+        SimpleNamespace(handler=_first_then_resume), args)
+
+    assert _payload(first)["state"] == "pending-configuration"
+    assert _payload(first)["tool"] == "specialist_install_commit"
+    assert _payload(second)["ok"] is False
+    assert _payload(second)["kind"] == "approval_used"
+    assert core.count == 1
+
+
+class _Cards:
+    """The challenge coordinator, minus Telegram: it keeps what the real
+    approval card registers, so a test can tap Approve through the card's own
+    hooks."""
+
+    def __init__(self) -> None:
+        self.posted: list = []
+
+    def register_challenge(self, key, **kw):
+        from types import SimpleNamespace
+        self.posted.append(kw)
+        return SimpleNamespace(refused=None)
+
+    async def approve_last(self):
+        """What a tap on Approve does: the card's synchronous step (it
+        records the consent ack), then its finish (it approves the record
+        and starts the continuation)."""
+        from types import SimpleNamespace
+        kw = self.posted[-1]
+        meta = dict(kw.get("meta_extra") or {})
+        kw["on_commit_sync"](0, meta)
+        finish = kw["finish_factory"](len(self.posted), SimpleNamespace(
+            meta=meta, namespace="t", scope="t", request_id="r"))
+        await finish({"outcome": "answered", "option_index": 0})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["install", "upgrade"])
+async def test_a_pending_resume_goes_through_a_fresh_card_approval(
+        monkeypatch, tmp_path, mode) -> None:
+    """#1738: recipes/specialist/install.md step 5 (upgrade.md step 4 points to
+    it). An install or upgrade whose first approved call lands
+    pending-configuration is finished by asking again with
+    specialist_install_request_approval and the setting supplied since,
+    tapping Approve on the real card, and calling the tool the pending result
+    names in the run that approval starts; calling it again under the used
+    approval is refused.
+
+    Real: the inspection of a staged tree, its receipt, the request tool, the
+    card's Approve hooks (they record the consent ack), the approval store,
+    the governed tool and the install library writing under tmp_path. Doubles:
+    Telegram (the coordinator and the post's settling), the configurator
+    launch, and the post-commit reload sequencer."""
+    import functools
+    from types import SimpleNamespace
+    import agent as agent_mod
+    import configurator_continue
+    import specialist_install
+    import specialist_install_consent
+    import specialist_receipt
+    import tools as tools_mod
+    from specialist_fixtures import write_minimal_component
+    from specialist_registry import InstalledSpecialistIndex
+    from test_specialist_bundle_commit import _subdir_stub
+
+    import plugin_registry
+    plugin_registry.reload_snapshot(registry_path=tmp_path / "snap-registry.json",
+                                    store_root=tmp_path / "snap-store")
+    comp, _ = write_minimal_component(
+        tmp_path, slug="mtg", required_config=["region"] if mode == "install" else None)
+    monkeypatch.setattr(specialist_install, "resolve_and_fetch", _subdir_stub(comp))
+    receipts = tmp_path / "receipts"
+    index = InstalledSpecialistIndex(specialists_dir=str(tmp_path / "installed-index"))
+    index.load()
+    inspection = specialist_install.inspect_specialist_repo(
+        "org/repo", "main", staging_root=tmp_path / "staging",
+        installed_index=index, receipts_dir=receipts)
+    library_dirs = dict(
+        specialists_dir=tmp_path / "specialists", agents_specialists_dir=tmp_path / "agents",
+        registry_path=tmp_path / "registry.json", plugin_store_root=tmp_path / "store",
+        ops_dir=tmp_path / "ops")
+
+    real_load, real_delete = specialist_receipt.load, specialist_receipt.delete
+    monkeypatch.setattr(specialist_receipt, "load",
+                        lambda rid, receipts_dir=None: real_load(rid, receipts))
+    monkeypatch.setattr(specialist_receipt, "delete",
+                        lambda rid, receipts_dir=None: real_delete(rid, receipts))
+    acks_cls = specialist_install_consent.SpecialistInstallAckStore
+    monkeypatch.setattr(specialist_install_consent, "SpecialistInstallAckStore",
+                        lambda *a, **k: acks_cls(path=tmp_path / "acks.json"))
+    specialists = tmp_path / "specialists"
+    monkeypatch.setattr(tools_mod, "_SPECIALISTS_DIR", specialists)
+    for name in ("commit_specialist_install", "upgrade_specialist"):
+        monkeypatch.setattr(specialist_install, name, functools.partial(
+            getattr(specialist_install, name), **library_dirs))
+    _stub_bundle_sequencer(monkeypatch)
+
+    async def _nothing(*a, **k):
+        return None
+    monkeypatch.setattr(tools_mod, "_after_own_chat_change", _nothing)
+    monkeypatch.setattr(tools_mod, "_bound_persona", lambda slug: None)
+    cards = _Cards()
+    monkeypatch.setattr(tools_mod, "CHALLENGES", cards)
+
+    async def _posted(handle):
+        return None
+    monkeypatch.setattr(tools_mod, "_settle_install_consent_post", _posted)
+
+    async def _edit(*a, **k):
+        return None
+    channel = SimpleNamespace(bot_id=777, edit_dm_message=_edit)
+    monkeypatch.setattr(tools_mod, "_casa_card_target", lambda: (
+        channel, SimpleNamespace(bot_id=777, chat_id=42), None))
+    started: list = []
+    monkeypatch.setattr(configurator_continue, "start",
+                        lambda continuation, *, key, approval=None, asked="", on_outcome=None:
+                        started.append(approval) or "started")
+
+    def _origin(cid, approval=None):
+        origin = {"role": "assistant", "execution_role": "configurator",
+                  "channel": "telegram", "chat_id": 42, "cid": cid, "user_text": "install it"}
+        if approval is not None:
+            origin[APPROVAL_KEY] = {"rid": approval.rid, "generation": approval.generation}
+        return origin
+
+    async def _as(origin, tool, args):
+        token = agent_mod.origin_var.set(origin)
+        try:
+            return _payload(await tool.handler(args))
+        finally:
+            agent_mod.origin_var.reset(token)
+
+    def _staged(insp):
+        return {"slug": insp.slug, "root_digest": insp.root_digest,
+                "staged_dir": str(insp.staged_dir), "receipt_id": insp.receipt_id}
+
+    async def _ask_and_approve(cid, insp, ask_mode, config):
+        asked = await _as(_origin(cid), tools_mod.specialist_install_request_approval,
+                          {**_staged(insp), "mode": ask_mode, "config": config,
+                           "secret_names_provided": []})
+        assert asked.get("approval") == "requested", asked
+        await cards.approve_last()
+        return started[-1]
+
+    first_approval = await _ask_and_approve("c1", inspection, "install", {})
+    first = await _as(_origin("c2", first_approval), tools_mod.specialist_install_commit, {
+        **_staged(inspection), "component_id": inspection.component_id,
+        "version": inspection.version, "config": {}, "secret_names_provided": []})
+    tool = tools_mod.specialist_install_commit
+    if mode == "upgrade":
+        # v1 is active; v2 requires a setting the first upgrade call omits.
+        assert first["state"] == "active", first
+        comp2, mpath2 = write_minimal_component(tmp_path / "v2", slug="mtg",
+                                                required_config=["region"])
+        manifest = json.loads(mpath2.read_text(encoding="utf-8"))
+        manifest["version"] = "0.2.0"
+        mpath2.write_text(json.dumps(manifest), encoding="utf-8")
+        monkeypatch.setattr(specialist_install, "resolve_and_fetch",
+                            _subdir_stub(comp2, "b" * 40))
+        inspection = specialist_install.inspect_specialist_repo(
+            "org/repo", "v2", staging_root=tmp_path / "staging2", installed_index=index,
+            mode="upgrade", target_slug="mtg", specialists_dir=specialists,
+            receipts_dir=receipts)
+        first_approval = await _ask_and_approve("c1u", inspection, "upgrade", {})
+        tool = tools_mod.specialist_upgrade
+        first = await _as(_origin("c2u", first_approval), tool, {
+            **_staged(inspection), "component_id": inspection.component_id,
+            "version": inspection.version, "config": {}, "secret_names_provided": []})
+    assert first["ok"] is True and first["state"] == "pending-configuration", first
+    assert first["tool"] == tool.name
+
+    resume = {k: first[k] for k in _RESUME_KEYS}
+    supplied = {**resume, "slug": "mtg", "config": {"region": "eu"},
+                "secret_names_provided": []}
+    again = await _as(_origin("c2", first_approval), tool, supplied)
+    assert again["kind"] == "approval_used", again
+
+    second_approval = await _ask_and_approve("c3", inspection, mode, {"region": "eu"})
+    assert second_approval.rid != first_approval.rid
+    done = await _as(_origin("c4", second_approval), getattr(tools_mod, first["tool"]),
+                     supplied)
+    assert done["ok"] is True and done["state"] == "active", done
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("state,pending", [("pending-configuration", True), ("active", False)])
 @pytest.mark.parametrize("voice_handoff", [True, False])
 async def test_a_pending_upgrade_names_its_resume_inputs(

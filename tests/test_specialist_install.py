@@ -2801,3 +2801,64 @@ def test_the_uninstall_removes_the_specialist_from_every_list() -> None:
             "`not_a_specialist`): leave it, and name it in your answer in plain words") in uninstall
     assert ("a disabled specialist's list cannot be changed until it is enabled again."
             ) in _recipe("delegate/wire.md")
+
+
+# #1738: each recipe reads the bundle tools' failure fields before it states an
+# outcome or takes the next step.
+
+
+_RELAY_ON_FAILURE = ("relay the result's `outcome` as written (when it has none, its `kind` "
+                     "and any `detail` it carries)")
+_RESTART_ON_COMPENSATION_FAILED = ("When it has `compensation_failed: true`, also tell the "
+                                   "operator that Casa must be restarted before this "
+                                   "specialist is changed again.")
+
+
+@pytest.mark.parametrize("rel", ["specialist/install.md", "specialist/upgrade.md",
+                                 "specialist/rollback.md", "specialist/uninstall.md"])
+def test_a_failed_bundle_call_is_relayed_and_stops(rel) -> None:
+    text = _recipe(rel)
+    assert _RELAY_ON_FAILURE in text, rel
+    assert _RESTART_ON_COMPENSATION_FAILED in text, rel
+    assert "edit nothing and commit nothing" in text or (
+        "skip steps 3 and 5 (edit no `delegates.yaml`, commit nothing)" in text), rel
+    if rel == "specialist/rollback.md":
+        assert text.index(_RELAY_ON_FAILURE) < text.index("`config_git_commit`")
+    if rel == "specialist/uninstall.md":
+        assert text.index("`erase_not_confirmed`") < text.index("Any other `ok: false`")
+
+
+def test_an_active_install_that_did_not_load_is_not_told_as_answering() -> None:
+    install = _recipe("specialist/install.md")
+    assert ("When `reloaded` does not list it, this call did not reload the specialist: relay "
+            "`last_activation_error`") in install
+
+
+def test_a_pending_resume_asks_for_a_fresh_approval() -> None:
+    install = _recipe("specialist/install.md")
+    assert "calling again refuses (`approval_used`" in install
+    assert "ask with `specialist_install_request_approval`" in install
+    assert ("with EVERY setting and secret name supplied so far, the first attempt's "
+            "included") in install
+    assert "fresh approval" in _recipe("specialist/upgrade.md")
+
+
+def test_a_persona_apply_promises_no_open_conversation_its_personality() -> None:
+    import tools as tools_mod
+    apply_md = _recipe("persona/apply.md")
+    assert "keeps its personality" not in apply_md
+    assert "keeps its personality" not in tools_mod.persona_apply.description
+    assert ("one last held under a different binding starts afresh") in apply_md
+
+
+def test_an_upgrade_or_rollback_promises_no_open_conversation_its_personality() -> None:
+    """#1738: the reload builds a new agent, so the next message runs with the
+    new plugin set, and a conversation held under a different binding starts
+    afresh there (agent._resume_decision)."""
+    for rel in ("specialist/upgrade.md", "specialist/rollback.md"):
+        text = _recipe(rel)
+        assert "keeps its personality" not in text, rel
+        assert ("starts afresh at its next message when the chat was last held under a "
+                "different binding") in text, rel
+        assert "a turn in flight keeps its original set while it runs" in text, rel
+        assert "that chat answers with a dormant line and runs no agent" in text, rel

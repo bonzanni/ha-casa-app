@@ -83,13 +83,24 @@ call `plugin_add` for a specialist's declared plugin — see `recipes/plugin/add
    the same survival applies — no plugin data was deleted and nothing was
    revoked at the provider. Run `plugin_list()` to see which entries are
    gone.
-5. If `state == "pending-configuration"`: report which config/secret names are still missing, then
-   finish the install by CALLING THE TOOL THE RESULT NAMES again — never by re-inspecting. The
-   pending result carries the five values that second call takes (`receipt_id`, `staged_dir`,
-   `component_id`, `version`, `root_digest`) and a sixth, `tool`, naming the handler that takes
-   them; pass the five back verbatim with `slug` and the config/secret values the operator
-   supplied. **Call the tool `tool` names and no other** — a pending UPGRADE keeps the old version
-   active, and `specialist_install_commit` refuses any slug with an active tuple
+   Any other `ok: false`: stop (step 3), edit nothing and commit nothing; relay the result's
+   `outcome` as written (when it has none, its `kind` and any `detail` it carries), and say nothing about which
+   version runs or is in place beyond what `outcome` says. When it has `compensation_failed:
+   true`, also tell the operator that Casa must be restarted before this specialist is changed
+   again.
+5. If `state == "pending-configuration"`: report which config/secret names are still missing,
+   then finish the install by CALLING THE TOOL THE RESULT NAMES again — never by re-inspecting —
+   under a fresh approval: the first call used this run's approval, so calling again refuses
+   (`approval_used`, or `approval_required` in a later run). Once the operator has supplied what
+   is missing, ask with `specialist_install_request_approval` (the same `slug`, `root_digest`,
+   `staged_dir` and `receipt_id`; `mode="install"`, or `mode="upgrade"` when `tool` names
+   `specialist_upgrade`) and with EVERY setting and secret name supplied so far, the first
+   attempt's included, then stop; the run Casa starts after Approve calls the tool the result
+   names. The pending result carries the five values that second call takes (`receipt_id`,
+   `staged_dir`, `component_id`, `version`, `root_digest`) and a sixth, `tool`, naming the
+   handler that takes them; pass the five back verbatim with `slug` and every setting and secret
+   name supplied so far. **Call the tool `tool` names and no other** — a pending UPGRADE keeps
+   the old version active, and `specialist_install_commit` refuses any slug with an active tuple
    (`kind: "active_present"`), so its resume goes to `specialist_upgrade`. The receipt and
    the staged bytes are RETAINED for exactly this.
    A LATER run that no longer has that result gets the same six from
@@ -97,7 +108,8 @@ call `plugin_add` for a specialist's declared plugin — see `recipes/plugin/add
    result), beside `pending_commit_check`, which is the only thing that says whether they may be
    used. It has exactly two states:
    - `{"state": "verified"}` — the values were checked against the very predicate the named tool
-     applies. Make the call.
+     applies. Ask for the approval with them as above; the run Casa starts after Approve makes
+     the call.
    - `{"state": "not_verified", "reason": ...}` — they were NOT checked, and you may not use
      them. **This is never a finding that the install is unrecoverable, whatever the reason
      says.** Every read on the way to that verdict can fail transiently: `receipt_required`,
@@ -155,7 +167,10 @@ call `plugin_add` for a specialist's declared plugin — see `recipes/plugin/add
    `recipes/plugin/secrets.md`, "A value the plugin's setup tool reports".
 8. `config_git_commit(message="install specialist <slug> from <repo>@<ref>")` — for `latest`, `<ref>` is the `resolved_ref` the inspect returned.
    An `active` install whose result lists `specialist:<slug>` under `reloaded` is already
-   loaded: the specialist entered the live registry before the install returned. What still
+   loaded: the specialist entered the live registry before the install returned. When
+   `reloaded` does not list it, this call did not reload the specialist: relay
+   `last_activation_error` if the result has one, and do not tell him it is installed and
+   answering. What still
    waits for this commit is step 6's `delegates.yaml` edits. Commit the install and those edits
    TOGETHER: the commit reloads what it changed, which re-reads each edited resident's delegate
    list. A resident
