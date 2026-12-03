@@ -43,9 +43,10 @@
    same survival applies — no plugin data was deleted and nothing was revoked
    at the provider. Run `plugin_list()` to see which entries are gone.
 5. `config_git_commit(message="uninstall specialist <slug>")` — one commit for the uninstall and
-   step 3's `delegates.yaml` edits: it reloads `full`, which evicts the removed agent from the
-   live registry and re-reads each resident's delegate list (see `completion.md`). A resident
-   whose delegate list was not re-read keeps advertising the removed delegate.
+   step 3's `delegates.yaml` edits. The removed agent has already left the live registry: it was
+   gone when `specialist_uninstall` returned, and no resident advertises it any more. The commit
+   records the removal and reloads what it changed, which re-reads each edited resident's
+   delegate list (see `completion.md`).
 6. End with your answer.
 
 CAS blobs are NOT deleted by uninstall (retained for a possible future re-install at the same
@@ -58,8 +59,8 @@ model).
   erase question would leave `delegates.yaml` edited for a specialist that is still installed.
   Unwire right after the uninstall succeeds (step 3), before the commit;
   skipping it leaves a stale `delegates.yaml` entry that fails to resolve on the next delegation.
-- Skipping the commit — the on-disk instance is gone but the live registry still holds the (now
-  orphaned) loaded agent until the commit's reload runs.
+- Skipping the commit — the agent is gone from disk and from the live registry, but the
+  removal and the `delegates.yaml` edits are not recorded.
 - Assuming an operator-installed plugin that targeted the removed slug is gone too — it is NOT
   cascaded out; only slug-OWNED entries are. Tell the operator it survived as a `pending_targets`
   entry, and let them decide whether to retarget it or reinstall the specialist.

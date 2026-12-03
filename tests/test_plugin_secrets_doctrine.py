@@ -160,7 +160,7 @@ def test_specialist_upgrade_wires_the_plugin_settings_it_agreed():
             "`casa_reload(scope=\"plugin_env\")`, then "
             "`verify_plugin_state(plugin_name=\"<slug>.<plugin>\")`.")
     assert rule in text
-    assert text.index(rule) < text.index("Then `config_git_commit` (it reloads `agents`")
+    assert text.index(rule) < text.index("Then `config_git_commit` (it records the upgrade")
     assert "no separate plugin step here" not in text
 
 

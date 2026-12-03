@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.391.2] - 2026-12-03
+
+### Fixed
+
+- The configuration assistant's instructions said a newly installed specialist only becomes available, and an uninstalled one only disappears, once the change is recorded. Both happen as soon as the install or uninstall finishes, so the assistant could wrongly tell you that an uninstalled agent was still loaded or that a new one needed another step first. The instructions now say what actually happens.
+
 ## [0.391.1] - 2026-12-03
 
 ### Fixed

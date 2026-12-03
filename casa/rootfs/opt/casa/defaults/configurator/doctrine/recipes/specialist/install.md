@@ -154,9 +154,11 @@ call `plugin_add` for a specialist's declared plugin — see `recipes/plugin/add
    setup run reports what to wire, and wiring it is a configurator's job then — see
    `recipes/plugin/secrets.md`, "A value the plugin's setup tool reports".
 8. `config_git_commit(message="install specialist <slug> from <repo>@<ref>")` — for `latest`, `<ref>` is the `resolved_ref` the inspect returned.
-   An `active` install is on disk but not in the live registry until this commit's reload runs.
-   Commit the install and step 6's `delegates.yaml` edits TOGETHER: the commit then reloads
-   `full`, which loads the specialist and re-reads each resident's delegate list. A resident
+   An `active` install whose result lists `specialist:<slug>` under `reloaded` is already
+   loaded: the specialist entered the live registry before the install returned. What still
+   waits for this commit is step 6's `delegates.yaml` edits. Commit the install and those edits
+   TOGETHER: the commit reloads what it changed, which re-reads each edited resident's delegate
+   list. A resident
    whose delegate list was not re-read refuses every delegation to the new specialist with
    `delegation_not_declared` (#1009).
    After this commit, set the specialist lists step 6 settled with
@@ -199,8 +201,8 @@ call `plugin_add` for a specialist's declared plugin — see `recipes/plugin/add
   needs a separate add; inspect + commit install it as part of the SAME bundle. Once active, those
   tools (and `plugin_update`/`plugin_unassign`/`plugin_remove`) refuse the owned entry with `kind:
   "owned_by_specialist"` — use `specialist_upgrade`/`specialist_uninstall` on the SLUG instead.
-- Skipping the commit in step 8 — an `active` install is on disk but not in the live
-  registry until the commit's reload runs.
+- Skipping the commit in step 8 — the install is not recorded, and the `delegates.yaml` edits
+  are not re-read, so the residents you wired still refuse to delegate to the specialist.
 - Ending the run with a bundled plugin's `env_names` unwired (#499) — the install
   reports success, but the unresolved var keeps the plugin withheld and the specialist's first
   use hits the requires gate. Do not describe such a var as something the specialist's own setup
