@@ -1136,6 +1136,47 @@ def _with_own_chat_offer_note(text: str, task_id: str) -> str:
         return text
 
 
+#: #1741: Casa's fact beside the answer of a run that ended on a card Casa
+#: posted for it (an approval card, or the erase-data question). The card asks
+#: the person itself, with its buttons; a resident that retold the run's
+#: closing words asked for a tap the person had often given already.
+CARD_WAITING_NOTE = (
+    "(Casa: the person already has the card for this in their chat and answers it "
+    "there; they may have answered by now. Casa acts on their answer by itself, and "
+    "what comes of it reaches you as its own notice. Do not ask them to tap or "
+    "answer, do not announce or retell the card, and do not ask {name} again. If the "
+    "rest of this result says nothing else they need, reply with exactly <silent/>.)")
+
+#: the ids of the delegations whose run was told to end on such a card, oldest
+#: first; capped, since a run that fails never has its answer composed
+_CARD_WAITING: "dict[str, None]" = {}
+_CARD_WAITING_CAP = 256
+
+
+def _note_card_waiting() -> None:
+    """Remember that the running delegation was told to end on a card Casa
+    posted for it. Never raises."""
+    key = _delegation_quota_key.get()
+    if key:
+        _CARD_WAITING[key] = None
+        while len(_CARD_WAITING) > _CARD_WAITING_CAP:
+            del _CARD_WAITING[next(iter(_CARD_WAITING))]
+
+
+def _with_card_waiting_note(text: str, task_id: str, role: str) -> str:
+    """*text* with :data:`CARD_WAITING_NOTE` after it when the run *task_id*
+    of *role* ended on a card Casa posted for it, taken once. Never raises."""
+    try:
+        if task_id not in _CARD_WAITING:
+            return text
+        del _CARD_WAITING[task_id]
+        line = CARD_WAITING_NOTE.format(name=_display_name_for_role(role))
+        return f"{text}\n\n{line}" if text else line
+    except Exception:  # noqa: BLE001 — a steer, never the work's fault
+        logger.warning("card note not added", exc_info=True)
+        return text
+
+
 def _take_said(task_id: str) -> "list[str]":
     """What the person wrote into the task *task_id* while it ran, taken
     once. Never raises."""
@@ -4981,10 +5022,12 @@ def _attach_completion_callback(
                 # the offers) is taken here, once, for both.
                 import result_broker as _rb
                 events = _rb.POSTS.drain(record.id)
-                after = _with_own_chat_offer_note(
-                    _with_operator_words(
-                        "", said, getattr(record, "executor", "") or record.agent),
-                    record.id)
+                after = _with_card_waiting_note(
+                    _with_own_chat_offer_note(
+                        _with_operator_words(
+                            "", said, getattr(record, "executor", "") or record.agent),
+                        record.id),
+                    record.id, record.agent)
                 link = _own_chat_link(birth.executor) if _shown and birth is not None else None
 
                 def _compose(posted: bool) -> DelegationComplete:
@@ -7463,6 +7506,7 @@ async def delegate_to_agent(args: dict) -> dict:
                       if _shown and _posted and _birth is not None else None))
             text = _with_operator_words(text, _take_said(delegation_id), agent_name)
             text = _with_own_chat_offer_note(text, delegation_id)
+            text = _with_card_waiting_note(text, delegation_id, agent_name)
         elapsed = time.time() - started_at
         logger.info(
             "Delegation %s → %s ok (%.2fs)",
@@ -12750,6 +12794,7 @@ async def _post_approval_card(record: Any, post: "Callable[..., Any]", *, what: 
         return {"ok": False, "kind": "approval_superseded",
                 "detail": ("a newer request replaced this one while its card was "
                            "posting; the newer card is the one the operator answers")}
+    _note_card_waiting()
     return {"ok": True, "approval": "requested",
             "next": "stop; Casa continues you after the operator approves"}
 
@@ -14993,6 +15038,7 @@ async def _erase_gate(*, tool: str, arg: str, name: str, subject: str,
         failure = await _settle_install_consent_post(handle)
         if failure is not None:
             return failure, []
+        _note_card_waiting()
         return {"ok": False, "kind": "erase_choice_pending",
                 "detail": ("Nothing was removed yet. The operator was asked in "
                            "their DM whether to also erase the data "
