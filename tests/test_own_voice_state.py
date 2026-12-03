@@ -204,6 +204,88 @@ async def test_an_install_that_declares_an_own_chat_says_an_offer_is_due(
     assert "own_chat" not in plain
 
 
+async def _commit(hook: str, slug: str = "finance") -> tuple[dict, set]:
+    """*hook*'s own-chat step for *slug* inside a delegation: the result and
+    the slugs the run noted as offer due."""
+    import tools
+    out: dict = {"ok": True}
+    token = tools._delegation_quota_key.set("run-offer")
+    try:
+        await tools._after_own_chat_change(out, slug, hook, None)
+    finally:
+        tools._delegation_quota_key.reset(token)
+    return out, tools._OFFER_DUE.pop("run-offer", set())
+
+
+@pytest.mark.parametrize("hook", ["on_upgrade_committed", "on_rollback_committed"])
+async def test_an_upgrade_or_rollback_does_not_repeat_a_standing_offer(
+        lc, world, monkeypatch, hook):
+    """#1749: the card of the offer made after the install still stands, so
+    the result says nothing is due and the resident is not told to offer."""
+    import tools
+    monkeypatch.setattr(tools, "_bound_persona", lambda slug: None)
+    monkeypatch.setattr(tools, "_OFFER_DUE", {})
+    await lc.post_offer("finance", "HeyAlexTestBot")
+    card = lc.store.agents["finance"]["offer_card"]
+    out, noted = await _commit(hook)
+    assert "own_chat" not in out
+    assert noted == set()
+    assert lc.store.agents["finance"]["offer_card"] == card
+    assert world.card_text(card).startswith("Alex can get a separate chat with you.")
+
+
+@pytest.mark.parametrize("hook", ["on_upgrade_committed", "on_rollback_committed"])
+async def test_an_upgrade_or_rollback_with_no_standing_offer_says_one_is_due(
+        lc, world, monkeypatch, hook):
+    """Never offered (a specialist that gained the declaration), or the offer
+    was answered by a bot deleted since: the offer is due."""
+    import tools
+    monkeypatch.setattr(tools, "_bound_persona", lambda slug: None)
+    monkeypatch.setattr(tools, "_OFFER_DUE", {})
+    out, noted = await _commit(hook)
+    assert out["own_chat"] == "offer_due" and noted == {"finance"}
+    await _to(lc, world, "open")
+    world.deleted.add(ALEX_BOT)
+    lc2, _ = make_lifecycle(world, lc.root)
+    ovl.install(lc2)
+    await lc2.boot()
+    assert lc2.state("finance") == "no_bot"
+    assert lc2.store.agents["finance"]["offer_card"] is not None   # reads "deleted"
+    out, noted = await _commit(hook)
+    assert out["own_chat"] == "offer_due" and noted == {"finance"}
+
+
+async def test_an_install_after_an_uninstall_says_an_offer_is_due(lc, world, monkeypatch):
+    """#1586: a reinstall offers the chat again once the uninstall retired the
+    agent's bot (its card is cleared)."""
+    import tools
+    monkeypatch.setattr(tools, "_bound_persona", lambda slug: None)
+    monkeypatch.setattr(tools, "_OFFER_DUE", {})
+    await _to(lc, world, "open")
+    del world.configs["finance"]
+    await own_voice.on_uninstall_committed("finance")
+    assert lc.store.agents["finance"]["offer_card"] is None
+    world.configs["finance"] = specialist("Alex")
+    out, noted = await _commit("on_install_committed")
+    assert out["own_chat"] == "offer_due" and noted == {"finance"}
+
+
+async def test_an_install_offers_even_with_an_offer_left_from_before_the_uninstall(
+        lc, world, monkeypatch):
+    """An uninstall of an agent with no bot leaves its unanswered card: the
+    reinstall is an install, and the offer is due again."""
+    import tools
+    monkeypatch.setattr(tools, "_bound_persona", lambda slug: None)
+    monkeypatch.setattr(tools, "_OFFER_DUE", {})
+    await lc.post_offer("finance", "HeyAlexTestBot")
+    del world.configs["finance"]
+    await own_voice.on_uninstall_committed("finance")
+    assert own_voice.offer_standing("finance")
+    world.configs["finance"] = specialist("Alex")
+    out, noted = await _commit("on_install_committed")
+    assert out["own_chat"] == "offer_due" and noted == {"finance"}
+
+
 async def test_the_uninstall_disclosure(lc, world):
     assert own_voice.own_chat_disclosure("finance") is None
     await _to(lc, world, "not_open")

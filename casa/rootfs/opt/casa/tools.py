@@ -14214,7 +14214,8 @@ async def _after_own_chat_change(out: dict, slug: str, hook: str,
     lifecycle *hook* (dormancy for a chat no longer declared, back for one
     declared again), the bot's self-setup again when the bound persona
     changed, and ``own_chat: "offer_due"`` in the result when *slug* declares
-    a chat it has no bot for yet. Casa offers nothing itself: the configurator
+    a chat it has no bot for yet, unless an upgrade or rollback finds an
+    offer of it still standing. Casa offers nothing itself: the configurator
     says so in its answer, and the resident makes the offer."""
     import own_voice
     ran = await _own_chat_hook(hook, slug)
@@ -14223,7 +14224,9 @@ async def _after_own_chat_change(out: dict, slug: str, hook: str,
     if not ran:
         return
     try:
-        if own_voice.declared(slug) and own_voice.own_chat_state(slug) == "no_bot":
+        if (own_voice.declared(slug) and own_voice.own_chat_state(slug) == "no_bot"
+                and (hook == "on_install_committed"
+                     or not own_voice.offer_standing(slug))):
             out["own_chat"] = "offer_due"
             _note_offer_due(slug)
     except Exception:  # noqa: BLE001 — the result just does not say so

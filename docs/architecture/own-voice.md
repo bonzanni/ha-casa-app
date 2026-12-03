@@ -66,7 +66,9 @@ resident's: the tool's description carries the guidance (the role, not the perso
 `Casa<Role><digits>Bot` by default; the operator's pattern and wishes first), and code
 only checks it. An install, upgrade or rollback that leaves a declared agent without a bot
 says `own_chat: "offer_due"` in its result, and the configurator's prompt has it say so,
-so the resident makes the offer; Casa posts none by itself. The run's answer reaches the
+so the resident makes the offer; Casa posts none by itself. An upgrade or rollback says it
+only when no offer stands (`own_voice.offer_standing`: an offer card is recorded and no bot
+of the agent was created since it was posted). The run's answer reaches the
 resident with `OWN_CHAT_OFFER_NOTE` beside it (`tools._with_own_chat_offer_note`) while the
 agent still has no bot, so Casa's current state, not the resident's memory of a bot from
 before an uninstall, decides whether an offer is owed.
