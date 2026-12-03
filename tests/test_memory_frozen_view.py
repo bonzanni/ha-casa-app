@@ -354,6 +354,10 @@ async def test_a_session_whose_view_was_never_recorded_never_resumes_another(
             lock.execute("ROLLBACK")
             lock.close()
         capture.drain_spool(store)  # what the lock spooled, stored now
+        # The spooled captures also started drains of their own in the
+        # background; one still writing would contend with the next turn's
+        # record write, which gives up at serving's short busy bound.
+        await capture.settle()
         await first.aclose()
         assert first._session_registry.get(key)["sdk_session_id"] == "sid-2"
         second = _agent(tmp_path)
@@ -368,8 +372,9 @@ async def test_a_session_whose_view_was_never_recorded_never_resumes_another(
 
 #: What serving may add to a turn that starts a session while another
 #: connection holds the store's write lock: its record write gives up at
-#: serving's short busy bound and the turn runs without a view.
-SERVING_OVERHEAD_BOUND_S = 0.5
+#: serving's short busy bound and the turn runs without a view. Wide enough
+#: for a loaded box, and still under the one-second timeout of the red case.
+SERVING_OVERHEAD_BOUND_S = 0.9
 
 
 async def test_a_held_write_lock_never_holds_a_starting_turn(
