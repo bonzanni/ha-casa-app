@@ -1092,6 +1092,7 @@ class _OneShot:
     one answer, read to its result."""
 
     made: list = []
+    prompts: list = []
 
     def __init__(self, options) -> None:
         type(self).made.append(options)
@@ -1104,6 +1105,7 @@ class _OneShot:
 
     async def query(self, prompt, session_id="default") -> None:
         assert isinstance(prompt, str)
+        type(self).prompts.append(prompt)
 
     async def receive_response(self):
         yield text("pong")
@@ -1126,6 +1128,44 @@ async def test_the_one_shot_fallback_is_not_a_main(home, monkeypatch):
     _assert_clamped(opts)                           # the three limits, and no helper definition
     assert not opts.agents and alex.sdk.clients == []
     assert said(alex.bot) == ["pong"]
+
+
+async def test_only_a_mains_turn_on_the_one_shot_fallback_is_told_it_has_no_helpers(
+        home, monkeypatch):
+    """The fallback session keeps the main's prompt, which says to hand long
+    work to a helper, without the tools to start one: that turn's notes say
+    so, ahead of his words. His pooled turns and a scheduled turn are not
+    told."""
+    alex = home.alex
+    await his_turn(home, alex, "hello", says="hi")
+    assert "hello" in alex.sdk.prompt()
+    assert role_tree.NO_HELPERS_NOTE not in alex.sdk.prompt()
+
+    _OneShot.made, _OneShot.prompts = [], []
+    monkeypatch.setattr(sdk_client_pool, "_default_make_client", _OneShot)
+
+    async def closing(**_kw):
+        raise PoolClosing("pool closing")
+    monkeypatch.setattr(alex.agent._pool, "turn", closing)
+
+    await home.bus.send(his("hello again", alex))
+    await alex.finished()
+
+    [prompt] = _OneShot.prompts
+    assert role_tree.NO_HELPERS_NOTE in prompt
+    notes, close, words = prompt.partition("</casa_notes>")
+    assert role_tree.NO_HELPERS_NOTE in notes and words.strip() == "hello again"
+
+    _OneShot.prompts = []
+    await home.bus.send(BusMessage(
+        type=MessageType.SCHEDULED, source="scheduler", target="finance",
+        content="the morning briefing", channel="telegram",
+        context={"chat_id": str(OPERATOR), "trigger": "morning", "cid": new_cid(),
+                 "_tg_bot": ALEX_BOT, "_scheduled_delivery": True}))
+    await alex.finished()
+    [prompt] = _OneShot.prompts
+    assert "the morning briefing" in prompt
+    assert role_tree.NO_HELPERS_NOTE not in prompt
 
 
 async def test_a_scheduled_turn_in_his_chat_is_not_a_main(home, monkeypatch):

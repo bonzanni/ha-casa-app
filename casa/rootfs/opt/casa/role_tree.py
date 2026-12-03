@@ -110,6 +110,13 @@ SCHEDULE_LINE = (
     "If they need to know something, call send_message with it; if not, say nothing."
 )
 
+#: The note of Casa's on a main's turn that runs on the per-turn path because
+#: its pooled session could not take it: that session has no helper tools,
+#: while the main's prompt, kept the same, says to hand long work to one.
+NO_HELPERS_NOTE = ("For this one turn you cannot start a helper or message one. Do yourself "
+                   "what takes a step or two. For anything longer, do not say you are on it: "
+                   "tell the person it has to wait, and to ask you again in a moment.")
+
 #: How long a sender waits for a main that had to be woken, in seconds.
 WAKE_WAIT_S = 60.0
 
