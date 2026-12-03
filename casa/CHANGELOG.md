@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.391.3] - 2026-12-03
+
+### Fixed
+
+- Installing a specialist that brings a plugin with a setup step no longer posts a "Something needs attention" warning just before the assistant tells you the install is done. The step only waits for your answer on who may ask the new specialist, which the assistant's message already asks. If the step fails or stalls for another reason, you are still warned.
+- Upgrading or rolling back a specialist no longer repeats the offer to create its own chat when an earlier offer is still waiting in your chat. You are still offered it after an install, and you can ask for the chat at any time.
+
 ## [0.391.2] - 2026-12-03
 
 ### Fixed
