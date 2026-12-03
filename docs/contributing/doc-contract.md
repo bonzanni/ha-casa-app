@@ -96,14 +96,25 @@ invariant or binds one, `defines_invariants` and `invariant_tests` on an `index`
 entry being refused as a manifest-shape problem — the generated invariant index is rendered from documents
 alone, so a declaration anywhere else would count as defined for every corpus check and appear in no index
 at all; that every declared invariant carries at least one
-`invariant_tests` binding to a tracked file that is not the missing-test sentinel, with any
-named test node resolved structurally against the file — module-level functions and
-class-qualified `Class::method` identifiers both, always by the *unparametrised* node id:
-a bracketed id `test_name[case]` is refused before the file is read, since no Python
-identifier carries a bracket, a comment or string that happens to quote the case is not
-a test, and such an id does not even parse inside a flow-style YAML list — so a binding
-that would not collect fails the build (that the reference is a genuine *pinning* test is still established by
-the red-case discipline, not by CI); that generated navigation is rendered only from a
+`invariant_tests` binding to a tracked file that is not the missing-test sentinel and lies
+under `tests/` or `casa_browser/tests/` — the suites whose collection is checked below, so
+a binding anywhere else is refused — with any
+named test node resolved structurally against the file, always by the *unparametrised*
+node id: every `::` part is a Python identifier (`Class.method` is refused), a plain name
+is a module-level function or class (a method inside a class is bound as `Class::method`,
+and a comment or string quoting a name is not a test), and a bracketed id
+`test_name[case]` is refused before the file is read, since no Python identifier carries
+a bracket and, unquoted, such an id does not even parse inside a flow-style YAML list. That check
+says the node exists with the shape a pytest id needs, not that pytest collects it — a
+helper or a fixture has the shape too. The unit suites settle collection:
+`tests/test_invariant_bindings_collect.py::test_every_invariant_binding_selects_a_collected_test`
+and its twin under `casa_browser/tests/` compare every binding under their directory
+with the items pytest collected in that session, recorded before `-k`/`-m` deselection,
+and fail naming each binding that selects none; they skip when the session collected
+only part of the directory, and the browser one also in a copy of the suite with no
+repository around it. So a binding that would not collect fails the build (that
+the reference is a genuine *pinning* test is still established by the red-case
+discipline, not by CI); that generated navigation is rendered only from a
 manifest that loads; the code-derived
 coverage ledger in both directions (every enumerated
 surface assigned to a document or excluded with a reason, no stale entries) — and, where
@@ -212,11 +223,14 @@ first, then regenerate.
 - `scripts/verify_docs.py::_check_prose_invariant_references`
 - `scripts/verify_docs.py::write_nav`
 - `scripts/coverage_ledger.py::check`
+- `scripts/invariant_collection.py`
 
 **Tests**
 - `tests/test_verify_docs.py`
 - `tests/test_coverage_ledger.py`
 - `tests/test_docs_impact_contract.py`
+- `tests/test_invariant_bindings_collect.py`
+- `casa_browser/tests/test_invariant_bindings_collect.py`
 
 **Related**
 - [`doctrine/publishing.md`](../doctrine/publishing.md)

@@ -87,3 +87,43 @@ def pytest_sessionfinish(session, exitstatus):
     if skipped and session.exitstatus == 0:
         sys.stderr.write(f"\n{skipped} integration test(s) skipped: every image probe is mandatory\n")
         session.exitstatus = 1
+
+
+# Invariant bindings against pytest's own collection (#1736), as in Casa's
+# tests/conftest.py: every collected item is recorded BEFORE `-k`/`-m`/`--deselect`.
+def _load_invariant_collection():
+    import importlib.util
+
+    name = "casa_invariant_collection"
+    source = REPO_ROOT / "scripts" / "invariant_collection.py"
+    if not source.is_file():
+        return None  # the image lane copies only this suite, without the repository
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(name, source)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return sys.modules[name]
+
+
+_COLLECTED_NODE_IDS: set[str] = set()
+
+
+def pytest_itemcollected(item):
+    collection = _load_invariant_collection()
+    key = collection.node_key(item) if collection is not None else None
+    if key is not None:
+        _COLLECTED_NODE_IDS.add(key)
+
+
+@pytest.fixture
+def unselectable_invariant_bindings(request):
+    """The `casa_browser/tests/` bindings that select no item this session collected;
+    skips the test when the session collected only part of `casa_browser/tests/`."""
+    collection = _load_invariant_collection()
+    if collection is None:
+        pytest.skip("no repository around this suite: the bindings live in its docs/")
+    why = collection.partial_collection(request.config, APP_DIR / "tests")
+    if why is not None:
+        pytest.skip(f"invariant bindings need a whole-directory collection: {why}")
+    return collection.unselectable("casa_browser/tests/", _COLLECTED_NODE_IDS)

@@ -39,6 +39,7 @@ Usage:
 from __future__ import annotations
 
 import ast
+import functools
 import io
 import re
 import subprocess
@@ -73,6 +74,23 @@ LIST_FIELDS = ("covers", "tests", "related", "defines_invariants")
 # backlog is mechanical: the verifier is red until every sentinel is replaced by a real
 # test that has been demonstrated to fail when the invariant is false.
 PINNING_SENTINEL = "tests/PINNING-TEST-MISSING"
+
+
+def _load_suite_roots() -> tuple[str, ...]:
+    """`SUITE_ROOTS` from scripts/invariant_collection.py, the one definition the unit
+    suites' collection check also reads. Loaded by file path: the application code root
+    tests put on sys.path carries its own `scripts/` package."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "_verify_docs_invariant_collection",
+        Path(__file__).resolve().with_name("invariant_collection.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return tuple(module.SUITE_ROOTS)
+
+
+SUITE_ROOTS = _load_suite_roots()
 
 REQUIRED_SKELETON = {
     "README.md",
@@ -118,10 +136,19 @@ def parse_anchor(anchor: str) -> tuple[str, str | None]:
     return anchor, None
 
 
+@functools.lru_cache(maxsize=128)
+def _parse_source(text: str) -> ast.AST:
+    """Parse once per distinct source text: many bindings and anchors name one file.
+
+    Keyed on the text, not the path, so a file rewritten between two calls is parsed
+    afresh. A SyntaxError is not cached and re-raises on the next call."""
+    return ast.parse(text)
+
+
 def symbol_exists(path: Path, dotted: str) -> bool:
     """Resolve a dotted symbol (`Class.method`, `func`) in a Python file."""
     try:
-        tree: ast.AST = ast.parse(path.read_text())
+        tree: ast.AST = _parse_source(path.read_text())
     except (OSError, SyntaxError, ValueError):
         return False
     node = tree
@@ -133,6 +160,19 @@ def symbol_exists(path: Path, dotted: str) -> bool:
         else:
             return False
     return True
+
+
+def _defined_in_some_class(repo_root: Path, rel: str, name: str) -> bool:
+    """Whether `name` is a method of some class in `rel` — the bare-name mistake."""
+    try:
+        tree = _parse_source((repo_root / rel).read_text())
+    except (OSError, SyntaxError, ValueError):
+        return False
+    return any(
+        isinstance(node, ast.ClassDef)
+        and any(getattr(child, "name", None) == name for child in node.body)
+        for node in ast.walk(tree)
+    )
 
 
 def yaml_key_exists(path: Path, dotted: str) -> bool:
@@ -570,6 +610,13 @@ def _check_invariant_tests(entry: dict, repo_root: Path, tracked: set[str]) -> l
                 )
                 continue
             rel, node = parse_anchor(ref)
+            if not rel.startswith(SUITE_ROOTS):
+                problems.append(
+                    f"{doc}: {inv} names {ref!r}, outside the unit suites whose "
+                    f"collection is checked ({', '.join(SUITE_ROOTS)}) — pytest would "
+                    f"check this binding nowhere"
+                )
+                continue
             if rel not in tracked:
                 problems.append(
                     f"{doc}: {inv} names {ref!r} but git does not track {rel!r} — a "
@@ -582,36 +629,45 @@ def _check_invariant_tests(entry: dict, repo_root: Path, tracked: set[str]) -> l
                 # A bracketed node id names a parametrised case, which is
                 # refused BEFORE either resolution arm reads the file: no
                 # Python identifier carries a bracket, so it can never
-                # resolve structurally — and the substring arm below would
-                # accept a comment, docstring or string literal that
-                # happens to quote `test_name[case]`, certifying a binding
-                # pytest would never collect (#812).
+                # resolve structurally, and the refusal can carry the
+                # hint that names the unparametrised id (#812).
                 problems.append(
                     f"{doc}: {inv} names {ref!r} but {node!r} does not "
                     f"resolve in {rel}{PARAMETRISED_HINT}"
                 )
                 continue
-            if "::" in node:
-                # A class-qualified pytest node id (`Class::method`) — a
-                # RUNNABLE anchor (`pytest {rel}::{node}` works verbatim
-                # for a test nested in a class). Python source never
-                # contains a literal "::" between a class and its
-                # method, so the plain substring search below can never
-                # match this shape; verify it structurally instead via
-                # the same AST symbol resolution `covers:` entries use.
-                if not symbol_exists(repo_root / rel, node.replace("::", ".")):
-                    problems.append(
-                        f"{doc}: {inv} names {ref!r} but {node!r} does not "
-                        f"resolve in {rel}"
-                    )
+            parts = node.split("::")
+            if not all(part.isidentifier() for part in parts):
+                # `TestC.test_b` (a dot for `::`) or any other non-identifier: no
+                # Python name carries it, and `symbol_exists` would read a dot as
+                # attribute traversal and accept it while pytest collects nothing.
+                problems.append(
+                    f"{doc}: {inv} names {ref!r} but {node!r} is not a pytest node id "
+                    f"— a test inside a class is bound by its `Class::method` node id"
+                )
                 continue
-            # A plain string search, not pytest collection: cheap, dependency-free, and
-            # enough to catch a renamed or deleted test function.
-            try:
-                text = (repo_root / rel).read_text(errors="replace")
-            except OSError:
-                text = ""
-            if node not in text:
+            # Structural, and only what a pytest id needs: a `Class::method` part
+            # path resolves class by class, and a plain name must be a MODULE-LEVEL
+            # function or class — `pytest {rel}::{node}` collects nothing for a
+            # method inside a class, and a text search also accepted a comment or
+            # string quoting the name (#1736). Whether pytest really collects the
+            # node (naming rules, fixtures, configuration) is not imitated here:
+            # tests/test_invariant_bindings_collect.py compares every binding with
+            # what pytest collected in the session itself.
+            if symbol_exists(repo_root / rel, ".".join(parts)):
+                continue
+            if len(parts) > 1:
+                problems.append(
+                    f"{doc}: {inv} names {ref!r} but {node!r} does not "
+                    f"resolve in {rel}"
+                )
+            elif _defined_in_some_class(repo_root, rel, node):
+                problems.append(
+                    f"{doc}: {inv} names {ref!r} but {node!r} does not appear in {rel} "
+                    f"as a module-level test — a test inside a class is bound by its "
+                    f"`Class::method` node id"
+                )
+            else:
                 problems.append(
                     f"{doc}: {inv} names {ref!r} but {node!r} does not appear in {rel}"
                 )

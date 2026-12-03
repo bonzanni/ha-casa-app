@@ -26,8 +26,8 @@
   defines_invariants: [INV-PLUG-004, INV-PLUG-005, INV-PLUG-007, INV-PLUG-061]
   invariant_tests:
     INV-PLUG-004: [tests/test_authz_hook.py::TestConsumeAndChallenge::test_third_call_rechallenges_single_use, tests/test_authz_hook.py::TestConsumeAndChallenge::test_args_drift_rechallenges, tests/test_authz_grants.py::TestGrantStoreRealThreadConcurrency::test_exactly_one_thread_consumes]
-    INV-PLUG-005: [tests/test_authz_hook.py::test_restart_loses_grants_fresh_store_rechallenges]
-    INV-PLUG-007: [tests/test_authz_hook.py::test_non_operator_sender_is_denied_with_no_challenge, tests/test_authz_hook.py::test_non_operator_with_live_grant_consumes_nothing, tests/test_authz_hook.py::test_accept_all_mode_denies_protected_tools_for_everyone]
+    INV-PLUG-005: [tests/test_authz_hook.py::TestConsumeAndChallenge::test_restart_loses_grants_fresh_store_rechallenges]
+    INV-PLUG-007: [tests/test_authz_hook.py::TestOperatorOnlyAuthorization::test_non_operator_sender_is_denied_with_no_challenge, tests/test_authz_hook.py::TestOperatorOnlyAuthorization::test_non_operator_with_live_grant_consumes_nothing, tests/test_authz_hook.py::TestOperatorOnlyAuthorization::test_accept_all_mode_denies_protected_tools_for_everyone]
     INV-PLUG-061: [tests/test_card_after_reply.py::test_the_card_is_posted_after_the_turns_reply, tests/test_card_after_reply.py::test_two_protected_calls_post_two_cards_after_the_reply, tests/test_card_after_reply.py::test_a_turn_that_does_not_end_well_still_gets_its_card, tests/test_card_after_reply.py::test_the_deadline_posts_the_card_when_the_turn_does_not_end, tests/test_card_after_reply.py::test_a_card_lost_after_the_reply_leaves_the_reply_then_one_line, tests/test_card_after_reply.py::test_a_deferred_card_that_cannot_be_sent_is_told_once, tests/test_card_after_reply.py::test_a_request_cancelled_before_its_card_is_told_once, tests/test_card_after_reply.py::test_a_repeat_of_a_dead_request_notes_nothing_pending, tests/test_card_after_reply.py::test_elsewhere_the_card_is_posted_at_the_call_as_before, tests/test_card_after_reply.py::test_no_other_keyboard_waits_for_the_reply]
 
 - doc: architecture/plugin-delivered-files.md

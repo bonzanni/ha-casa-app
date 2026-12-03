@@ -113,6 +113,14 @@ case "$browser_decision" in
     while IFS= read -r root; do
       rm -rf "${browser_tree:?}/${root:?}"
     done <<< "$casa_only_roots"
+    # ...except the shared paths inside them: the browser suite's binding test reads the
+    # documentation manifests.
+    shared_in_casa_only="$(scripts/browser-suite-affected.sh --shared-in-casa-only)"
+    [ -n "$shared_in_casa_only" ]
+    while IFS= read -r shared; do
+      GIT_INDEX_FILE="$browser_tree.index" git ls-files -z -- "${shared:?}" \
+        | GIT_INDEX_FILE="$browser_tree.index" git checkout-index -z --stdin --prefix="$browser_tree/"
+    done <<< "$shared_in_casa_only"
     scripts/keep-suite-output.sh browser \
       make -C "$browser_tree" --no-print-directory test-browser PYTEST_ARGS= \
         BROWSER_PY="$PWD/venv_browser/bin/python"

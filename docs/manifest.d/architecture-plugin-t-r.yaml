@@ -88,4 +88,4 @@
   defines_invariants: [INV-TRIG-008, INV-TRIG-010]
   invariant_tests:
     INV-TRIG-008: [tests/test_reminder_sweep.py::test_overdue_reminder_is_delivered_and_removed, tests/test_reminder_sweep.py::test_removal_failure_leaves_it_for_the_next_sweep, tests/test_reminder_sweep.py::test_the_sweep_reads_the_operators_trigger_file]
-    INV-TRIG-010: [tests/test_reminder_tools.py::test_writes_only_to_the_calling_roles_own_file, tests/test_reminder_tools.py::test_cancel_refuses_a_non_reminder_name, tests/test_reminders_store.py::test_an_operator_LOOKALIKE_is_not_owned, tests/test_reminders_store.py::test_it_refuses_a_duplicate_of_an_OPERATOR_name]
+    INV-TRIG-010: [tests/test_reminder_tools.py::test_writes_only_to_the_calling_roles_own_file, tests/test_reminder_tools.py::test_cancel_refuses_a_non_reminder_name, tests/test_reminders_store.py::TestRemoveEntry::test_an_operator_LOOKALIKE_is_not_owned, tests/test_reminders_store.py::TestAddEntry::test_it_refuses_a_duplicate_of_an_OPERATOR_name]
