@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-24
+last_reviewed: 2026-12-03
 ---
 
 # Config-tree reconciliation
@@ -10,7 +10,8 @@ last_reviewed: 2026-11-24
 
 How the config tree on disk is reconciled against image defaults at boot: the ownership
 rules that decide what survives an upgrade, the per-entry merge for the explicit set of
-list-of-entries files, the `${VAR}` placeholder semantics the loader shares, and the
+list-of-entries files, the name-list merge of a resident's `runtime.yaml`, the `${VAR}`
+placeholder semantics the loader shares, and the
 text declaration carried across an in-process rewrite. The reload scopes that rerun
 reconciliation, the version-control whitelist, operator options and secret resolution are
 [`architecture/configuration.md`](configuration.md).
@@ -47,6 +48,21 @@ of uniquely-named mappings; anything else — a duplicate name, a malformed entr
 back to whole-file resolution rather than guessing what was meant. And a merge that has
 something to apply rewrites the file, so comments and formatting in it are lost; a merge
 with nothing to apply leaves the bytes alone.
+
+**A resident's `runtime.yaml` is merged list by list.** Its three lists of names
+(`tools.allowed`, `tools.disallowed`, `mcp_server_names`) each take the release's change
+since the previous default: a name the release added arrives, a name the release removed
+leaves, and every other name stays as installed, so a name added locally stays in and one
+removed locally stays out. The rest of the file is one unit: it stays as installed unless
+the release changed it, and then the release's version is taken, replacing a local edit
+to it. A merge that writes loses the file's comments and formatting; a release that
+changed only a comment leaves the bytes alone. A file the merge cannot handle (a
+placeholder written as text, a list that is not a list of strings, a result that fails
+the schema) takes whole-file resolution. At start the operator is told which names a
+release added and removed. To keep a tool off across releases, deny it: the merge keeps a
+name the person put in `tools.disallowed`, and the session options Casa builds from the
+file carry every name in that list, except that a role's main session is never denied
+`Agent`, `Task` or `SendMessage`.
 
 **The reconciler reads a file's structure exactly as the components that consume it do.**
 It is tempting to make the reconciler stricter than the loader, on the theory that stricter
@@ -117,7 +133,10 @@ validated without the environment that will eventually fill it in.
 **Deciding which strategy a file gets is a deliberate act, not a property of its shape.**
 The set is a written table, because a file being a list of objects is not what makes
 entry-level resolution safe — entries being independent of each other is, and that is a
-fact about these two files rather than about their schemas.
+fact about these two files rather than about their schemas. The three lists of
+`runtime.yaml` are named in code the same way. Its other lists are not merged: the
+channels its triggers depend on, the model choices that must equal the role's, and the
+requirements that gate a launch.
 
 ## Contracts & invariants
 
@@ -151,7 +170,7 @@ allows the delegate tool, a kept trigger against a runtime that no longer declar
 channel. Per-file validation cannot see that. The boot-parity pass can, and it reverts
 **every** entry-level merge — not the guilty one, which it does not try to identify —
 restoring what whole-file resolution would have produced rather than leaving a system
-that will not start. Merges that were not the cause are reverted with it; that is the
+that will not start; a merged `runtime.yaml` is reverted with them. Merges that were not the cause are reverted with it; that is the
 deliberate price of not searching for the guilty one and leaving a half-reverted tree
 behind a failed restore. Each file is preserved before it is touched — and a file that
 cannot be read or backed up is left alone rather than reverted, so the sweep is
@@ -183,6 +202,32 @@ on 1, and stays there: reconciliation composes under the live document's top lev
 edited v1 file keeps its version and its entries rather than being carried forward.
 Carrying content *across* a version is migration, which does not exist yet
 ([#402](https://github.com/bonzanni/ha-casa-app/issues/402)).
+
+**INV-CFG-021**: In a merged `runtime.yaml` list, a name the person removed stays out, a name the person added stays in, and a name the release removed from the default is removed.
+
+Enforced in the reconciler's `runtime.yaml` branch, which applies to each list only the
+difference between the previous default and the new one.
+
+What it does not cover:
+
+- Every whole-file fallback: a placeholder written as text, a malformed list, a result
+  that fails the schema, and the boot-parity revert above each install the shipped file
+  whole, a local deny included, preserved and notified as before.
+- A removal is forgotten when a release removes the same name and a later release
+  restores it, or on a downgrade: the three copies no longer show who removed it. A deny
+  survives.
+- An addition is forgotten the same way: a name added locally that a release then ships
+  and a later release removes is removed, a deny included.
+- A wider grant shipped by a release (a whole server, `mcp__server`) reaches a tool whose
+  individual grant was removed locally. A deny survives.
+- The baseline is the last default Casa mirrored, not proof it was applied to this file:
+  after a first adoption, or a restore of an older config tree beside newer data, a grant
+  the image no longer ships can read as a local addition and stay.
+- The three lists are merged independently: a local grant for a server the file does not
+  list becomes active when a release lists that server, and the reverse.
+- Two spellings of one name, one through a `${VAR}` placeholder, can both stay in a list.
+- A rename is one name removed and another added: a tool removed locally returns under
+  its new name, and a deny of the old name does not cover the new one.
 
 **INV-CFG-009**: A `${VAR}` placeholder is resolved once its scalar is being built, so a variable's contents are never lexed as part of the document, and a quoted placeholder's value reaches its field unaltered.
 
@@ -238,7 +283,8 @@ is reconciled but not tracked, and `schema/` is tracked but not reconciled here.
 one. It must be added to the reconciler's table with its list key and the field that names
 an entry, and the question to answer first is whether its entries are genuinely
 independent — if one entry's meaning depends on its neighbours or on their order, merging
-them separately is wrong and whole-file resolution is the correct strategy.
+them separately is wrong and whole-file resolution is the correct strategy. The same
+question decides whether another list of `runtime.yaml` joins the three that are merged.
 
 **Tightening a schema** is not a local change to that schema. There is no migration
 mechanism, so live content that fails the new shape is dropped rather than carried
@@ -264,6 +310,7 @@ and any writer that emits a version literal has to move with it.
 
 **Tests**
 - `tests/test_config_sync_backstop.py`
+- `tests/test_config_sync_runtime_merge.py`
 
 **Related**
 - [`architecture/configuration.md`](../architecture/configuration.md)

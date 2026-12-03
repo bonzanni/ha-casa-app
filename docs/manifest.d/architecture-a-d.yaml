@@ -153,8 +153,8 @@
     INV-CONC-006: [tests/test_shutdown_pool_and_refusal.py::test_the_completion_record_counts_the_turns_the_stop_leaves_running, tests/test_shutdown_pool_and_refusal.py::test_the_completion_record_says_zero_when_no_turn_was_dispatched]
 
 - doc: architecture/config-reconciliation.md
-  summary: How the config tree is reconciled against image defaults — ownership rules, the per-entry merge, `${VAR}` placeholder semantics, and the declaration carried across a rewrite.
-  when_changing: config-tree reconciliation, the entry-level merge, or `${VAR}` placeholder resolution
+  summary: How the config tree is reconciled against image defaults — ownership rules, the per-entry merge, the name-list merge of a resident's `runtime.yaml`, `${VAR}` placeholder semantics, and the declaration carried across a rewrite.
+  when_changing: config-tree reconciliation, the entry-level merge, the `runtime.yaml` list merge, or `${VAR}` placeholder resolution
   covers:
     - casa/rootfs/opt/casa/config_sync.py::reconcile
     - casa/rootfs/opt/casa/config.py::_EnvSafeLoader
@@ -167,14 +167,16 @@
     - casa/rootfs/opt/casa/reminders.py::remove_entry
   tests:
     - tests/test_config_sync_backstop.py
+    - tests/test_config_sync_runtime_merge.py
   related: [architecture/configuration.md, architecture/reminders.md]
-  defines_invariants: [INV-CFG-005, INV-CFG-006, INV-CFG-007, INV-CFG-008, INV-CFG-009, INV-CFG-010]
+  defines_invariants: [INV-CFG-005, INV-CFG-006, INV-CFG-007, INV-CFG-008, INV-CFG-009, INV-CFG-010, INV-CFG-021]
   invariant_tests:
     INV-CFG-005: [tests/test_config_sync_main.py::test_run_is_non_fatal_on_error]
     INV-CFG-006: [tests/test_config_sync_entry_merge.py::test_issue_398_a_locally_added_entry_survives_a_changed_shipped_default, tests/test_config_sync_entry_merge.py::test_locally_added_entry_is_kept]
-    INV-CFG-007: [tests/test_config_sync_entry_merge.py::test_refuses_the_merge_when_nothing_validates]
+    INV-CFG-007: [tests/test_config_sync_entry_merge.py::test_refuses_the_merge_when_nothing_validates, tests/test_config_sync_runtime_merge.py::test_a_merged_file_failing_the_schema_takes_the_shipped_file]
     INV-CFG-008: [tests/test_config_sync_entry_merge.py::test_output_carries_the_live_documents_top_level]
     INV-CFG-009: [tests/test_agent_loader_env_substitution.py::test_a_placeholder_value_survives_whatever_punctuation_it_contains, tests/test_agent_loader_env_substitution.py::test_a_hostile_value_can_no_longer_stop_the_file_loading, tests/test_agent_loader_env_substitution.py::test_a_QUOTED_placeholder_is_text_whatever_the_value_looks_like, tests/test_agent_loader_env_substitution.py::test_a_PLAIN_lone_placeholder_keeps_its_value_s_type, tests/test_agent_loader_env_substitution.py::test_a_PLAIN_lone_placeholder_means_what_its_text_means_as_YAML]
+    INV-CFG-021: [tests/test_config_sync_runtime_merge.py::test_issue_1737_release_adds_a_tool_and_local_grant_and_deny_survive, tests/test_config_sync_runtime_merge.py::test_a_removed_grant_does_not_come_back, tests/test_config_sync_runtime_merge.py::test_a_grant_the_release_removed_leaves_a_customised_file]
     INV-CFG-010: [tests/test_agent_loader_env_substitution.py::test_a_rewrite_keeps_every_declared_text_form_declared, tests/test_agent_loader_env_substitution.py::test_a_rewrite_leaves_a_PLAIN_lone_placeholder_PLAIN, tests/test_reminders_store.py::TestTheDoorSurvivesItsOwnCleanup::test_the_operator_s_entry_still_means_what_it_meant, tests/test_reminders_store.py::TestTheDoorSurvivesItsOwnCleanup::test_the_guard_still_matches_the_file_afterwards, tests/test_reminders_store.py::TestTheDoorSurvivesItsOwnCleanup::test_a_declaration_the_document_DISCARDS_is_reported_not_carried]
 
 - doc: architecture/configuration.md

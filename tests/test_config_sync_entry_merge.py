@@ -898,7 +898,7 @@ def test_a_merge_eligible_file_failing_the_gate_falls_back_to_byte_level(tmp_pat
 
 
 def test_a_non_eligible_file_is_untouched_by_the_new_code(tmp_path):
-    rel = "agents/assistant/runtime.yaml"
+    rel = "agents/assistant/character.yaml"
     _write(tmp_path / "baseline", rel, "OLD")
     _write(tmp_path / "live", rel, "EDITED")
     _write(tmp_path / "defaults", rel, "NEW")

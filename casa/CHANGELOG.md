@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.394.0] - 2026-12-03
+
+### Changed
+
+- When a new version changes an agent's default tool or server lists, Casa now merges its changes into your file instead of replacing it: the tools and servers you added stay, and the ones you removed stay out. When it merges into a file you edited, Casa tells you on Telegram what the version added and removed; a file you never edited is updated without a message, as before. To keep a tool off for good, deny it (`tools.disallowed` in the agent's `runtime.yaml`; the documentation names the few tools an agent always keeps): a removal alone can be undone by a later version, and a file Casa cannot merge is still replaced whole, as before.
+
 ## [0.393.1] - 2026-12-03
 
 ### Fixed

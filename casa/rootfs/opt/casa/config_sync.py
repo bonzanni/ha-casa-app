@@ -73,6 +73,15 @@ def _merge_spec(rel: str) -> tuple[str, str] | None:
     return MERGE_ELIGIBLE.get((parts[0], parts[-1]))
 
 
+# A resident's runtime.yaml holds three lists of plain names, each name
+# independent of its neighbours, and they are what a person (or the
+# configurator for them) edits. Each list is merged name by name against the
+# previous default; everything else in the file is one unit. Only
+# ``agents/<role>/runtime.yaml`` ships a default, so only it is matched.
+RUNTIME_LISTS = ("tools.allowed", "tools.disallowed", "mcp_server_names")
+_RUNTIME_RE = re.compile(r"agents/[^/]+/runtime\.yaml")
+
+
 class _Unparseable:
     """Sentinel for "this text is not a YAML document at all".
 
@@ -266,6 +275,10 @@ class MergeOutcome:
     displaced_local: list[str] = field(default_factory=list)
     conflicted: list[str] = field(default_factory=list)
     reinserted: list[str] = field(default_factory=list)
+    # A runtime.yaml merge: the names the release added to and removed from
+    # the installed lists, each as ``<list>: <name>``.
+    added: list[str] = field(default_factory=list)
+    removed: list[str] = field(default_factory=list)
 
     def destroys_local(self) -> bool:
         """True when resolution overrode local content — the trigger for a
@@ -468,6 +481,111 @@ def _merge_file(*, rel: str, defaults_dir: Path, baseline_dir: Path,
     result.text = text
     # Converged on the default → copy its BYTES, so an install with no local
     # entries stays byte-identical to what byte-level reconcile produced.
+    result.copy_default = _same_document(text, new_text)
+    return result
+
+
+def _runtime_lists(doc: dict) -> "dict[str, list[str]] | None":
+    """The three name lists of a parsed runtime.yaml, an absent one as empty.
+    None when ``tools`` is not a mapping or a list is not a list of strings."""
+    tools = doc.get("tools", {})
+    if not isinstance(tools, dict):
+        return None
+    lists = {"tools.allowed": tools.get("allowed", []),
+             "tools.disallowed": tools.get("disallowed", []),
+             "mcp_server_names": doc.get("mcp_server_names", [])}
+    for names in lists.values():
+        if not (isinstance(names, list)
+                and all(isinstance(n, str) for n in names)):
+            return None
+    return lists
+
+
+def _runtime_rest(doc: dict) -> dict:
+    """Everything in a parsed runtime.yaml but the three name lists."""
+    rest = {k: v for k, v in doc.items() if k != "mcp_server_names"}
+    rest["tools"] = {k: v for k, v in doc.get("tools", {}).items()
+                     if k not in ("allowed", "disallowed")}
+    return rest
+
+
+def _merge_runtime_file(*, rel: str, defaults_dir: Path, baseline_dir: Path,
+                        config_dir: Path,
+                        validate_text: Callable[[str, str], str | None],
+                        ) -> "MergeResult | None":
+    """Merge a resident's runtime.yaml and COMPUTE what should be written,
+    without writing it (the caller preserves first, as for ``_merge_file``).
+
+    Each list in ``RUNTIME_LISTS`` takes the release's change since the
+    baseline: a name the default gained is added, a name the default lost is
+    removed, and every other name stays as installed, so a name the person
+    added stays in and one they removed stays out. The rest of the file is
+    the installed one unless the release changed it; then it is the
+    release's, and ``top_level_changed`` says the person's own edits to it
+    were replaced.
+
+    Returns None when the file is not merged and the caller takes the shipped
+    file whole: a placeholder written as text (a rewrite would retype it), a
+    document that is not a mapping, a list that is not a list of strings, or
+    a result that fails the schema.
+    """
+    try:
+        texts = [(root / rel).read_text(encoding="utf-8")
+                 for root in (defaults_dir, baseline_dir, config_dir)]
+    except (OSError, UnicodeDecodeError):
+        return None
+    docs, lists = [], []
+    for text in texts:
+        doc = None if text_has_lone_placeholder(text) else _parse(text)
+        names = _runtime_lists(doc) if isinstance(doc, dict) else None
+        if names is None:
+            return None
+        docs.append(doc)
+        lists.append(names)
+    new_text, _, live_text = texts
+    new_doc, _, live_doc = docs
+    new, base, live = lists
+
+    outcome = MergeOutcome()
+    merged: dict[str, list[str]] = {}
+    for key in RUNTIME_LISTS:
+        n, b, lv = new[key], base[key], live[key]
+        # The default's order, then the person's additions in their order.
+        merged[key] = list(dict.fromkeys(
+            [name for name in n if name in lv or name not in b]
+            + [name for name in lv if name not in n and name not in b]))
+        outcome.added += [f"{key}: {name}" for name in n
+                          if name not in b and name not in lv]
+        outcome.removed += [f"{key}: {name}" for name in dict.fromkeys(lv)
+                            if name in b and name not in n]
+
+    new_rest, base_rest, live_rest = (_runtime_rest(d) for d in docs)
+    release_changed_rest = new_rest != base_rest
+    chosen = new_doc if release_changed_rest else live_doc
+    result = MergeResult(
+        outcome=outcome, prior_text=live_text,
+        top_level_changed=(release_changed_rest
+                           and live_rest not in (base_rest, new_rest)))
+    if (not outcome.added and not outcome.removed
+            and (chosen is live_doc or new_rest == live_rest)):
+        return result                        # nothing to apply → leave bytes
+
+    # Lists are assigned over the chosen document's own keys, which keeps
+    # its key order; a list absent from it appears only when it has names.
+    out = dict(chosen)
+    tools = dict(chosen.get("tools", {}))
+    for key, names in merged.items():
+        holder, leaf = ((tools, key.split(".", 1)[1])
+                        if key.startswith("tools.") else (out, key))
+        if names or leaf in holder:
+            holder[leaf] = names
+    if tools:
+        out["tools"] = tools
+    text = yaml.safe_dump(out, sort_keys=False, allow_unicode=True)
+    if validate_text(rel, text) is not None:
+        return None
+    result.text = text
+    # Equal to the default → copy its BYTES, comments included.
     result.copy_default = _same_document(text, new_text)
     return result
 
@@ -845,6 +963,8 @@ def _apply_merge(rel: str, result: "MergeResult", report: SyncReport,
         "displaced_local": out.displaced_local,
         "conflicted": out.conflicted,
         "reinserted": out.reinserted,
+        "added": out.added,
+        "removed": out.removed,
         "top_level_changed": result.top_level_changed,
         "pre_sync_sha": sha,
     })
@@ -1019,7 +1139,8 @@ def reconcile(*, defaults_dir, config_dir, baseline_dir,
 
     ``validate_text`` validates candidate file text (rather than a file on
     disk) and enables entry-level reconcile for the files in
-    ``MERGE_ELIGIBLE`` (#398). Omitting it disables the merge entirely and
+    ``MERGE_ELIGIBLE`` (#398) and the name-list merge of a resident's
+    ``runtime.yaml``. Omitting it disables the merge entirely and
     every file keeps byte-level resolution: the merge must never write a
     document it cannot first show to be valid (INV-CFG-007), so no validator
     means no merge rather than an unchecked one.
@@ -1131,7 +1252,9 @@ def _reconcile_impl(*, defaults_dir, config_dir, baseline_dir,
         # the parts the image owns. Anything that is not cleanly mergeable
         # falls through to the byte-level conflict arm below, unchanged.
         merge_spec = _merge_spec(rel) if validate_text is not None else None
-        if merge_spec is not None:
+        runtime_lists = (validate_text is not None
+                         and _RUNTIME_RE.fullmatch(rel) is not None)
+        if merge_spec is not None or runtime_lists:
             # One containment point for the whole merge attempt, matching the
             # shape gate's rule: ANY irregularity means byte-level reconcile,
             # which already exists and is already tested. `yaml.safe_dump` and
@@ -1141,12 +1264,21 @@ def _reconcile_impl(*, defaults_dir, config_dir, baseline_dir,
             # escape here would abort the pass mid-loop. Guarding each of them
             # separately is how the next one gets missed.
             try:
-                result = _merge_file(
-                    rel=rel, defaults_dir=defaults_dir,
-                    baseline_dir=baseline_dir, config_dir=config_dir,
-                    list_key=merge_spec[0], identity_key=merge_spec[1],
-                    validate_text=validate_text,
-                )
+                if merge_spec is None:
+                    # A resident's runtime.yaml: its three name lists are
+                    # merged name by name, the rest of the file as one unit.
+                    result = _merge_runtime_file(
+                        rel=rel, defaults_dir=defaults_dir,
+                        baseline_dir=baseline_dir, config_dir=config_dir,
+                        validate_text=validate_text,
+                    )
+                else:
+                    result = _merge_file(
+                        rel=rel, defaults_dir=defaults_dir,
+                        baseline_dir=baseline_dir, config_dir=config_dir,
+                        list_key=merge_spec[0], identity_key=merge_spec[1],
+                        validate_text=validate_text,
+                    )
             except (Exception, RecursionError) as exc:  # noqa: BLE001
                 logger.warning(
                     "config_sync: entry-level merge of %s failed (%s); "
@@ -1157,6 +1289,11 @@ def _reconcile_impl(*, defaults_dir, config_dir, baseline_dir,
                 _apply_merge(rel, result, report, defaults_dir,
                              config_dir, _ensure_pre_sync)
                 continue
+            if runtime_lists:
+                logger.warning(
+                    "config_sync: %s could not be merged list by list; "
+                    "taking the shipped file whole", rel,
+                )
 
         # conflict → image wins
         sha = _ensure_pre_sync()

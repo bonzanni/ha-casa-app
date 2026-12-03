@@ -291,3 +291,108 @@ async def test_two_concurrent_callers_send_the_heads_up_once(
 
     assert len(ep.messages) == 1
     assert _notified(rp)
+
+
+# --- a runtime.yaml whose name lists were merged ----------------------------
+
+_RUNTIME = "agents/assistant/runtime.yaml"
+_SHIPPED = (Path(__file__).resolve().parents[1]
+            / "casa" / "rootfs" / "opt" / "casa" / "defaults")
+
+
+def _shipped_runtime(*, add=(), drop=(), max_turns=80, comment="") -> str:
+    """The shipped assistant runtime.yaml with allowed tools added after
+    ``Read`` or dropped, and its turn limit set."""
+    text = (_SHIPPED / _RUNTIME).read_text(encoding="utf-8")
+    for old, new in (
+            [("    - Read\n",
+              "    - Read\n" + "".join(f"    - {n}\n" for n in add))]
+            + [(f"    - {n}\n", "") for n in drop]
+            + [("  max_turns: 80\n", f"  max_turns: {max_turns}\n")]):
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    return comment + text
+
+
+def _synced_report(tmp_path, *, baseline, default, installed) -> str:
+    """The report the real start-time sync writes for the shipped agents with
+    a customised assistant runtime.yaml, at a release that changed its
+    default."""
+    import config_sync
+    import shutil
+    for tree, text in (("baseline", baseline), ("defaults", default),
+                       ("live", installed)):
+        for part in ("agents", "policies"):
+            shutil.copytree(_SHIPPED / part, tmp_path / tree / part)
+        (tmp_path / tree / _RUNTIME).write_text(text, encoding="utf-8")
+    report_path = tmp_path / "config-sync-report.json"
+    config_sync.run(
+        defaults_dir=tmp_path / "defaults", config_dir=tmp_path / "live",
+        baseline_dir=tmp_path / "baseline", report_path=report_path,
+        image_version="v9.9.9")
+    return str(report_path)
+
+
+async def test_the_notice_names_added_and_removed_entries(tmp_path):
+    path = _synced_report(
+        tmp_path,
+        baseline=_shipped_runtime(),
+        default=_shipped_runtime(
+            add=["WebFetch"], drop=["mcp__casa-framework__send_media"]),
+        installed=_shipped_runtime(add=["WebSearch"]))
+    ep = _Endpoint()
+    await casa_core.notify_config_sync(_Manager(ep), report_path=path)
+    assert ep.messages == [
+        "v9.9.9 changed agents/assistant/runtime.yaml: "
+        "added tools.allowed: WebFetch; "
+        "removed tools.allowed: mcp__casa-framework__send_media. "
+        "Your own changes were kept."]
+    assert _notified(path)
+
+
+async def test_a_merge_that_applied_nothing_is_silent(tmp_path):
+    """The release changed only a comment: the customised file is left as it
+    is and nothing is said."""
+    path = _synced_report(
+        tmp_path,
+        baseline=_shipped_runtime(),
+        default=_shipped_runtime(comment="# a new explanation\n"),
+        installed=_shipped_runtime(add=["WebSearch"]))
+    assert len(json.loads(Path(path).read_text())["merged"]) == 1
+    ep = _Endpoint()
+    await casa_core.notify_config_sync(_Manager(ep), report_path=path)
+    assert ep.messages == []
+
+
+async def test_replaced_settings_are_named_beside_the_kept_lists(tmp_path):
+    """Release and person both changed a setting outside the lists: the
+    release's is taken, which the overwrite line reports, and the list line
+    says the lists were kept."""
+    path = _synced_report(
+        tmp_path,
+        baseline=_shipped_runtime(),
+        default=_shipped_runtime(add=["WebFetch"], max_turns=90),
+        installed=_shipped_runtime(add=["WebSearch"], max_turns=40))
+    ep = _Endpoint()
+    await casa_core.notify_config_sync(_Manager(ep), report_path=path)
+    [message] = ep.messages
+    overwrite, lists = message.split("\n")
+    assert overwrite.startswith(
+        "Heads up: applying v9.9.9 overwrote 1 of your config "
+        "customization(s) so casa would keep booting: "
+        "agents/assistant/runtime.yaml.")
+    assert lists == (
+        "v9.9.9 changed agents/assistant/runtime.yaml: "
+        "added tools.allowed: WebFetch. "
+        "Your tool and server lists were kept; other settings were replaced.")
+
+
+async def test_a_reverted_list_merge_is_reported_as_an_overwrite_only(tmp_path):
+    ep = _Endpoint()
+    path = _report_398(tmp_path, casabak=[_RUNTIME], merged=[{
+        "path": _RUNTIME, "added": ["tools.allowed: Edit"], "removed": [],
+        "top_level_changed": False, "reverted": True, "pre_sync_sha": None}])
+    await casa_core.notify_config_sync(_Manager(ep), report_path=path)
+    [message] = ep.messages
+    assert message.startswith("Heads up: applying v0.149.0 overwrote 1 ")
+    assert "kept" not in message
