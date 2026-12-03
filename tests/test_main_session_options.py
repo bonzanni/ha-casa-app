@@ -178,7 +178,7 @@ def _assert_main(opts, *, name: str, role: str, display: str) -> None:
     assert list(opts.agents) == [f"{role}-worker"]
     helper = opts.agents[f"{role}-worker"]
     assert helper.background is True
-    assert helper.tools is None and helper.model is None and helper.skills is None
+    assert helper.tools is None and helper.skills is None
     assert helper.description == (
         f"{display}'s helper: one piece of {display}'s work, done in the background.")
     assert helper.prompt.strip()
@@ -279,6 +279,116 @@ async def test_a_specialists_main_too(home):
     assert set(task.disallowed_tools) - set(opts.disallowed_tools) == RELAXED
     assert opts.tools == [*task.tools, *MAIN_TOOLS]
     assert opts.allowed_tools == [*task.allowed_tools, "mcp__casa-framework__send_message"]
+
+
+# --- what a main's helper runs on and is offered ------------------------------------------------
+
+def _helper(opts, role: str):
+    return opts.agents[f"{role}-worker"]
+
+
+async def test_a_helper_runs_on_its_mains_model_and_effort(home):
+    """Set on the definition, never left to the CLI's default for an unset
+    field: a full model id and the effort Casa passes for it."""
+    for agent, msg, model, effort in (
+            (home.assistant, _typed(), "claude-opus-5-5", "medium"),
+            (home.finance, _typed("finance", bot=FINANCE_BOT), "claude-sonnet-5-5", "medium")):
+        opts = await _built(agent, msg)
+        helper = _helper(opts, agent.config.role)
+        assert (helper.model, helper.effort) == (model, effort)
+        assert (opts.model, opts.effort) == (model, effort)
+
+
+async def test_a_role_may_name_its_helpers_model(home):
+    """``session.helper_model``: the helper runs on that model, at the effort
+    Casa passes for it; the main keeps its own."""
+    cfg = home.assistant.config
+    cfg.session = dataclasses.replace(cfg.session, helper_model="claude-haiku-5-5")
+
+    opts = await _built(home.assistant, _typed())
+
+    helper = _helper(opts, "assistant")
+    assert (helper.model, helper.effort) == ("claude-haiku-5-5", "low")
+    assert (opts.model, opts.effort) == ("claude-opus-5-5", "medium")
+
+
+def _offered_casa_tools(opts) -> list[str]:
+    """Casa's framework tools the session's server is built with, by full name."""
+    return [f"mcp__casa-framework__{t.name}"
+            for t in tools_mod.select_casa_tools(frozenset(opts.allowed_tools))]
+
+
+async def test_a_helper_is_not_offered_the_casa_tools_it_would_be_refused(home):
+    opts = await _built(home.assistant, _typed())
+
+    hidden = _helper(opts, "assistant").disallowedTools
+    offered = _offered_casa_tools(opts)
+    assert hidden == [n for n in offered if role_tree.worker_call_refusal(n) is not None]
+    assert {"mcp__casa-framework__ask_user", "mcp__casa-framework__delegate_to_agent",
+            "mcp__casa-framework__set_reminder"} <= set(hidden)
+    assert "mcp__casa-framework__search_memory" in offered
+    assert "mcp__casa-framework__search_memory" not in hidden
+    assert not [n for n in hidden if not n.startswith("mcp__casa-")]
+    # the main itself is denied none of them
+    assert not set(hidden) & set(opts.disallowed_tools)
+
+
+async def test_a_specialists_helper_is_not_offered_its_mains_pad(home):
+    import specialist_session
+    key = build_scoped_session_key("telegram", "finance", OPERATOR)
+    token = agent_mod._session_extras_var.set(
+        specialist_session.session_env_and_pad(home.finance.config, {}, run_id=key))
+    try:
+        opts = await _built(home.finance, _typed("finance", bot=FINANCE_BOT))
+    finally:
+        agent_mod._session_extras_var.reset(token)
+
+    assert "mcp__casa-pad__scratchpad" in opts.allowed_tools
+    hidden = _helper(opts, "finance").disallowedTools
+    assert "mcp__casa-pad__scratchpad" in hidden
+    assert "mcp__casa-framework__send_message" in hidden
+    assert hidden == [n for n in [*_offered_casa_tools(opts), "mcp__casa-pad__scratchpad"]
+                      if role_tree.worker_call_refusal(n) is not None]
+
+
+def _assistant_with_session(tmp_path, session: dict):
+    """The shipped assistant, loaded with *session* added to its runtime.yaml."""
+    import shutil
+
+    import yaml
+    home = tmp_path / "assistant"
+    shutil.copytree(_DEFAULTS / "agents" / "assistant", home)
+    runtime = yaml.safe_load((home / "runtime.yaml").read_text())
+    runtime["session"] = {**runtime["session"], **session}
+    (home / "runtime.yaml").write_text(yaml.safe_dump(runtime))
+    return agent_loader.load_agent_from_dir(
+        str(home), policies=load_policies(str(_DEFAULTS / "policies" / "disclosure.yaml")),
+        roles_dir=str(_DEFAULTS / "roles"))
+
+
+@pytest.mark.parametrize("value, model", [("haiku", "claude-haiku-5-5"),
+                                          ("sonnet", "claude-sonnet-5-5"),
+                                          ("opus", "claude-opus-5-5"),
+                                          ("claude-sonnet-5", "claude-sonnet-5")])
+def test_the_helper_model_setting_loads_as_a_full_model_id(tmp_path, value, model):
+    assert _assistant_with_session(tmp_path, {"helper_model": value}).session.helper_model == model
+
+
+def test_a_specialists_role_file_carries_its_helper_model(tmp_path):
+    role = manifest._role(session={**manifest._ROLE["session"], "helper_model": "haiku"})
+    assert manifest._load(tmp_path, role).session.helper_model == "claude-haiku-5-5"
+    assert manifest._load(tmp_path / "plain", manifest._role()).session.helper_model is None
+
+
+def test_an_unset_helper_model_loads_as_none(tmp_path):
+    assert _assistant_with_session(tmp_path, {}).session.helper_model is None
+
+
+@pytest.mark.parametrize("value", ["gpt", "claude-opus-4", "", 3])
+def test_an_unknown_helper_model_fails_to_load(tmp_path, value):
+    _assistant_with_session(tmp_path, {"helper_model": "haiku"})    # the key itself loads
+    with pytest.raises(agent_loader.LoadError, match="helper_model"):
+        _assistant_with_session(tmp_path / "bad", {"helper_model": value})
 
 
 async def test_a_residents_main_is_given_the_long_session_compaction_window(home):

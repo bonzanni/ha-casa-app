@@ -4378,6 +4378,16 @@ class Agent:
 
         async def on_fact(frame: Any, cost: float | None, casa: bool) -> None:
             task_id = getattr(frame, "task_id", None)
+            # The reader reports a helper's frame only when it starts or ends
+            # the helper; a helper continued by its id starts again.
+            if task_id is not None:
+                if task_id in state.workers:
+                    logger.info("helper_started role=%s helper=%s",
+                                identity.role, task_id)
+                else:
+                    logger.info("helper_ended role=%s helper=%s status=%s",
+                                identity.role, task_id,
+                                getattr(frame, "status", None))
             try:
                 if task_id is not None and task_id not in state.workers:
                     helpers.pop(task_id, None)      # that helper has ended
@@ -4644,8 +4654,11 @@ class Agent:
         """*options* with what only a main's session carries: its name, by
         which another main addresses it, and the echo of each message Casa
         writes into it; its one helper definition, a sub-agent of this role
-        that runs in the background with the session's own tools, model and
-        skills, on the role's own prompt as a run for another agent's task
+        that runs in the background with the session's own tools and skills
+        less the tools of Casa's it would be refused
+        (``role_tree.worker_casa_tools``), on the model ``session.helper_model``
+        names or else the main's, at the effort Casa passes for that model,
+        on the role's own prompt as a run for another agent's task
         gets it and the helper's rules (``role_tree.worker_prompt``): no
         memory view, nothing of the chat, nothing only the main is told; and
         the hook that checks whom the session writes to and what
@@ -4656,6 +4669,7 @@ class Agent:
         Last of all, every hook of the session is wrapped so that a helper's
         call runs under the helper's own record (``role_tree.wrap_hooks``):
         nothing the builders add comes after this."""
+        import scratchpad
         import tools as tools_mod
         from claude_runtime import long_session_env
         from hooks import main_compaction_matcher, tree_matcher
@@ -4670,6 +4684,15 @@ class Agent:
                                  main_compaction_matcher()]
         hooks = role_tree.wrap_hooks(hooks)
         display = role_tree.display_name(self.config)
+        helper_model = self.config.session.helper_model or self.config.model
+        # Casa's tools this session is offered, by full name: the framework
+        # server's (built with this selector) and the pad when it is attached.
+        # A helper is not offered those it would be refused.
+        offered = [f"mcp__casa-framework__{t.name}" for t in
+                   tools_mod.select_casa_tools(frozenset(options.allowed_tools))]
+        if scratchpad.SERVER in (options.mcp_servers or {}):
+            offered.append(scratchpad.GRANT)
+        _kept, hidden = role_tree.worker_casa_tools(offered)
         return dataclasses.replace(
             options,
             hooks=hooks,
@@ -4682,6 +4705,9 @@ class Agent:
                 prompt=role_tree.worker_prompt(
                     self.config, tools_mod.role_prompt(self.config)),
                 background=True,
+                model=helper_model,
+                effort=effort_for(helper_model),
+                disallowedTools=hidden or None,
             )},
         )
 

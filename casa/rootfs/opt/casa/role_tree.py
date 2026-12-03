@@ -38,7 +38,7 @@ import functools
 import logging
 import re
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import date
@@ -342,6 +342,18 @@ def worker_call_refusal(tool_name: str) -> str | None:
     if tool_name.startswith(_CASA_SERVERS) and tool_name not in WORKER_CASA_TOOLS:
         return _WORKER_REFUSAL
     return None
+
+
+def worker_casa_tools(names: Iterable[str]) -> tuple[list[str], list[str]]:
+    """*names* split into what a worker is offered and what it is not: the
+    second list holds each name :func:`worker_call_refusal` refuses, in the
+    order given, the first every other. The refusal stays the rule; this only
+    keeps a worker from being shown a tool it could not call."""
+    kept: list[str] = []
+    hidden: list[str] = []
+    for name in names:
+        (kept if worker_call_refusal(name) is None else hidden).append(name)
+    return kept, hidden
 
 
 @dataclass

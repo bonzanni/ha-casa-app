@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-01
+last_reviewed: 2026-12-03
 ---
 
 # A role's main session, its helpers and its colleagues
@@ -41,8 +41,10 @@ main with: `Agent`, `SendMessage` and `TaskStop` offered (`role_tree.MAIN_BUILTI
 `SendMessage`, `Agent` and `Task` left undenied (`claude_runtime.main_session_disallowed`);
 messages from other sessions accepted (`main_session_settings`); the session's name and the
 echo of what Casa writes (`main_extra_args`: `--name`, `--replay-user-messages`); one helper
-definition, `<role>-worker`, a background sub-agent with the session's own tools, model and
-skills; the tree hook and the compaction hook (`hooks.tree_matcher`,
+definition, `<role>-worker`, a background sub-agent with the session's own skills and tools
+less the tools of Casa's it would be refused (`role_tree.worker_casa_tools`, set as the
+definition's `disallowedTools`), on the full model id the role's `session.helper_model`
+names, else the main's, at Casa's effort for it (`config.effort_for`); the tree hook and the compaction hook (`hooks.tree_matcher`,
 `hooks.main_compaction_matcher`); the long-session compaction window
 (`claude_runtime.long_session_env`, so the CLI compacts a
 long conversation well before its model's whole window), whatever the role's
@@ -143,7 +145,11 @@ Casa's ("<sender> is about to write to you. Nothing to do yet.") and the sender 
 its session is connected, for at most `role_tree.WAKE_WAIT_S` (60 s; the hook's own timeout is
 that and `hooks.TREE_HOOK_SPARE_S`, 30 s, more). A message Casa lets through is counted in the
 log, whether or not the CLI then delivers it (`peer_messages day=… total=… from=… to=…`, `role_tree.count_peer_message`), in memory, per
-day. Casa limits neither how many helpers a main starts nor how many messages mains exchange,
+day. The main's fact handler (`Agent._main_client`) logs `helper_started role=… helper=…` and
+`helper_ended role=… helper=… status=…` once each as the reader reports a helper's start and
+end (a helper continued by its id starts, and is logged, again), and the tree hook logs
+`helper_refused role=… helper=… tool=…` when it refuses a helper a tool of Casa's; no line carries a
+tool's input or a message's text. Casa limits neither how many helpers a main starts nor how many messages mains exchange,
 and adds no repeat check of its own: the pinned CLI itself drops an identical repeat of a
 message between sessions and tells the sender, which `MAIN_RULES` tells the agent how to read.
 
@@ -277,7 +283,8 @@ callback last; one added after it makes the session refuse to start (INV-TREE-00
 **Another session that should be a main** needs `_main_identity`, the two chat builders and
 the source sweeps in `tests/test_main_session_options.py` and
 `tests/test_cross_session_tools.py`, which pin where a main's options may be made.
-**A tool of Casa's a helper may call** joins `role_tree.WORKER_CASA_TOOLS`. **A new line of
+**A tool of Casa's a helper may call** joins `role_tree.WORKER_CASA_TOOLS`; a helper then
+keeps it when its main offers it. **A new line of
 Casa's into a main** is a `note_message` with its own marks; a mark cannot replace what makes
 it a note.
 

@@ -206,3 +206,25 @@ def test_role_yaml_long_runs_reaches_the_runtime_shape():
                              "long_runs": "yes"}, role["properties"]["session"])
 
 
+def test_role_yaml_helper_model_reaches_the_runtime_shape():
+    import json as _json
+    from pathlib import Path
+
+    import jsonschema
+    import specialist_materialize
+
+    mapped = specialist_materialize._map_session(
+        {"strategy": "ephemeral", "idle_timeout_seconds": 0, "helper_model": "haiku"})
+    assert mapped == {"strategy": "ephemeral", "idle_timeout": 0, "helper_model": "haiku"}
+    root = Path(tools.__file__).parent / "defaults" / "schema"
+    runtime = _json.loads((root / "runtime.v1.json").read_text())
+    jsonschema.validate(mapped, runtime["properties"]["session"])
+    role = _json.loads((root / "role.v1.json").read_text())
+    jsonschema.validate({"strategy": "ephemeral", "idle_timeout_seconds": 0,
+                         "helper_model": "claude-sonnet-5"}, role["properties"]["session"])
+    for schema, base in ((role, {"idle_timeout_seconds": 0}), (runtime, {"idle_timeout": 0})):
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.validate({"strategy": "ephemeral", **base, "helper_model": "gpt"},
+                                schema["properties"]["session"])
+
+

@@ -48,7 +48,7 @@ from own_voice_fixtures import open_own_chats
 from plugin_fixtures import entry, mk_artifact, mk_registry
 from plugin_registry import reload_snapshot
 from sdk_stream import (
-    PEER, echo, init, result, started, text, tool_result, tool_use, updated, user,
+    PEER, echo, init, notified, result, started, text, tool_result, tool_use, updated, user,
 )
 from test_authz_grants import _tap
 from test_main_session_options import (
@@ -874,3 +874,66 @@ async def test_a_helper_may_call_nothing_else_of_casas(tool):
         # the main itself may
         assert _reason(await hook(_call(tool), "t", {})) is None
 
+
+
+# --- the log lines of a helper's life ---------------------------------------------------------------
+
+def _helper_lines(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records
+            if r.getMessage().startswith(("helper_started ", "helper_ended ",
+                                          "helper_refused "))]
+
+
+@pytest.mark.parametrize("role", ["finance", "assistant"])
+async def test_a_helpers_start_and_end_are_logged_once_each(home, caplog, role):
+    """One line when the reader learns a helper started and one when it
+    learns it ended: a terminal update and the notification after it are one
+    end. A helper continued by its id is announced again and logged again."""
+    caplog.set_level(logging.INFO)
+    side = home.alex if role == "finance" else home.ellen
+    await his_turn(home, side, "look it up", tool_use("Agent"),
+                   started(W1, description="read the secret note"), tool_result(),
+                   says="On it.")
+    side.sdk.feed(updated(W1, "completed"), notified(W1))
+    await side.sdk.read()
+    # continued by its id, then stopped
+    side.sdk.feed(started(W1), updated(W1, "killed"))
+    await side.sdk.read()
+
+    assert _helper_lines(caplog) == [
+        f"helper_started role={role} helper={W1}",
+        f"helper_ended role={role} helper={W1} status=completed",
+        f"helper_started role={role} helper={W1}",
+        f"helper_ended role={role} helper={W1} status=killed",
+    ]
+    assert not [r for r in caplog.records if "secret note" in r.getMessage()]
+
+
+async def test_a_helper_ended_by_its_notification_alone_is_logged_with_its_status(home, caplog):
+    caplog.set_level(logging.INFO)
+    alex = home.alex
+    await his_turn(home, alex, "look it up", tool_use("Agent"), started(W1), tool_result(),
+                   says="On it.")
+    alex.sdk.feed(notified(W1, "failed"))
+    await alex.sdk.read()
+
+    assert _helper_lines(caplog) == [
+        f"helper_started role=finance helper={W1}",
+        f"helper_ended role=finance helper={W1} status=failed",
+    ]
+
+
+async def test_a_refused_helper_call_is_logged_with_the_tool_and_nothing_of_its_input(caplog):
+    caplog.set_level(logging.INFO)
+    hook = _tree_hook(_Wake())
+    with _reading_finance_main():
+        refused = _call("mcp__casa-framework__ask_user", by=W1,
+                        tool_input={"question": "the secret words"})
+        assert _reason(await hook(refused, "t", {})) is not None
+        # a call it may make, and the main's own call, log nothing
+        await hook(_call("mcp__casa-framework__search_memory", by=W1), "t", {})
+        await hook(_call("mcp__casa-framework__ask_user"), "t", {})
+
+    assert _helper_lines(caplog) == [
+        f"helper_refused role=finance helper={W1} tool=mcp__casa-framework__ask_user"]
+    assert not [r for r in caplog.records if "secret words" in r.getMessage()]

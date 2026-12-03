@@ -495,6 +495,8 @@ def _map_session(session: dict) -> dict:
         out["idle_timeout"] = session["idle_timeout"]
     if "long_runs" in session:
         out["long_runs"] = session["long_runs"]
+    if "helper_model" in session:
+        out["helper_model"] = session["helper_model"]
     return out
 
 

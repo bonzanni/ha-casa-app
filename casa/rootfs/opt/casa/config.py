@@ -434,6 +434,8 @@ class SessionConfig:
     # True for a role whose requests are each one long conversation (a browser
     # run): its delegated runs compact at a larger window.
     long_runs: bool = False
+    # The full model id a main's helpers run on; ``None``: the main's own.
+    helper_model: str | None = None
 
 
 @dataclass(frozen=True)

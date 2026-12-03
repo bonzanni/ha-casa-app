@@ -253,6 +253,22 @@ def test_a_worker_is_refused_every_other_tool_of_casas(tool):
     assert role_tree.worker_call_refusal(tool) == _HELPER_REFUSED
 
 
+def test_a_worker_is_not_offered_exactly_the_tools_it_would_be_refused():
+    import scratchpad
+    import tools
+    names = [*(f"mcp__casa-framework__{t.name}" for t in tools.CASA_TOOLS),
+             scratchpad.GRANT, "mcp__plugin_x__y", "Read"]
+
+    kept, hidden = role_tree.worker_casa_tools(names)
+
+    assert hidden == [n for n in names if role_tree.worker_call_refusal(n) is not None]
+    assert kept == [n for n in names if role_tree.worker_call_refusal(n) is None]
+    # literals: a test that only re-applied the rule would pass with it emptied
+    assert {"mcp__casa-framework__send_message", "mcp__casa-framework__ask_user",
+            "mcp__casa-pad__scratchpad"} <= set(hidden)
+    assert {"mcp__casa-framework__search_memory", "mcp__plugin_x__y", "Read"} <= set(kept)
+
+
 def test_the_memory_reads_a_worker_keeps_are_tools_casa_has():
     import tools
     served = {f"mcp__casa-framework__{t.name}" for t in tools.CASA_TOOLS}
