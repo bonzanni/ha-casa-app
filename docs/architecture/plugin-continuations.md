@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-12
+last_reviewed: 2026-12-02
 ---
 
 # Plugin continuations and the driver sweep
@@ -30,7 +30,7 @@ the turn when its run must wait or has run long enough, and the run is continued
 new turn. `CONTINUATIONS.request(binding, run_ref, reason)` keeps at most one pending
 continuation per plugin, bot, operator and `run_ref`; once its turn has started, a new request
 for the run queues the next one, so a tap that arrives while a turn still drives the run
-is applied after that turn.
+is applied after that turn. That holds for a Telegram delegation to a specialist, which holds its agent's lane. A helper of a main holds no lane, its plugin call has no time limit of Casa's ([`role-trees.md`](role-trees.md)), and an ordinary stored-call tap on its card runs as another session's turn, so a plugin whose server runs in a main may instead wait inside a later call of the helper, once the card has been posted, and then asks for no continuation. The call that deposits the proposal must return first: Casa posts the card from that call's result.
 
 **A stopped request's continuations are dropped** (`Continuations.drop`). When the operator
 stops a request and its plugin answers `stopped` ([`plugin-stop.md`](plugin-stop.md)),
