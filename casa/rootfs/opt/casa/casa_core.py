@@ -1120,18 +1120,21 @@ async def notify_config_sync(
     *,
     report_path: str = "/data/config-sync-report.json",
 ) -> None:
-    """If the boot reconciler overwrote any runtime customization, or merged
-    a release's changes into the name lists of a customised ``runtime.yaml``,
-    send the operator a heads-up through Casa's own Telegram endpoint, then
-    mark the report notified to avoid duplicate alerts on an svc-only restart.
+    """If a reconciliation pass, at start or by a live reload, overwrote any
+    runtime customization, or merged a release's changes into the name lists
+    of a customised ``runtime.yaml``, send the operator a heads-up through
+    Casa's own Telegram endpoint, then mark the report notified to avoid
+    duplicate alerts on an svc-only restart.
 
     Sent directly, not as an LLM turn: a config-overwrite is a system event
     the operator must always see, and an assistant turn could stay silent.
     Like :func:`notify_plugin_health`, the report is marked ONLY after a
     send that was not proven undelivered (#1653): with no channel, a channel
     not ready yet, or a send Telegram refused, the report stays unmarked, so
-    boot sends it once the channel is up (see ``_after_telegram_ready``) or
-    the next boot does. Non-fatal.
+    boot sends it once the channel is up (see ``_after_telegram_ready``), or
+    a later start or live reload does: a pass with nothing to tell keeps the
+    report (``config_sync.run``), one with something to tell replaces it.
+    Non-fatal.
     """
     async with _OPERATOR_NOTICE_LOCK:
         await _notify_config_sync_locked(channel_manager, report_path)
@@ -1151,57 +1154,14 @@ async def _notify_config_sync_locked(channel_manager: Any,
 
     if report.get("notified"):
         return
-    # #398: entry-level reconcile added two more ways to lose local content —
-    # an entry displaced/overridden by the merge, and an entry dropped for
-    # failing the schema. Both must reach the operator; a merge that only ADDS
-    # the image's entries must not, or the ordinary case alerts every update.
-    destructive_merges = [
-        m["path"] for m in report.get("merged", [])
-        if m.get("displaced_local") or m.get("conflicted")
-        or m.get("reinserted") or m.get("top_level_changed")
-    ]
-    over = bool(
-        report.get("conflicts") or report.get("schema_forced")
-        or report.get("casabak") or report.get("entries_dropped")
-        or destructive_merges
-    )
-    # A runtime.yaml whose name lists were merged: one line naming what the
-    # release added and removed. A merge that applied no list change is
-    # silent; a reverted one is in the overwrite list instead.
-    ver = report.get("image_version", "the latest update")
-    list_lines = []
-    for m in report.get("merged", []):
-        changes = "; ".join(
-            f"{verb} {', '.join(m[verb])}" for verb in ("added", "removed")
-            if m.get(verb))
-        if not changes or m.get("reverted"):
-            continue
-        kept = ("Your tool and server lists were kept; other settings were "
-                "replaced." if m.get("top_level_changed")
-                else "Your own changes were kept.")
-        list_lines.append(f"{ver} changed {m['path']}: {changes}. {kept}")
-    if not over and not list_lines:
+    import config_sync
+    content = config_sync.notice_text(report)
+    if content is None:
         return
-
-    paths = list(dict.fromkeys(
-        [c["path"] for c in report.get("conflicts", [])]
-        + [c["path"] for c in report.get("schema_forced", [])]
-        + [d["path"] for d in report.get("entries_dropped", [])]
-        + destructive_merges
-        + list(report.get("casabak", []))
-    ))
-    listed = ", ".join(paths[:8]) + ("…" if len(paths) > 8 else "")
-    content = (
-        f"Heads up: applying {ver} overwrote {len(paths)} of your config "
-        f"customization(s) so casa would keep booting: {listed}. "
-        "Say 'reconcile config' and I'll show what changed (via git history) "
-        "and carry any of it back."
-    )
-    content = "\n".join(([content] if over else []) + list_lines)
 
     channel = _casa_endpoint(channel_manager)
     if channel is None or not getattr(channel, "is_ready", True):
-        return  # not marked: sent once Telegram is up, or at the next boot
+        return  # not marked: sent once Telegram is up, or after a later pass
     try:
         outcome = await channel.send(
             casa_text(content),

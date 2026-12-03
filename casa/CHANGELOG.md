@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.394.1] - 2026-12-03
+
+### Fixed
+
+- Casa now also tells you on Telegram when reloading the configuration, not only a start, replaced one of your edited files or merged a new version's changes into it. A notice Casa could not send yet is no longer lost when nothing new happens before it can be sent.
+
 ## [0.394.0] - 2026-12-03
 
 ### Changed

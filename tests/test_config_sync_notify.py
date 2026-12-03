@@ -396,3 +396,134 @@ async def test_a_reverted_list_merge_is_reported_as_an_overwrite_only(tmp_path):
     [message] = ep.messages
     assert message.startswith("Heads up: applying v0.149.0 overwrote 1 ")
     assert "kept" not in message
+
+
+# --- a pass run by a live reload tells the person as a start does -----------
+
+_VOICE = "agents/assistant/voice.yaml"
+
+
+def _shipped_voice(cadence="natural", tone="[direct, warm, dry]") -> str:
+    text = (_SHIPPED / _VOICE).read_text(encoding="utf-8")
+    for old, new in (("cadence: natural\n", f"cadence: {cadence}\n"),
+                     ("tone: [direct, warm, dry]\n", f"tone: {tone}\n")):
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    return text
+
+
+def _sync_trees(tmp_path, files) -> dict:
+    """The shipped agents and policies as the last release's baseline, this
+    release's defaults and the live config, with each ``rel: (baseline,
+    default, installed)`` of *files* written over them; the paths
+    ``config_sync.run`` and the reload handler use."""
+    import shutil
+    roots = {"baseline": tmp_path / "data" / "config-baseline",
+             "defaults": tmp_path / "defaults", "live": tmp_path / "live"}
+    for i, root in enumerate(roots.values()):
+        for part in ("agents", "policies"):
+            shutil.copytree(_SHIPPED / part, root / part)
+        for rel, texts in files.items():
+            (root / rel).write_text(texts[i], encoding="utf-8")
+    return {"defaults_dir": roots["defaults"], "config_dir": roots["live"],
+            "baseline_dir": roots["baseline"],
+            "report_path": tmp_path / "data" / "config-sync-report.json"}
+
+
+def _sync(paths) -> None:
+    import config_sync
+    config_sync.run(**paths, image_version="v9.9.9")
+
+
+async def _live_reload(tmp_path, monkeypatch, endpoint) -> None:
+    """The real ``reload_config_sync`` with the cascaded reloads stubbed, on
+    a runtime that names no version, as the live one does."""
+    import types
+    import reload as reload_mod
+
+    async def _cascade(rt, *, role=None):
+        return []
+    for scope in ("agents", "policies"):
+        monkeypatch.setitem(reload_mod._HANDLERS, scope, _cascade)
+    monkeypatch.setenv("CASA_VERSION", "v9.9.9")
+    rt = types.SimpleNamespace(
+        config_dir=str(tmp_path / "live"),
+        defaults_dir=str(tmp_path / "defaults"),
+        data_dir=str(tmp_path / "data"), channel_manager=_Manager(endpoint))
+    await reload_mod.reload_config_sync(rt)
+
+
+def _edited_voice(tmp_path) -> dict:
+    return _sync_trees(tmp_path, {_VOICE: (
+        _shipped_voice(), _shipped_voice(cadence="short"),
+        _shipped_voice(tone="[direct]"))})
+
+
+async def test_a_live_reload_that_overwrote_an_edited_file_tells_the_person(
+        tmp_path, monkeypatch):
+    paths = _edited_voice(tmp_path)
+    ep = _Endpoint()
+    await _live_reload(tmp_path, monkeypatch, ep)
+    [message] = ep.messages
+    assert message.startswith("Heads up: applying v9.9.9 overwrote 1 ")
+    assert _VOICE in message
+    assert _notified(paths["report_path"])
+
+
+async def test_a_live_reload_that_merged_a_list_change_tells_the_person(
+        tmp_path, monkeypatch):
+    paths = _sync_trees(tmp_path, {_RUNTIME: (
+        _shipped_runtime(), _shipped_runtime(add=["WebFetch"]),
+        _shipped_runtime(add=["WebSearch"]))})
+    ep = _Endpoint()
+    await _live_reload(tmp_path, monkeypatch, ep)
+    assert ep.messages == [
+        "v9.9.9 changed agents/assistant/runtime.yaml: "
+        "added tools.allowed: WebFetch. Your own changes were kept."]
+    assert _notified(paths["report_path"])
+
+
+async def test_a_pass_with_nothing_to_tell_keeps_a_notice_still_owed(tmp_path):
+    paths = _edited_voice(tmp_path)
+    _sync(paths)
+    down = _Endpoint(ready=False)
+    await casa_core.notify_config_sync(
+        _Manager(down), report_path=str(paths["report_path"]))
+    _sync(paths)                     # the next pass finds nothing to do
+    report = json.loads(paths["report_path"].read_text())
+    assert [c["path"] for c in report["conflicts"]] == [_VOICE]
+    assert not report["notified"]
+    ep = _Endpoint()
+    await casa_core.notify_config_sync(
+        _Manager(ep), report_path=str(paths["report_path"]))
+    assert len(ep.messages) == 1 and _VOICE in ep.messages[0]
+
+
+async def test_a_pass_with_something_to_tell_replaces_a_notice_still_owed(
+        tmp_path):
+    paths = _edited_voice(tmp_path)
+    _sync(paths)
+    (paths["defaults_dir"] / _RUNTIME).write_text(
+        _shipped_runtime(add=["WebFetch"]), encoding="utf-8")
+    (paths["config_dir"] / _RUNTIME).write_text(
+        _shipped_runtime(add=["WebSearch"]), encoding="utf-8")
+    _sync(paths)
+    ep = _Endpoint()
+    await casa_core.notify_config_sync(
+        _Manager(ep), report_path=str(paths["report_path"]))
+    assert ep.messages == [
+        "v9.9.9 changed agents/assistant/runtime.yaml: "
+        "added tools.allowed: WebFetch. Your own changes were kept."]
+
+
+async def test_a_live_reload_before_telegram_is_ready_leaves_the_notice_owed(
+        tmp_path, monkeypatch):
+    paths = _edited_voice(tmp_path)
+    down = _Endpoint(ready=False)
+    await _live_reload(tmp_path, monkeypatch, down)
+    assert down.messages == []
+    assert not _notified(paths["report_path"])
+    ep = _Endpoint()
+    await casa_core.notify_config_sync(
+        _Manager(ep), report_path=str(paths["report_path"]))
+    assert len(ep.messages) == 1 and _VOICE in ep.messages[0]
