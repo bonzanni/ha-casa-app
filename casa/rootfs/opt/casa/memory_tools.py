@@ -20,7 +20,7 @@ MEMORY_READ_NOTE = (
     "This is the saved conversation readable here, and the search or day is "
     "bounded. Finding nothing, or nothing on the topic, is not proof it was "
     "never said: say you found nothing you can share, never that it didn't "
-    "happen."
+    "happen. Lines from a specialist are its reports, not verified facts."
 )
 #: #1116: says WHEN to tell, so an outage on a check nobody asked for (a
 #: scheduled briefing) does not become a message.

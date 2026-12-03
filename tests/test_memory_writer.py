@@ -258,11 +258,49 @@ def test_casa_s_answer_line_is_read_as_the_errand_s_done_statement():
     neutral = post_line("Fido", rb.OPERATOR_MESSAGE).removeprefix("Fido ")
     assert answer != neutral
     system = " ".join(writer.system_prompt().split())
-    assert ("A specialist who keeps no memory never has what he said "
-            "recorded, so do not wait for it.") in system
+    assert ("When Casa hands an errand to a specialist who keeps no memory, "
+            "no event of his carries the answer, so do not wait for it.") in system
     assert (f'"{answer}" is the done-statement of the errand that asked '
-            "him: mark it done") in system
+            "him: mark it done, dated, noting that his answer arrived.") in system
     assert f'"{neutral}" is not his answer and closes nothing.' in system
+
+
+#: #1728: what the writer's prompt says of a specialist's words.
+SPECIALIST_REPORT = (
+    "What a specialist says (`speaker` `specialist`) is filed, if at all, as "
+    "that specialist's report (\"<specialist> reported …\"), never as a fact "
+    "about the operator or the world; what the operator himself states in the "
+    "same exchange is kept as usual.")
+
+
+async def test_a_specialists_words_reach_the_writer_as_its_report(tmp_path):
+    """#1728: an exchange in a specialist's own chat reaches the writer with
+    the specialist's reply shown as a specialist's, under its role, and the
+    writer is told to file such words only as that specialist's report."""
+    from memory import capture
+    store = new_store(tmp_path)
+    asked = capture.event(role="finance", channel="telegram",
+                          speaker_kind="operator", origin_kind="operator",
+                          text="how much on groceries?",
+                          eligibility="write_trusted_turn", origin_tier=None,
+                          session_id="s1", tier="private",
+                          tier_status="provisional")
+    answer = capture.event(role="finance", channel="telegram",
+                           speaker_kind="specialist", speaker_id="finance",
+                           origin_kind="operator",
+                           text="groceries came to 412 euro",
+                           eligibility="resident_message",
+                           origin_tier="private", session_id="s1",
+                           tier="private", tier_status="provisional")
+    for item in (asked, answer):
+        _store_now(store, item)
+    port = ScriptedPort(no_change_all)
+    await run_new(new_writer(store, port))
+    [prompt], [system] = port.prompts, port.systems
+    assert [(e["speaker"], e["role"], e["text"]) for e in prompt["events"]] == [
+        ("operator", "finance", "how much on groceries?"),
+        ("specialist", "finance", "groceries came to 412 euro")]
+    assert SPECIALIST_REPORT in " ".join(system.split())
 
 
 async def test_the_worker_runs_what_a_wake_queues(tmp_path):

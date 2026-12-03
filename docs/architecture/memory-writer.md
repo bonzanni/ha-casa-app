@@ -114,13 +114,22 @@ ledger, a correction above that ledger replaces its value like any update, so th
 ledger's copy is withdrawn (INV-MEM-039). Read the other way round — the marked event as one
 he had since called wrong — the writer would keep the very value he corrected (INV-MEM-041).
 
-**His answer line closes the errand that asked him.** A specialist that keeps no memory never
-has what he said captured (INV-MEM-032); memory learns of his post only from Casa's body-free
-line ([`memory-capture.md`](memory-capture.md), INV-MEM-040). Told only to retire an errand when
-its done-statement arrives, the writer kept such an errand open, waiting for an answer's
-content that can never come. So the prompt says it plainly: the line that he "posted his
+**A specialist's words are its report.** The writer is shown each event's speaker kind, and
+a specialist's reply — in its own chat or as a delegated answer — reaches it as `specialist`
+under the specialist's role. The prompt tells it to keep what the operator states, to read
+assistant and specialist turns as context, and to file what a specialist says, if at all, as
+that specialist's report ("<specialist> reported …"), never as a fact about the operator or
+the world; what the operator states in the same exchange is kept as usual. Code enforces
+none of it, and an entry has no field for who said it: the report's attribution is in its text.
+
+**His answer line closes the errand that asked him.** When Casa hands an errand to a specialist
+that keeps no memory, its run leaves no event of the specialist's carrying the answer
+(INV-MEM-032); memory learns of his post from Casa's body-free line
+([`memory-capture.md`](memory-capture.md), INV-MEM-040), which closes the errand without the
+answer's contents. Told only to retire an errand when its done-statement arrives, the writer
+kept such an errand open, waiting for an answer of his that no event brings. So the prompt says it plainly: the line that he "posted his
 answer to your chat." is the done-statement of the errand that asked him — marked done,
-dated, noting that the answer came and what it said is not recorded — and the line that he
+dated, noting that the answer arrived — and the line that he
 only "posted to your chat." is not his answer and closes nothing. It is a fact the model is
 given, not a rule code applies: which errand the line answers, and whether what the operator
 says next reopens it, stay the model's to read (INV-MEM-042).

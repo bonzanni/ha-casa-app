@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.392.2] - 2026-12-03
+
+### Changed
+
+- When an agent looks something up in Casa's memory, what a specialist said is now shown as that specialist's report, for example "Alex (specialist)", and the agent is reminded that such lines are reports, not verified facts. What you say to a specialist in its own chat, and what it answers, is remembered as before.
+- A message that spans several lines can no longer look like several messages from different people when an agent reads a day back from memory: every further line is marked as a continuation.
+
 ## [0.392.1] - 2026-12-03
 
 ### Changed

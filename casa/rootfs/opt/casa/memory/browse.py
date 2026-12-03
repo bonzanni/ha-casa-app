@@ -18,6 +18,7 @@ Blocking; async callers use ``asyncio.to_thread``.
 from __future__ import annotations
 
 import sqlite3
+import unicodedata
 from dataclasses import dataclass
 from datetime import date, datetime, time
 from zoneinfo import ZoneInfo
@@ -34,6 +35,10 @@ PAGE_CHARS = 10_000
 #: An event's tier rank, as SQL.
 TIER_RANK = ("(CASE e.tier WHEN 'public' THEN 0 WHEN 'friends' THEN 1 "
              "WHEN 'family' THEN 2 ELSE 3 END)")
+
+#: What starts each further line of an event's text in a rendered line, so
+#: no line inside an event can pass for an entry of its own (#1728).
+CONTINUED = "  | "
 
 EVENT_COLUMNS = ("seq", "occurred_at", "tz", "local_day", "role", "channel",
                  "speaker_kind", "speaker_id", "speaker_name", "scheduled",
@@ -55,20 +60,87 @@ def local_time(event: dict) -> datetime | None:
         return None
 
 
+#: Casa's own words for a speaker; a name equal to one is never shown.
+RESERVED_WORDS = frozenset({"you", "casa", "operator", "someone else",
+                            "specialist", "resident"})
+#: The punctuation a name may hold besides letters, marks, digits and
+#: symbols: nothing Casa's line format uses, nothing invisible.
+_NAME_MARKS = frozenset(" '\u2019-._")
+#: Characters that pass by category yet draw nothing: blank fillers.
+_BLANKS = frozenset("\u115f\u1160\u3164\uffa0\u2800")
+
+
+def _name_char(ch: str) -> bool:
+    if ch in _NAME_MARKS:
+        return True
+    cat, cp = unicodedata.category(ch), ord(ch)
+    return (cat in ("Lu", "Ll", "Lt", "Lo", "Mn", "Mc", "Me", "Nd", "So")
+            and ch not in _BLANKS and not 0xFE00 <= cp <= 0xFE0F
+            and not 0xE0100 <= cp <= 0xE01EF)
+
+
+def _label(name, *, person: bool = False) -> str | None:
+    """*name*, stripped, when it may stand in a speaker label, else
+    ``None``. An allowlist: NFKC leaves it unchanged, it holds a letter or a
+    digit, every character is a letter (no modifier letter), a mark (no
+    variation selector), a digit, a symbol such as an emoji, or one of
+    :data:`_NAME_MARKS`, and none is a blank filler (so no line boundary, no
+    format or control character, no colon, no parenthesis of any width), and
+    it is not, spaces collapsed, one of Casa's own words — nor, for a
+    *person*, a resident's role. Every
+    value put in a label passes here, so a label is always Casa's choice."""
+    if not isinstance(name, str):
+        return None
+    name = name.strip()
+    if (unicodedata.normalize("NFKC", name) != name
+            or not any(c.isalnum() for c in name)
+            or not all(_name_char(c) for c in name)):
+        return None
+    folded = " ".join(name.casefold().split())
+    if folded in RESERVED_WORDS:
+        return None
+    if person:
+        try:
+            from role_slot import FIXED_RESIDENT_SLOTS
+        except Exception:  # noqa: BLE001 — unknown residents: no name
+            return None
+        if folded in FIXED_RESIDENT_SLOTS:
+            return None
+    return name
+
+
 def speaker(event: dict, reader_role: str | None = None) -> str:
-    """Who said it, from the event's recorded speaker: the reader's own
-    earlier words are ``you``."""
+    """Who said it, as Casa labels it: the operator by his name, the
+    reader's own earlier words as ``you``, another resident by its role, a
+    specialist as ``<name> (specialist)`` under the name it goes by now (its
+    role id when it is not loaded), Casa as ``Casa``, anyone else by their
+    name. Every name passes :func:`_label`; one that fails reads as the
+    kind's own word (``operator``, ``resident``, ``specialist``, ``someone
+    else``), so a label is never empty, never holds the entry delimiter, and
+    "(specialist)" marks a specialist's row only."""
     kind = event.get("speaker_kind")
     if kind == "operator":
-        return event.get("speaker_name") or "operator"
+        return _label(event.get("speaker_name"), person=True) or "operator"
     if kind == "resident":
         who = event.get("speaker_id") or event.get("role")
-        return "you" if reader_role and who == reader_role else (who or "")
+        if reader_role and who == reader_role:
+            return "you"
+        return _label(who) or "resident"
     if kind == "specialist":
-        return event.get("speaker_id") or event.get("role") or "specialist"
+        who = event.get("speaker_id") or event.get("role")
+        if not isinstance(who, str) or not who.strip():
+            return "specialist"
+        try:
+            import tools
+            name = _label(tools._display_name_for_role(who))
+        except Exception:  # noqa: BLE001 — a name never fails a read
+            name = None
+        name = name or _label(who)
+        return f"{name} (specialist)" if name else "specialist"
     if kind == "casa":
         return "Casa"
-    return event.get("speaker_name") or "someone else"
+    return (_label(event.get("speaker_name"), person=True)
+            or "someone else")
 
 
 def clip(text: str, limit: int, cut: str) -> str:
@@ -79,13 +151,15 @@ def clip(text: str, limit: int, cut: str) -> str:
 def line(event: dict, reader_role: str | None = None, *,
          limit: int | None = None, cut: str = " …") -> str:
     """``HH:MM speaker: text``, with ``(scheduled)`` for a turn Casa's
-    schedule fired."""
+    schedule fired. Each further line of the text starts with
+    :data:`CONTINUED`, so it never reads as an entry of its own."""
     at = local_time(event)
     when = at.strftime("%H:%M") if at else ""
     mark = " (scheduled)" if event.get("scheduled") else ""
     text = event.get("text") or ""
     if limit is not None:
         text = clip(text, limit, cut)
+    text = ("\n" + CONTINUED).join(text.splitlines())
     return f"{when} {speaker(event, reader_role)}{mark}: {text}"
 
 
