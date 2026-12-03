@@ -13770,7 +13770,8 @@ RESIDENT_CONVERSATION_RESET_NOTICE = (
     "activated — it takes effect on that resident's next restart. For a specialist it is "
     "committed and loaded now — this tool reloads the specialist itself (its reply carries "
     "the reload) — so new conversations with it use it from then on; a conversation already "
-    "open with it keeps its personality."
+    "open with it starts afresh at its next message when it was last held under a different "
+    "binding."
     " FOR A RESIDENT, say this when you report the staging: "
     + RESIDENT_CONVERSATION_RESET_NOTICE,
     {"type": "object", "properties": {

@@ -33,9 +33,12 @@ from when it was active.
    the same survival applies — no plugin data was deleted and nothing was
    revoked at the provider. Run `plugin_list()` to see which entries are
    gone.
-3. `config_git_commit` (it records the rollback; the restored version was already loaded when
-   `specialist_rollback` returned), then
-   your answer — see `completion.md`.
+3. On any `ok: false`, stop: edit nothing and commit nothing; relay the result's `outcome` as
+   written (when it has none, its `kind` and any `detail` it carries), and say nothing about which version runs or is
+   in place beyond what `outcome` says. When it has `compensation_failed: true`, also tell the
+   operator that Casa must be restarted before this specialist is changed again.
+   On `ok: true`: `config_git_commit` (it records the rollback; the restored version was already
+   loaded when `specialist_rollback` returned), then your answer — see `completion.md`.
 
 ## Common mistakes
 
@@ -45,8 +48,12 @@ from when it was active.
   swaps them back again, re-applying what the first call undid; `kind: "no_prior_tuple"` is
   returned only when nothing was ever retained.
 - Skipping the commit — the restored version is already loaded, but the change is not
-  recorded. It is live only for new conversations: an open one keeps its personality and
-  plugin versions.
+  recorded. Messages delivered to the specialist after the rollback run with the restored
+  plugin set; a turn in flight keeps its original set while it runs. If the restored version no
+  longer declares its own chat, that chat answers with a dormant line and runs no agent.
+  An open conversation starts afresh at its next message when the chat was last held under
+  a different binding (a persona, role, dependency or setting differs), and may resume
+  otherwise; promise neither for a particular chat.
 - Trying to `plugin_add`/`plugin_remove` the bundled plugin set yourself to "help" a rollback along
   — the owned-set swap is atomic and part of `specialist_rollback` itself; a manual edit first is
   just refused (`kind: "owned_by_specialist"`), and one attempted after is reverted by the rollback.

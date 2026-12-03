@@ -68,6 +68,10 @@ apply unchanged.
    again), and that run asks for the approval again.
    Key this on the `kind`, never on `kept_new_version: true` alone: a sequencer-failure result
    carries that flag too, with its own `outcome`: relay that outcome as written.
+   Any other `ok: false`: stop, edit nothing and commit nothing; relay the result's `outcome` as
+   written (when it has none, its `kind` and any `detail` it carries), and say nothing about which version runs or is
+   in place beyond what `outcome` says. When it has `compensation_failed: true`, also tell the
+   operator that Casa must be restarted before this specialist is changed again.
    If the result carries
    `plugin_data_note` — on ANY outcome, including an `ok:false` result that
    carries no `state` at all — relay it verbatim with the names in
@@ -81,12 +85,14 @@ apply unchanged.
    the same survival applies — no plugin data was deleted and nothing was
    revoked at the provider. Run `plugin_list()` to see which entries are
    gone.
-4. If `state == "pending-configuration"`: the OLD version — and its OLD owned plugin set — is still
-   live and answering delegations; tell the operator exactly which new config/secret names the new
-   version needs. Nothing broke. The result names the five values the resume takes and, as `tool`,
-   the handler that takes them — for an upgrade that is `specialist_upgrade` again, because the
-   still-active old version makes `specialist_install_commit` refuse `active_present`. Pass
-   the five back verbatim with `slug` and the supplied values. A later run reads the same
+4. If `state == "pending-configuration"`: the OLD version — and its OLD owned plugin set — is
+   still live and answering delegations; tell the operator exactly which new config/secret names
+   the new version needs. Nothing broke. The result names the five values the resume takes and,
+   as `tool`, the handler that takes them — for an upgrade that is `specialist_upgrade` again,
+   because the still-active old version makes `specialist_install_commit` refuse
+   `active_present`. Pass the five back verbatim with `slug` and every setting and secret name
+   supplied so far, under a fresh approval asked for as `recipes/specialist/install.md` step 5
+   describes, with `mode="upgrade"`. A later run reads the same
    six from `casactl specialist status <slug>`, and acts on `pending_commit_check` exactly as
    `recipes/specialist/install.md` step 5 describes — including that `not_verified` is never a
    finding that the candidate is unrecoverable, and never grounds to propose an uninstall.
@@ -114,8 +120,12 @@ apply unchanged.
 - Omitting `receipt_id` on `specialist_upgrade`, or reusing one from an earlier inspect call — it
   refuses with `kind: "receipt_required"`; always use the id the LATEST inspect returned.
 - Skipping the commit after `state == "active"` — the new version is already loaded, but the
-  change is not recorded. A conversation already open keeps its personality and plugin
-  versions either way; only new ones get the new version.
+  change is not recorded. Messages delivered to the specialist after the upgrade run with the new
+  plugin set; a turn in flight keeps its original set while it runs. If the new version no
+  longer declares its own chat, that chat answers with a dormant line and runs no agent.
+  An open conversation starts afresh at its next message when the chat was last held under
+  a different binding (a persona, role, dependency or setting differs), and may resume
+  otherwise; promise neither for a particular chat.
 - Treating `state == "pending-configuration"` or `state == "error"` as a failed upgrade that needs
   retrying blind — in BOTH cases the previously-active version, and its owned plugin set, is still
   running unchanged; report the specific gap (missing config, or the validation error) and let the

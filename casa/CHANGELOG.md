@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.391.4] - 2026-12-03
+
+### Fixed
+
+- When installing, upgrading, rolling back or uninstalling a specialist fails partway, the configuration assistant now reads what the result says before telling you the outcome. It could previously report a change as done, or carry on with follow-up edits, after Casa had already undone it.
+- An install or upgrade that stopped to wait for a missing setting can now be finished. The assistant asks you to approve again with the settings you supplied; before, it retried under the approval it had already used and was refused.
+- After a personality change, an upgrade or a rollback of a specialist, the assistant no longer tells you that a conversation already open keeps its old personality. Such a conversation may start afresh at its next message.
+
 ## [0.391.3] - 2026-12-03
 
 ### Fixed

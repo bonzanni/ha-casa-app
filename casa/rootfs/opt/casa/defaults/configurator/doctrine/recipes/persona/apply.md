@@ -37,7 +37,10 @@
 6. `config_git_commit`, then your answer (see `completion.md`). For a specialist
    (`restart_required: false`) `persona_apply` has already reloaded it — the override lives where
    no commit can see it — and its reply carries that `reload`: from then on every NEW conversation
-   with the specialist uses the persona (a conversation already open keeps its personality).
+   with the specialist uses the persona. Each conversation already open is judged at its next
+   message against the binding the reload loaded: one last held under a different binding starts
+   afresh, one held under this same binding may resume. Promise the operator neither outcome for a
+   particular chat.
    A `warning` beside the reload means it is not live yet: say so, and
    retry with `casa_reload(scope="agent", role="<slug>")`. For a resident the commit records the
    staged binding and reloads nothing: only the restart activates it, when the operator taps
@@ -53,8 +56,9 @@
 
 ## Common mistakes
 
-- Telling the operator an open conversation switched — only NEW conversations get a specialist's
-  persona, even after the reload `persona_apply` ran.
+- Telling the operator that an open conversation with a specialist kept its old personality,
+  or that it switched in place: it starts afresh at its next message when its binding changed
+  (step 6).
 - Forgetting that a resident swap is restart-to-swap, never hot-swapped — do not tell the operator
   the resident's voice changed: it changes only once he taps Restart now and Casa has restarted.
 - Reporting a staged resident binding as though the restart were free. When it does
