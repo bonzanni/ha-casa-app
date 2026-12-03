@@ -225,8 +225,8 @@ def test_a_main_wired_to_nobody_is_told_so(roles):
 
 # --- the one rule for a helper's tool call --------------------------------------------------
 
-_HELPER_REFUSED = ("Only the main conversation talks to the person or changes Casa's own "
-                   "state. Say what you need in your result and end.")
+_HELPER_REFUSED = ("This tool of Casa's is available only to the main conversation. Say what "
+                   "you need in your result and end.")
 
 
 @pytest.mark.parametrize("tool", [
@@ -267,6 +267,20 @@ def test_a_worker_is_not_offered_exactly_the_tools_it_would_be_refused():
     assert {"mcp__casa-framework__send_message", "mcp__casa-framework__ask_user",
             "mcp__casa-pad__scratchpad"} <= set(hidden)
     assert {"mcp__casa-framework__search_memory", "mcp__plugin_x__y", "Read"} <= set(kept)
+
+
+_SERVED = ("mcp__casa-framework__send_message", "mcp__casa-framework__search_memory",
+           "mcp__casa-framework__open_memory")
+
+
+@pytest.mark.parametrize(("denied", "kept"), [
+    ((), ("mcp__casa-framework__search_memory", "mcp__casa-framework__open_memory")),
+    (("mcp__casa-framework__open_memory",), ("mcp__casa-framework__search_memory",)),
+    (("mcp__casa-framework",), ()),
+    (("mcp__casa-framework__*",), ()),
+])
+def test_a_worker_is_told_only_the_tools_of_casas_it_can_call(denied, kept):
+    assert role_tree.worker_callable_tools(_SERVED, denied) == kept
 
 
 def test_the_memory_reads_a_worker_keeps_are_tools_casa_has():

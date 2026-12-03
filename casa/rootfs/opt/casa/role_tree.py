@@ -12,7 +12,8 @@ mains of other roles. This module holds what only Casa can know about that:
 - what a main and its helpers are told: the main's rules and its list of
   colleagues (:func:`main_prompt`, :func:`colleagues`,
   :func:`colleagues_block`), and a helper's
-  prompt (:func:`worker_prompt`);
+  prompt (:func:`worker_prompt`, with the tools of Casa's it can call:
+  :func:`worker_callable_tools`);
 - the one check on a message's recipient (:func:`recipient_refusal`) and the
   one rule for a worker's tool call (:func:`worker_call_refusal`);
 - the facts Casa reads off the session's message stream (:class:`TreeState`):
@@ -113,10 +114,15 @@ WAKE_WAIT_S = 60.0
 #: ``delegate_to_agent`` is also told when to use it (:data:`DELEGATE_RULE`).
 MAIN_RULES = """\
 You are the one {name} the person talks to. Other pieces of your work run as your helpers.
-- Anything that takes more than a few steps, hand to a helper: start {role}-worker in the \
-background with the whole task, say in a line that you are on it, and end your turn. You are \
-told when it finishes; the person is not: giving them the result is up to you. You can \
-message a helper by its id, stop it, and resume a finished one with its history.
+- For work that is yours and that a helper could do with its tools: what takes a step or two, \
+do yourself. Anything longer, hand to a helper: start {role}-worker in the background, tell the \
+person in a line that you are on it when they are waiting for an answer, and end your turn. You \
+are told when it finishes; the person is not: giving them the result is up to you.
+- A helper does not see this chat. Say what is wanted, what done looks like, what you already \
+know, the person's own words where the wording matters, and what to give back.
+- When a helper asks for something, or its result falls short, do not start another: message \
+that helper by its id, also after it has finished. It still has its history. You can stop one \
+too.
 - A request from one of your own helpers is yours: act on it.
 - To ask a colleague, send a message to its name from the list below. Say everything they \
 need: they do not see this chat. If you are passing on a file you have not opened yourself, \
@@ -143,19 +149,25 @@ DELEGATE_RULE = {
 }
 
 #: What a main's helper is told, after the role's own prompt: ``{name}`` is the
-#: agent's display name.
+#: agent's display name. A helper that can call any of Casa's memory reads is
+#: also told which (:data:`WORKER_READS_LINE`).
 WORKER_RULES = """\
 You are doing one piece of {name}'s work in the background. You have the task you were \
 given and nothing of the conversation.
-- Do the task with your tools and report the result in a few lines. Say what you showed the \
-person, if a tool of yours showed them anything.
-- You do not talk to the person. If you need their answer in words, or something from \
-another agent, say exactly what you need as your result and end: you will be resumed with \
-the answer."""
+- The text above is {name}'s own prompt. Its scope and rules still bind you, but you do not \
+talk to the person. Where it or the task needs the person's answer, another agent, or a tool you \
+do not have, say exactly what you need as your result and end: {name} sees to it and continues \
+you, and you still have your history.
+- Do the task with your tools. Report the answer first, then what you checked, then what you \
+could not do. Say what you showed the person, if a tool of yours showed them anything."""
+
+#: The helper's last rule when it can call one of Casa's memory reads:
+#: ``{reads}`` names those it can call (:func:`worker_callable_tools`).
+WORKER_READS_LINE = "- Of Casa's own tools, you can read memory ({reads})."
 
 _CASA_SERVERS = "mcp__casa-"
-_WORKER_REFUSAL = ("Only the main conversation talks to the person or changes Casa's own "
-                   "state. Say what you need in your result and end.")
+_WORKER_REFUSAL = ("This tool of Casa's is available only to the main conversation. Say what "
+                   "you need in your result and end.")
 _NOBODY = ("You have no colleagues to write to. You can write to your own helpers by "
            "their id.")
 _NO_RECORD = "This call could not be checked, so it was not made. Try it again."
@@ -290,11 +302,17 @@ def main_prompt(identity: MainIdentity, name: str,
     return f"{rules}\n\n{block}" if block else rules
 
 
-def worker_prompt(cfg: "AgentConfig", base_prompt: str) -> str:
+def worker_prompt(cfg: "AgentConfig", base_prompt: str,
+                  casa_tools: tuple[str, ...] = ()) -> str:
     """The whole prompt of a main's helper: *base_prompt*, the role's own
     prompt as a run for another agent's task gets it (no memory view, nothing
-    of a chat), then :data:`WORKER_RULES`."""
+    of a chat), then :data:`WORKER_RULES`, then, when *casa_tools* (the tools
+    of Casa's the helper can call, :func:`worker_callable_tools`) is not empty,
+    :data:`WORKER_READS_LINE` naming them."""
     rules = WORKER_RULES.format(name=display_name(cfg))
+    if casa_tools:
+        reads = ", ".join(name.rsplit("__", 1)[-1] for name in casa_tools)
+        rules = f"{rules}\n{WORKER_READS_LINE.format(reads=reads)}"
     return f"{base_prompt.rstrip()}\n\n{rules}"
 
 
@@ -355,6 +373,19 @@ def worker_casa_tools(names: Iterable[str]) -> tuple[list[str], list[str]]:
         (kept if worker_call_refusal(name) is None else hidden).append(name)
     return kept, hidden
 
+
+def worker_callable_tools(offered: Iterable[str],
+                          denied: Iterable[str]) -> tuple[str, ...]:
+    """The tools of Casa's own a main's helper can call, in *offered*'s
+    order: what :func:`worker_casa_tools` keeps of *offered*, less what the
+    session denies (*denied*: by name, by its whole server, or by
+    ``<server>__*``)."""
+    denied = frozenset(denied)
+    kept, _hidden = worker_casa_tools(offered)
+    return tuple(
+        name for name in kept
+        if name.startswith(_CASA_SERVERS)
+        and not {name, (server := name.rsplit("__", 1)[0]), f"{server}__*"} & denied)
 
 @dataclass
 class Worker:

@@ -63,21 +63,20 @@ the configurator's `specialist_set_delegates`
 are never colleagues; a resident still reaches the ones on its list by `delegate_to_agent`.
 
 **A main is told its rules and its colleagues; a helper is told its own.** After the role's
-own prompt a main reads `role_tree.MAIN_RULES` — hand longer work to a helper and end the
-turn; a helper's request is its own; ask a colleague by message, saying everything it needs;
-no courtesy replies; what it writes in a turn that is only about one of its helpers (a
-message from it, or its finishing) or about a colleague's message is not shown to the person,
-so it tells him with `send_message` — then,
-for an agent that holds `delegate_to_agent`, when to use it (`DELEGATE_RULE`), then the
-`<colleagues>` block: one line per colleague, `- <session name> (<display name>): <purpose>`,
-or `may ask you about <purpose>` for one that only lists it (`role_tree.colleagues_block`).
-A main's `<delegates>` block lists only the roles it cannot write to, and only when it holds
-the tool. All of it is part of the main's structural prompt surface (INV-TURN-012 in
-[`turn-loop.md`](turn-loop.md)). A helper's prompt is the role's own prompt, the text a
-delegated run's prompt is built from (`tools.role_prompt`: no memory view, nothing of a chat),
-followed by
-`role_tree.WORKER_RULES`: do the task, say what it showed the person, never talk to him, and
-end with what it needs to be resumed with.
+own prompt a main reads `role_tree.MAIN_RULES`: of its work a helper could do, a step or two
+itself, longer to a briefed helper, then end the turn; continue a helper by its id, not start
+another; a helper's request is its own; ask a colleague by message; no courtesy replies; what
+it writes in a turn the SDK starts for a helper's message or end, or a colleague's, is not
+shown, so there it uses `send_message`. Then, for an agent that holds `delegate_to_agent`,
+when to use it (`DELEGATE_RULE`), then `<colleagues>`: one line per colleague,
+`- <session name> (<display name>): <purpose>`, or `may ask you about <purpose>` for one that
+only lists it (`role_tree.colleagues_block`). A main's `<delegates>` lists only the
+roles it cannot write to, and only when it holds the tool. All of it is the main's structural
+prompt surface (INV-TURN-012, [`turn-loop.md`](turn-loop.md)). A helper gets the role's own
+prompt (`tools.role_prompt`: no memory view, no chat), then `role_tree.WORKER_RULES`: that
+prompt's scope and rules bind it; never talk to the person; end with what it needs; report
+answer, checks, gaps and what it showed him; and the memory reads it can call
+(`role_tree.worker_callable_tools`).
 
 **One reader follows a main's stream for the client's whole life.** A main has turns the SDK
 starts by itself — a colleague's message arrives, a helper finishes — so its client

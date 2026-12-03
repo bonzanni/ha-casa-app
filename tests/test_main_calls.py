@@ -870,7 +870,8 @@ async def test_a_helper_may_call_nothing_else_of_casas(tool):
     hook = _tree_hook(_Wake())
     with _reading_finance_main():
         assert _reason(await hook(_call(tool, by=W1), "t", {})) == (
-            role_tree.worker_call_refusal(tool))
+            "This tool of Casa's is available only to the main conversation. Say what you "
+            "need in your result and end.")
         # the main itself may
         assert _reason(await hook(_call(tool), "t", {})) is None
 
