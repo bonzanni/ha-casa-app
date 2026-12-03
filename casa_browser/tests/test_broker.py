@@ -688,6 +688,149 @@ async def test_overwrite_only_after_rejection_or_unverified(tmp_path, case):
         assert r.writes() == [] and item_value(item, 'password') == before
 
 
+async def _rejected(r, site='site'):
+    """The linked item's own password is refused by the site in this run."""
+    r.driver.steps = [Step(('username', 'password')), Step(('username', 'password'), field_error=True)]
+    r.driver.index = 0
+    reply = await r.call('login', run_id='run', site_id=site, driver_session='driver')
+    assert reply == {'status': 'failed', 'reason': 'rejected'}
+
+
+async def _signed_in(r, site='site'):
+    """An automatic sign-in with the item's stored username and password works."""
+    r.driver.steps = [Step(('username', 'password')), Step()]
+    r.driver.index = 0
+    assert (await r.call('login', run_id='run', site_id=site, driver_session='driver')) \
+        == {'status': 'logged_in', 'reason': 'completed'}
+
+
+async def _save_typed(r, site='site', user=None, password=None):
+    user = canary() if user is None else user
+    password = canary() if password is None else password
+    r.driver.values = []
+    r.driver.attempt = _attempt(user, password)
+    await r.call('begin_capture', run_id='run', site_id=site, driver_session='driver',
+                 purpose='login')
+    await r.call('take_attempt', run_id='run', site_id=site, capture_id='capture')
+    reply = await r.call('save_attempt', run_id='run', site_id=site, capture_id='capture',
+                         title='Synthetic site')
+    return reply, password
+
+
+def _marked(tmp_path, site='site'):
+    return 'rejected' in json.loads((tmp_path / 'registry.json').read_text())[site]
+
+
+@pytest.mark.parametrize('between', ['nothing', 'logged_in'])
+async def test_a_rejection_allows_one_replacement(tmp_path, between):
+    """Once a replacement is saved for a rejected item, a later live-view sign-in in the same
+    run with other values keeps the item, whether or not a sign-in worked in between."""
+    r = await Rig(tmp_path).setup()
+    await _rejected(r)
+    first, password = await _save_typed(r)
+    assert first == {'saved': True, 'item_id': 'item'}
+    assert not _marked(tmp_path)
+    if between == 'logged_in':
+        await _signed_in(r)
+    r.sdk.calls.clear()
+    second, _ = await _save_typed(r)
+    assert second == {'saved': False, 'reason': 'item_kept', 'item_id': 'item'}
+    assert r.writes() == []
+    assert item_value(r.sdk.saved['vault', 'item'], 'password') == password
+
+
+async def test_a_rejected_replacement_may_be_replaced_again(tmp_path):
+    """The replacement keeps the item until the site refuses it in its turn: that refusal
+    sets the mark again, and a second correction is saved."""
+    r = await Rig(tmp_path).setup()
+    await _rejected(r)
+    first, password = await _save_typed(r)
+    assert first == {'saved': True, 'item_id': 'item'}
+    assert (await _save_typed(r))[0] == {'saved': False, 'reason': 'item_kept',
+                                         'item_id': 'item'}
+    assert item_value(r.sdk.saved['vault', 'item'], 'password') == password
+    await _rejected(r)
+    second, password = await _save_typed(r)
+    assert second == {'saved': True, 'item_id': 'item'}
+    assert item_value(r.sdk.saved['vault', 'item'], 'password') == password
+
+
+async def test_an_identifier_only_save_keeps_the_rejection(tmp_path):
+    """A save that writes only an identifier leaves the rejected password in the item, so it
+    leaves the mark: the later save with a password still replaces it."""
+    r = await Rig(tmp_path).setup()
+    await _rejected(r)
+    email = 'it-' + canary()[8:16] + '@example.com'
+    assert (await _save_typed(r, user=email, password=''))[0] == {'saved': True,
+                                                                  'item_id': 'item'}
+    assert _marked(tmp_path)
+    saved, password = await _save_typed(r, user=email)
+    assert saved == {'saved': True, 'item_id': 'item'}
+    assert item_value(r.sdk.saved['vault', 'item'], 'password') == password
+
+
+async def test_a_replaced_password_ends_the_rejection_on_every_linked_site(tmp_path):
+    """Two sites linked to one item both refuse its password; the correction saved through
+    one ends the other's mark too, so a later save through it keeps the working correction."""
+    r = await Rig(tmp_path).setup()
+    await r.call('register_item', site_id='other', item_id='item', login_origins=list(LOGIN),
+                 operator_ref='operator')
+    await r.call('begin_run', run_id='run', account_site_ids=['site', 'other'])
+    await _rejected(r, 'site')
+    await _rejected(r, 'other')
+    first, password = await _save_typed(r, 'site')
+    assert first == {'saved': True, 'item_id': 'item'}
+    assert not _marked(tmp_path, 'other')
+    r.sdk.calls.clear()
+    second, _ = await _save_typed(r, 'other')
+    assert second == {'saved': False, 'reason': 'item_kept', 'item_id': 'item'}
+    assert r.writes() == []
+    assert item_value(r.sdk.saved['vault', 'item'], 'password') == password
+
+
+@pytest.mark.parametrize('username', ['new', 'same'])
+async def test_a_judged_sign_in_with_the_saved_password_ends_the_rejection(tmp_path, username):
+    """After a rejection the person signs in with the saved password and a corrected username
+    (saved), or with both saved values (``equal``, nothing written): the sign-in with a
+    password was judged to work, so a later live-view sign-in with other values keeps the
+    item."""
+    r = await Rig(tmp_path).setup()
+    item = r.sdk.saved['vault', 'item']
+    user, password = item_value(item, 'username'), item_value(item, 'password')
+    await _rejected(r)
+    first, _ = await _save_typed(r, user='it-' + canary()[8:16] if username == 'new' else user,
+                                 password=password)
+    assert first == ({'saved': True, 'item_id': 'item'} if username == 'new'
+                     else {'saved': False, 'reason': 'equal', 'item_id': 'item'})
+    assert not _marked(tmp_path)
+    r.sdk.calls.clear()
+    reply, _ = await _save_typed(r)
+    assert reply == {'saved': False, 'reason': 'item_kept', 'item_id': 'item'}
+    assert r.writes() == [] and item_value(r.sdk.saved['vault', 'item'], 'password') == password
+
+
+@pytest.mark.parametrize('failure', ['refuse', 'raise_before', 'version'])
+async def test_a_failed_replacement_keeps_the_rejection(tmp_path, failure):
+    """A write that fails, is unknown, or meets a newer version leaves the mark: a retry in
+    the same run may still save the replacement."""
+    r = await Rig(tmp_path).setup()
+    await _rejected(r)
+    if failure == 'version':
+        def newer():
+            r.sdk.saved['vault', 'item'].version += 1
+            r.sdk.before_write = None
+        r.sdk.before_write = newer
+    else:
+        r.sdk.fail = failure
+    failed, _ = await _save_typed(r)
+    assert failed['saved'] is False and failed['reason'] in ('failed', 'unknown')
+    assert json.loads((tmp_path / 'registry.json').read_text())['site']['rejected'] == \
+        {'run_id': 'run', 'item_id': 'item'}
+    retry, password = await _save_typed(r)
+    assert retry == {'saved': True, 'item_id': 'item'}
+    assert item_value(r.sdk.saved['vault', 'item'], 'password') == password
+
+
 async def test_unverified_cleared_on_next_login(tmp_path):
     r = await Rig(tmp_path).setup(item=False)
     await _judging(r, _attempt(canary(), canary()))

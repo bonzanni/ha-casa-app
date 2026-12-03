@@ -43,9 +43,11 @@ of its own; it then counts as set up with no other option.
 
 - A login is saved when you sign in to a site in the live view (the same save as below:
   only after Casa's check sees that the sign-in worked), and is used from then on. Your first
-  sign-in on a site saves its login. A later one replaces that login only when it was
-  rejected during the same run, or before an automatic sign-in with it has worked;
-  otherwise the saved login is kept and Fido tells you.
+  sign-in on a site saves its login. A later one replaces that login only before an
+  automatic sign-in with it has worked, or once after a site rejected its password in the
+  same run: the first such sign-in that includes a password and is saved, or already matches
+  the login, uses up that chance on every site using the login (one without a password, or one
+  that could not be saved, does not); otherwise the saved login is kept and Fido tells you.
 - The saved logins are kept on the same machine as the browser, and inside its Home Assistant
   backups, together with the key Casa Browser made to open them. That is weaker than
   1Password, where they stay in your 1Password account.

@@ -254,6 +254,61 @@ async def test_a_second_live_view_password_overwrites_only_after_a_rejection(tmp
     assert await _held(r, r.item_id) == typed
 
 
+async def test_a_replacement_after_a_rejection_is_kept_for_the_rest_of_the_run(tmp_path):
+    """A rejection allows one replacement: a later live-view sign-in in the same run with
+    other values keeps the replacement."""
+    r = await BuiltinRig(tmp_path).setup()
+    _page(r, _form(), Step(('username', 'password'), field_error=True))
+    assert await _login(r) == {'status': 'failed', 'reason': 'rejected'}
+    typed = _typed()
+    assert await _type_and_save(r, typed) == {'saved': True, 'item_id': r.item_id}
+    assert 'rejected' not in _record(tmp_path)['builtin']
+    assert await _type_and_save(r, _typed()) == {
+        'saved': False, 'reason': 'item_kept', 'item_id': r.item_id}
+    assert (await r.vault.get(r.item_id)).version == 2
+    assert await _held(r, r.item_id) == typed
+
+
+async def test_an_identifier_only_save_keeps_the_rejection_builtin(tmp_path):
+    """A save that writes only an identifier leaves the rejected password, and the mark: the
+    later save with a password still replaces it."""
+    r = await BuiltinRig(tmp_path).setup()
+    _page(r, _form(), Step(('username', 'password'), field_error=True))
+    assert await _login(r) == {'status': 'failed', 'reason': 'rejected'}
+    email = 'it-' + canary()[8:16] + '@example.com'
+    assert await _type_and_save(r, [('username', email)]) == {
+        'saved': True, 'item_id': r.item_id}
+    assert 'rejected' in _record(tmp_path)['builtin']
+    typed = [('username', email), ('password', canary())]
+    assert await _type_and_save(r, typed) == {'saved': True, 'item_id': r.item_id}
+    assert await _held(r, r.item_id) == typed
+
+
+async def test_a_replaced_password_ends_the_rejection_on_every_linked_site_builtin(tmp_path):
+    """Two sites linked to one login both refuse its password; the correction saved through
+    one keeps the login when the other's live view sends other values later."""
+    r = await BuiltinRig(tmp_path).setup()
+    assert 'error' not in await r.call('register_item', site_id='other', item_id=r.item_id,
+                                       login_origins=list(LOGIN), operator_ref='operator')
+    await r.call('begin_run', run_id='run', account_site_ids=['site', 'other'])
+    for site in ('site', 'other'):
+        _page(r, _form(), Step(('username', 'password'), field_error=True))
+        assert await r.call('login', run_id='run', site_id=site, driver_session='driver') == {
+            'status': 'failed', 'reason': 'rejected'}
+    typed = _typed()
+    assert await _type_and_save(r, typed) == {'saved': True, 'item_id': r.item_id}
+    assert 'rejected' not in _record(tmp_path, 'other')['builtin']
+    r.driver.values, r.driver.attempt = [], attempt_of(_typed())
+    await r.call('begin_capture', run_id='run', site_id='other', driver_session='driver',
+                 purpose='login')
+    await r.call('take_attempt', run_id='run', site_id='other', capture_id='capture')
+    assert await r.call('save_attempt', run_id='run', site_id='other', capture_id='capture',
+                        title='Other site') == {
+        'saved': False, 'reason': 'item_kept', 'item_id': r.item_id}
+    assert (await r.vault.get(r.item_id)).version == 2
+    assert await _held(r, r.item_id) == typed
+
+
 # -- signing in ------------------------------------------------------------------------------
 
 async def test_builtin_sign_in_with_a_passkey_marker_fills_the_stored_login(tmp_path):

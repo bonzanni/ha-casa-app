@@ -255,7 +255,10 @@ an unjudged capture. `save_attempt` re-checks the attempt, then writes with cons
 attempt writes just the username, and a new item for it has no password field): a new Login item titled with the site's name, linked and marked
 `unverified` until the broker's next automatic sign-in with it works; a linked item only when
 it is `unverified` or the registry's `rejected` record names this run and item (set only when a
-rejected step sent the item's password and no code); equal values write nothing; any other
+rejected step sent the item's password and no code). The first judged attempt with a password
+after that, saved or equal to the item, ends the mark on every site linked to the item; an
+attempt without a password, or a write that failed, leaves it. Equal values write nothing; any
+other
 linked item is kept (`item_kept`, said once by the agent); a linked item that cannot be read
 writes nothing and leaves the warning a failed save leaves (`credential_unknown`), never a silent
 decline.
@@ -270,7 +273,7 @@ What INV-BRW-053 and INV-BRW-048 do not cover (ruled residuals): an identifier-o
 
 What INV-BRW-059 does not cover (ruled residuals): the check can misjudge a page; a site's own script changing its form while Casa fills it (another control's value, the operation it submits) is out of scope, since that script can send any request to its own origin anyway; the later steps of a judged sign-in are not judged again, only the limits above apply; the text around the judged fields and button is not held after the check, so a same-document change that keeps their nodes, labels and destination but rewrites the page around them, changes another control or the words of 1Password's prompt (which still has to offer the linked item) goes on.
 
-**INV-BRW-048**: A live-view credential is written only from the capture's last attempt that the check judged `signed_in`, that did not fail, with no password typing after it, ending on one of the site's origins; it overwrites a linked item only when that item is `unverified` or its own password was rejected in this run, and never writes equal values.
+**INV-BRW-048**: A live-view credential is written only from the capture's last attempt that the check judged `signed_in`, that did not fail, with no password typing after it, ending on one of the site's origins; it overwrites a linked item only when that item is `unverified` or its password was rejected in this run and no judged attempt with a password has been saved or matched it since, and never writes equal values.
 
 ## Source & test map
 
