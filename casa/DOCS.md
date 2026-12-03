@@ -594,7 +594,8 @@ you.
 **Helpers.** Work that takes more than a few steps the agent can hand to a
 helper: a background copy of itself that gets that one task and nothing of
 your conversation, and works with the agent's plugins and built-in tools (of
-Casa's own tools it keeps only reading memory), while the agent stays free for
+Casa's own tools it keeps only reading memory and, for a specialist's helper,
+working notes of its own), while the agent stays free for
 you. A helper never
 talks to you. What its tools show you (a link, a file,
 a card, an approval to tap) arrives in the agent's chat, and the agent is told.

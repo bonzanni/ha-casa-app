@@ -1068,6 +1068,8 @@ _TREE_INTERNAL_DENY = (
 def tree_matcher(
     role_map: Callable[[], Mapping[str, Any]],
     wake: Callable[[str], Awaitable[str | None]],
+    *,
+    pad_callers: Any = None,
 ):
     """The PreToolUse matcher of a role's main session (``role_tree``): the
     check on whom the session writes to, and the rule for what a sub-agent of
@@ -1078,6 +1080,11 @@ def tree_matcher(
 
     - A call that carries ``agent_id`` was made by one of the main's
       sub-agents: ``role_tree.worker_call_refusal`` decides it.
+    - A call to the pad tool that is not refused, in a main built with a pad
+      (*pad_callers*, the table its pad's handler reads): its caller is
+      recorded under the call's id, ``""`` for the main and the sub-agent's
+      id otherwise (``scratchpad.PadCallers.record``). The call's input is
+      not read and nothing is added to the answer.
     - ``SendMessage``, from the main or from a sub-agent:
       ``role_tree.recipient_refusal`` decides the recipient, against the role
       map *role_map* returns at the call. When the recipient is another
@@ -1095,6 +1102,7 @@ def tree_matcher(
     (:data:`TREE_HOOK_SPARE_S`)."""
     from claude_agent_sdk import HookMatcher
     import role_tree
+    import scratchpad
 
     async def _hook(input_data: dict[str, Any], tool_use_id: str | None,
                     context: dict[str, Any]) -> dict[str, Any]:
@@ -1111,6 +1119,11 @@ def tree_matcher(
                     _logger.info("helper_refused role=%s helper=%s tool=%s",
                                  binding.identity.role, agent_id, tool_name)
                     return _deny(reason)
+            if pad_callers is not None and tool_name == scratchpad.GRANT:
+                # Whose pad the call works on: the main's own, or this
+                # helper's. The pad's handler finds it by the call's id.
+                pad_callers.record(tool_use_id, agent_id or "")
+                return {}
             if tool_name != "SendMessage":
                 return {}
             tool_input = input_data.get("tool_input")

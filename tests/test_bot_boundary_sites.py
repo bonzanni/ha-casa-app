@@ -454,9 +454,10 @@ IDENTITY_SITE_HITS = {
         "_withdraw": 2, "assemble_input": 2,
     },
     "operator_calls.py": {
-        "OperatorCall": 3, "OperatorCalls.__init__": 1, "OperatorCalls._close_where": 2,
+        "OperatorCall": 3, "OperatorCalls.__init__": 2, "OperatorCalls._close_where": 2,
         "OperatorCalls._sweep_locked": 2,
-        "OperatorCalls.close": 1, "OperatorCalls.find": 2, "OperatorCalls.open": 2,
+        "OperatorCalls.close": 1, "OperatorCalls.close_client": 1, "OperatorCalls.find": 2,
+        "OperatorCalls.open": 3,
         "is_configured_operator": 1, "post_question": 1,
         "post_question._finish_factory._finish": 2,
         "post_question._post": 1,
@@ -554,7 +555,9 @@ IDENTITY_SITE_HITS = {
     "scheduled_asks.py": {
         "make_finish_hook._finish": 1, "reconcile_at_boot": 1, "revoke_trigger": 1,
     },
-    "scratchpad.py": {"PadStore.from_plugin": 1},
+    "scratchpad.py": {
+        "PadCallers.__init__": 1, "PadCallers.record": 2, "PadStore.from_plugin": 1,
+    },
     "sdk_client_pool.py": {
         "SdkClientPool.__init__": 1, "SdkClientPool._counted": 1, "SdkClientPool._drop": 2,
         "SdkClientPool._enforce_caps._lru": 1,

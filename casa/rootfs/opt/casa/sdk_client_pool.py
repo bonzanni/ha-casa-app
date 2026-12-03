@@ -2093,6 +2093,9 @@ class SdkClientPool:
                 or (now - entry.created_at) > self.max_age_seconds)
 
     async def _sweep_once(self) -> None:
+        # Once per pass, whatever this pool holds: a main that always has work
+        # in flight is never picked below, and its helpers' pads still age.
+        _expire_idle_pads()
         doomed: list[tuple[str, ManagedSdkClient]] = []
         async with self._pool_lock:
             for key, e in list(self._entries.items()):
@@ -2132,6 +2135,18 @@ class SdkClientPool:
             self._sweeper = asyncio.create_task(
                 self._run_sweeper(), name="sdk-pool-sweeper",
             )
+
+
+def _expire_idle_pads() -> None:
+    """Let go of every scratchpad unused for a day that no binding holds
+    (``scratchpad.PadStore.expire``). A failure is logged and the sweep goes
+    on."""
+    try:
+        import scratchpad
+        from plugin_bindings import BINDINGS
+        scratchpad.PADS.expire(BINDINGS.holds_session)
+    except Exception:  # noqa: BLE001 — the sweep of clients must still run
+        logger.exception("pool sweep: scratchpad expiry failed")
 
 
 async def interrupt_turns(stop_key: str) -> int:

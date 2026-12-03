@@ -49,7 +49,7 @@
   defines_invariants: [INV-TREE-001, INV-TREE-002, INV-TREE-003, INV-TREE-004, INV-TREE-005, INV-TREE-006, INV-TREE-007, INV-TREE-008]
   invariant_tests:
     INV-TREE-001: [tests/test_role_tree.py::test_recipient_refusal, tests/test_main_session_options.py::test_the_tree_hook_refuses_and_allows]
-    INV-TREE-002: [tests/test_role_tree.py::test_a_worker_is_refused_every_other_tool_of_casas, tests/test_main_session_options.py::test_the_tree_hook_refuses_and_allows]
+    INV-TREE-002: [tests/test_role_tree.py::test_a_worker_is_refused_every_other_tool_of_casas, tests/test_main_session_options.py::test_the_tree_hook_refuses_and_allows, tests/test_role_tree.py::test_a_worker_keeps_plugins_skills_memory_reads_and_the_pad, tests/test_scratchpad_helpers.py::test_a_helpers_pad_call_is_not_refused_and_every_other_refusal_stands]
     INV-TREE-003: [tests/test_main_calls.py::test_a_main_whose_hooks_are_not_all_wrapped_is_not_started]
     INV-TREE-004: [tests/test_main_reader.py::test_his_turn_is_the_frames_from_his_echo_to_its_result]
     INV-TREE-005: [tests/test_main_lifecycle.py::test_the_sweeper_leaves_a_main_with_a_live_worker]

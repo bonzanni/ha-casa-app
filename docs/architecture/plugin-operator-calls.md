@@ -14,7 +14,8 @@ a request's state, a continuation turn for a run, a delivered slot's outcome, an
 of one browsing action. It covers the `callsCasa` declaration, the record the admission hook
 makes and how a request finds it, the six internal routes, the binding store, the status
 card, the admission and the action check. A seventh route on the same
-call, `POST /internal/broker/pad`, fills and reads the conversation's pad, and is
+call, `POST /internal/broker/pad`, fills and reads the conversation's pad (in a role's main
+session, the pad of whoever made the call), and is
 [`scratchpad.md`](scratchpad.md). The continuation turn those routes queue,
 and the driver sweep, are [`plugin-continuations.md`](plugin-continuations.md); the result
 contract and the hooks this extends are
@@ -46,7 +47,12 @@ the same way among only the client's calls that provide the deposited slot
 the call's PostToolUse or PostToolUseFailure, or an hour after it opened; in a role's main a
 record has no expiry and is also closed when the helper that made the call ends, at each
 turn's result for a call the main made itself, and when the session's client closes
-([`role-trees.md`](role-trees.md)). A call is
+([`role-trees.md`](role-trees.md)). A main's client also remembers every id it has opened
+a record under, until it closes, and reports one it opened twice (`OperatorCalls.reused`):
+the pad route, where the call found decides whose pad a request works on, refuses a request
+that names such an id, and serves a request that names no call only from the main's pad
+(INV-PAD-008 in [`scratchpad.md`](scratchpad.md)). The other routes are not changed by
+either. A call is
 recorded only for the operator as configured now (`operator_calls.is_configured_operator`,
 the Telegram channel's one operator rule): a turn with no grant identity — voice, a
 webhook, a schedule — or a sender the accept-all mode lets in has the call denied before

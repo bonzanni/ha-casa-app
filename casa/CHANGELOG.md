@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.393.0] - 2026-12-03
+
+### Added
+
+- A specialist's background helpers each get a scratchpad of their own. A helper on long work can keep its list and its progress there, and it still has them when the specialist continues it later. Each pad is kept for a day after its last use and is cleared, with the specialist's own, when you start a new conversation with that specialist.
+
 ## [0.392.2] - 2026-12-03
 
 ### Changed

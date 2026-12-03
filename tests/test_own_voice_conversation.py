@@ -212,6 +212,24 @@ async def test_new_ends_only_the_agents_own_session_and_its_pad(world):
     assert world.pads.keys() == ["another-session"]
 
 
+async def test_new_after_a_reload_ends_the_pad_and_its_helpers_pads(world):
+    """The agent that attached the pad was replaced, and the replacement has
+    built nothing for the chat yet: ``/new`` still ends the conversation's
+    pad and the pads of its helpers."""
+    await world.alex.handle_message(_dm("hi Alex"))
+    theirs = scratchpad.helper_key(ALEX_KEY, "helper-w1")
+    scratchpad.PADS.put(ALEX_KEY, ["the main's"])
+    scratchpad.PADS.put(theirs, ["a helper's"])
+    scratchpad.PADS.seed("another-session", ["## brief", "keep"])
+    await world.alex.aclose()
+    world.agent(_specialist())                      # the replacement
+
+    await reset_channel(ALEX_KEY, world.registry)
+
+    assert world.registry.get(ALEX_KEY) is None
+    assert world.pads.keys() == ["another-session"]
+
+
 async def test_a_new_session_starts_a_new_pad(world):
     """The pad lives as long as its session: a fresh session's first build
     lets the previous session's pad go; a resumed one keeps it."""

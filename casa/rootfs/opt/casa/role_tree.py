@@ -56,6 +56,7 @@ from claude_agent_sdk import (
     UserMessage,
 )
 
+import scratchpad
 from bus import BusMessage, MessageType
 from log_cid import new_cid
 
@@ -67,12 +68,15 @@ logger = logging.getLogger(__name__)
 #: The id the SDK gives a sub-agent: what a main addresses a worker by.
 WORKER_ID = re.compile(r"^a[0-9a-f]{16}$")
 
-#: The tools of Casa's own a worker may call: the memory reads. Everything else
-#: of Casa's talks to the person or changes Casa's state, and is the main's.
+#: The tools of Casa's own a worker may call: the memory reads, and the pad
+#: tool, which in a main's client works on the caller's own pad
+#: (``scratchpad.PadCallers``). Everything else of Casa's talks to the person
+#: or changes Casa's state beyond the worker's own notes, and is the main's.
 WORKER_CASA_TOOLS = frozenset({
     "mcp__casa-framework__search_memory",
     "mcp__casa-framework__browse_memory_day",
     "mcp__casa-framework__open_memory",
+    scratchpad.GRANT,
 })
 
 #: The built-in tools a main has and no other session does: start a worker,
@@ -149,8 +153,8 @@ DELEGATE_RULE = {
 }
 
 #: What a main's helper is told, after the role's own prompt: ``{name}`` is the
-#: agent's display name. A helper that can call any of Casa's memory reads is
-#: also told which (:data:`WORKER_READS_LINE`).
+#: agent's display name. A helper that can call any of Casa's memory reads, or
+#: has a pad, is also told so (:data:`WORKER_TOOLS_LINE`).
 WORKER_RULES = """\
 You are doing one piece of {name}'s work in the background. You have the task you were \
 given and nothing of the conversation.
@@ -161,9 +165,14 @@ you, and you still have your history.
 - Do the task with your tools. Report the answer first, then what you checked, then what you \
 could not do. Say what you showed the person, if a tool of yours showed them anything."""
 
-#: The helper's last rule when it can call one of Casa's memory reads:
-#: ``{reads}`` names those it can call (:func:`worker_callable_tools`).
-WORKER_READS_LINE = "- Of Casa's own tools, you can read memory ({reads})."
+#: The helper's last rule, about the tools of Casa's it can call
+#: (:func:`worker_callable_tools`): ``{tools}`` is :data:`WORKER_READS`
+#: naming its memory reads, :data:`WORKER_PAD` when the session has a pad, or
+#: the two joined by "and".
+WORKER_TOOLS_LINE = "- Of Casa's own tools, {tools}."
+WORKER_READS = "you can read memory ({reads})"
+WORKER_PAD = ("you have a scratchpad of your own, kept for a day after you last use it: on "
+              "long work keep your list and progress there")
 
 _CASA_SERVERS = "mcp__casa-"
 _WORKER_REFUSAL = ("This tool of Casa's is available only to the main conversation. Say what "
@@ -308,11 +317,15 @@ def worker_prompt(cfg: "AgentConfig", base_prompt: str,
     prompt as a run for another agent's task gets it (no memory view, nothing
     of a chat), then :data:`WORKER_RULES`, then, when *casa_tools* (the tools
     of Casa's the helper can call, :func:`worker_callable_tools`) is not empty,
-    :data:`WORKER_READS_LINE` naming them."""
+    :data:`WORKER_TOOLS_LINE`: the memory reads among them by name, and the
+    pad when the pad tool is among them."""
     rules = WORKER_RULES.format(name=display_name(cfg))
-    if casa_tools:
-        reads = ", ".join(name.rsplit("__", 1)[-1] for name in casa_tools)
-        rules = f"{rules}\n{WORKER_READS_LINE.format(reads=reads)}"
+    reads = ", ".join(name.rsplit("__", 1)[-1] for name in casa_tools
+                      if name != scratchpad.GRANT)
+    told = [*([WORKER_READS.format(reads=reads)] if reads else []),
+            *([WORKER_PAD] if scratchpad.GRANT in casa_tools else [])]
+    if told:
+        rules = f"{rules}\n{WORKER_TOOLS_LINE.format(tools=' and '.join(told))}"
     return f"{base_prompt.rstrip()}\n\n{rules}"
 
 
@@ -355,8 +368,9 @@ def recipient_refusal(identity: MainIdentity, tool_input: dict, *,
 def worker_call_refusal(tool_name: str) -> str | None:
     """``None`` when a worker may call *tool_name*, else the reason it is
     given. A worker keeps every tool that is not Casa's own (its plugins, its
-    skills, the built-ins) and Casa's memory reads; every other tool of an
-    in-process server of Casa's is the main's."""
+    skills, the built-ins), Casa's memory reads and the pad tool
+    (:data:`WORKER_CASA_TOOLS`); every other tool of an in-process server of
+    Casa's is the main's."""
     if tool_name.startswith(_CASA_SERVERS) and tool_name not in WORKER_CASA_TOOLS:
         return _WORKER_REFUSAL
     return None

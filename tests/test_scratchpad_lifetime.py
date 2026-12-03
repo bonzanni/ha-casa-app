@@ -13,6 +13,7 @@ import plugin_continuations as pc
 import plugin_stop
 import run_admission
 import scratchpad
+import specialist_session
 import tools as tools_mod
 from authz_grants import GrantIdentity
 from error_kinds import ApiErrorTurn
@@ -480,6 +481,101 @@ async def test_opening_a_client_expires_old_pads_but_not_a_requests(  # noqa: F8
     store.put("nobody", ["old"])
     clock.t += 25 * 3600
     await _delegate(conv)
+    assert store.keys() == [SID]
+
+
+# --- a main's pad and its helpers' -------------------------------------------------------------
+
+W1 = "a3f09c2d18e47b560"
+W2 = "a7b21e0c9d4f38a16"
+
+
+def _route_write(store, client: str, text: str = "row", **kw) -> dict:
+    return store.from_plugin(client, {"op": "write", "section": "page", "text": text}, **kw)
+
+
+def test_each_pad_expires_by_its_own_idle_day_and_its_client_stays_registered(clocked):
+    """A main's notes go unused for a day while a helper still uses its own: only the main's
+    contents go. The client is still the conversation's, so its plugins still reach a pad."""
+    store, clock = clocked
+    theirs = scratchpad.helper_key("S1", W1)
+    store.register("c1", "S1", helpers=True)
+    store.put("S1", ["the main's"])
+    clock.t += DAY - 1
+    store.put(theirs, ["the helper's"])
+    clock.t += 1
+    assert store.expire(lambda key: False) == 1
+    assert store.keys() == [theirs] and store.lines(theirs) == ["the helper's"]
+    assert _route_write(store, "c1") == {"lines": 1, "bytes": 3}      # not ``no_pad``
+    assert store.lines("S1") == ["## page", "row"]
+    assert store.serves_helpers("c1") is True
+    # the helper's pad goes a day after ITS last use, the main's new one stays
+    clock.t += DAY - 1
+    assert store.expire(lambda key: False) == 1
+    assert store.keys() == ["S1"]
+
+
+def test_a_held_base_does_not_hold_a_helpers_pad_and_expiry_drops_no_family(clocked):
+    store, clock = clocked
+    for base in ("S1", "S2"):
+        store.put(base, ["base"])
+        store.put(scratchpad.helper_key(base, W1), ["old"])
+    clock.t += DAY - 1
+    store.put(scratchpad.helper_key("S2", W2), ["used a moment ago"])
+    clock.t += 1
+    # S1 is held (a binding names it), S2 is not
+    assert store.expire(lambda key: key == "S1") == 3
+    assert sorted(store.keys()) == sorted(["S1", scratchpad.helper_key("S2", W2)])
+
+
+def test_an_explicit_release_clears_the_whole_family_and_no_other(clocked):
+    store, clock = clocked
+    store.register("c1", "S1", helpers=True)
+    store.register("c10", "S10", helpers=True)
+    for base in ("S1", "S10"):
+        store.put(base, ["base"])
+        for helper in (W1, W2):
+            store.put(scratchpad.helper_key(base, helper), [helper])
+    store.discard("S1")
+    assert sorted(store.keys()) == sorted(
+        ["S10", scratchpad.helper_key("S10", W1), scratchpad.helper_key("S10", W2)])
+    assert store._clients == {"c10": "S10"}
+    assert store.serves_helpers("c1") is False and store.serves_helpers("c10") is True
+    assert _route_write(store, "c1")["error"] == "no_pad"
+
+
+def test_a_release_after_the_base_expired_still_clears_its_helpers_pads(
+        clocked, tmp_path, monkeypatch):
+    store, clock = clocked
+    monkeypatch.setattr(plugin_bindings, "BINDINGS",
+                        plugin_bindings.BindingStore(str(tmp_path / "b.json"), now=clock))
+    theirs = scratchpad.helper_key("S1", W1)
+    store.register("c1", "S1", helpers=True)
+    store.put("S1", ["the main's"])
+    clock.t += DAY - 1
+    store.put(theirs, ["the helper's"])
+    clock.t += 1
+    assert store.expire(lambda key: False) == 1 and store.keys() == [theirs]
+    specialist_session.release_pad("S1")
+    assert store.keys() == [] and store._clients == {}
+    # a family whose base never had contents at all
+    store.put(scratchpad.helper_key("S2", W1), ["only a helper wrote"])
+    specialist_session.release_pad("S2")
+    assert store.keys() == []
+
+
+def test_a_release_leaves_a_family_a_binding_still_holds(clocked, tmp_path, monkeypatch):
+    store, clock = clocked
+    bindings = plugin_bindings.BindingStore(str(tmp_path / "b.json"), now=clock)
+    monkeypatch.setattr(plugin_bindings, "BINDINGS", bindings)
+    _mint(bindings)
+    store.put(SID, ["notes for later"])
+    store.put(scratchpad.helper_key(SID, W1), ["a helper's"])
+    specialist_session.release_pad(SID)
+    assert sorted(store.keys()) == sorted([SID, scratchpad.helper_key(SID, W1)])
+    # the helper's pad then goes by its own idle day; the held base stays
+    clock.t += DAY
+    assert store.expire(bindings.holds_session) == 1
     assert store.keys() == [SID]
 
 

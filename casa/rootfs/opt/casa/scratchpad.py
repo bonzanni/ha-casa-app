@@ -5,6 +5,12 @@ server for that client with the pad's key fixed in the constructor (:func:`attac
 argument names a pad, so no lookup can pick the wrong one. Operations are plain Python on
 lines: exact or case-insensitive substring search, never a pattern language.
 
+A role's main session has helpers that call the same tool of the same client. There each
+caller has a pad of its own: the main's under the client's key, a helper's under that key
+joined with the helper's id (:func:`helper_key`). Who calls is what Casa's own hook saw for
+that call (:class:`PadCallers`), found by the id the call's request carries; a call Casa
+cannot place that way is refused.
+
 A pad lives in memory only, and no file exists for it.
 
 A plugin's own code reaches the same pad through ``POST /internal/broker/pad``
@@ -58,8 +64,8 @@ DESCRIPTION = (
     "Your private notes for this conversation, kept outside your context: lists, what is done, "
     "what is left, anything you must not lose when earlier messages are summarised. Only this "
     "conversation can reach them, across compaction and its later turns; they go when it ends "
-    "or Casa restarts. At most 1 MiB; replies are windows, and each opens with the pad's "
-    "shape.\n"
+    "or Casa restarts. At most 1 MiB; replies are windows, and each that reaches the pad "
+    "opens with its shape.\n"
     "Ops: read (line, limit, chars, char_offset); write and append (text); search (find, skip: "
     "plain, any case); run (text: a Python script, chars).\n"
     f"A section starts at a line beginning '{SECTION_MARK}', also in text you paste. Every op "
@@ -87,6 +93,68 @@ SCHEMA: dict[str, Any] = {
         "skip": {"type": "integer", "minimum": 0},
     },
 }
+
+
+# A helper's pad: its main's key, this separator, the helper's id. No session key holds it.
+HELPER_SEP = "\x1f"
+# The request metadata member in which the CLI names the tool call a request serves.
+CALL_ID_META = "claudecode/toolUseId"
+# How long a recorded call may wait for its request before a later record drops it.
+CALLER_AGE_S = 300.0
+UNCHECKED = "This call could not be checked, so it was not made. Try it again."
+
+
+def helper_key(base: str, agent_id: str) -> str:
+    """The key of the pad of the helper *agent_id* of the main whose pad is under *base*."""
+    return f"{base}{HELPER_SEP}{agent_id}"
+
+
+class PadCallers:
+    """Who made each call to the pad tool of ONE client of a main, by the call's id.
+
+    A main's helpers call the main's own pad tool, and no argument says who calls. The
+    client's tree hook sees each call before it runs, with the caller Casa knows it by, and
+    records it here (:meth:`record`); the pad's handler reads the id of the request it is
+    serving and takes the entry out (:meth:`pop`). One object per build of a main's options,
+    given to both, so it lives exactly as long as that client: nothing a model writes
+    reaches it, and no other client's ids do.
+
+    An id is good for one call. One recorded a second time, whether its first call is still
+    waiting, was served or was dropped for its age, is dead for the life of the table, so a
+    delivery made twice is never given a later call's caller."""
+
+    def __init__(self, *, now: Callable[[], float] = time.monotonic) -> None:
+        self._now = now
+        self._lock = threading.Lock()
+        self._open: dict[str, tuple[str, float]] = {}
+        self._seen: set[str] = set()
+        self._dead: set[str] = set()
+
+    def record(self, tool_use_id: Any, caller: str) -> None:
+        """The call *tool_use_id* was made by *caller*: ``""`` for the main, else a helper's
+        id. Entries of calls that never ran go here, by age; a call with no id is not
+        recorded, so it is refused."""
+        with self._lock:
+            now = self._now()
+            for old in [i for i, (_, at) in self._open.items() if at + CALLER_AGE_S <= now]:
+                del self._open[old]
+            if not isinstance(tool_use_id, str) or not tool_use_id:
+                return
+            if tool_use_id in self._seen:
+                self._dead.add(tool_use_id)
+                self._open.pop(tool_use_id, None)
+                return
+            self._seen.add(tool_use_id)
+            self._open[tool_use_id] = (caller, now)
+
+    def pop(self, tool_use_id: Any) -> "str | None":
+        """The caller recorded for *tool_use_id*, once; None for an id never recorded, taken
+        out before, dropped or dead, and for no id at all."""
+        with self._lock:
+            if not isinstance(tool_use_id, str) or tool_use_id in self._dead:
+                return None
+            entry = self._open.pop(tool_use_id, None)
+            return entry[0] if entry is not None else None
 
 
 class _Refused(Exception):
@@ -422,6 +490,8 @@ class PadStore:
         self._stamp = 0
         # a broker client id -> the key its pad tool was built with (None: registered for two)
         self._clients: dict[str, "str | None"] = {}
+        # the broker client ids registered as a main's (its helpers have pads of their own)
+        self._helper_clients: set[str] = set()
 
     def _tick(self) -> int:
         """The next stamp; under the lock, at every creation of a pad and every change."""
@@ -456,16 +526,27 @@ class PadStore:
                 pad.lines, pad.stamp = kept, self._tick()
             return f"{_shape(kept)}\n{note}{said} {_delta(lines, kept)}", False
 
-    def register(self, client: str, key: str) -> None:
+    def register(self, client: str, key: str, *, helpers: bool = False) -> None:
         """The pad route finds *key* by *client*, the broker id of the client built around it. An
-        id registered for two keys reaches neither."""
+        id registered for two keys reaches neither. *helpers*: the client is a main's, whose
+        helpers have pads of their own beside *key*'s."""
         with self._lock:
             held = self._clients.get(client, key)
             self._clients[client] = key if held == key else None
+            if helpers:
+                self._helper_clients.add(client)
 
-    def from_plugin(self, client: str, body: dict) -> dict:
+    def serves_helpers(self, client: str) -> bool:
+        """Whether *client* was registered as a main's: the route then asks whose call it
+        serves before it picks a pad."""
+        with self._lock:
+            return client in self._helper_clients
+
+    def from_plugin(self, client: str, body: dict, *, helper: "str | None" = None) -> dict:
         """One request of the pad route, for the client whose call is in flight: the reply, or
-        ``{"error", "message"}``. Only *client* says which pad; no field of *body* does."""
+        ``{"error", "message"}``. Only *client* says which conversation, and *helper* (the id
+        of the helper whose call the route found, from Casa's own record of that call) which
+        of its pads: the helper's, else the main's. No field of *body* says either."""
         op, name = body.get("op"), body.get("section")
         if op not in ROUTE_OPS:
             return _route_error("bad_op", f"op is one of {', '.join(ROUTE_OPS)}.")
@@ -473,6 +554,8 @@ class PadStore:
             return _route_error("bad_section", "section names one section, on one line.")
         with self._lock:
             key = self._clients.get(client)
+            if key is not None and helper:
+                key = helper_key(key, helper)
             pad = self._pads.get(key) if key is not None else None
             if key is None or (pad is None and op == "read"):
                 return _route_error("no_pad", "This call's conversation has no pad.")
@@ -543,15 +626,19 @@ class PadStore:
             self._pads[key] = _Pad(list(lines), self._now(), stamp=self._tick())
 
     def discard(self, key: str) -> None:
-        """*key*'s pad goes."""
+        """The conversation under *key* is over: its pad goes, and its helpers' pads."""
         with self._lock:
             self._drop_locked(key)
 
     def _drop_locked(self, key: str) -> None:
-        """*key*'s pad goes, and with it every client id that finds it."""
-        self._pads.pop(key, None)
+        """*key*'s pad goes, with every pad of a helper of its conversation and every client
+        id that finds it, whether or not *key* itself still has contents."""
+        family = key + HELPER_SEP
+        for held in [k for k in self._pads if k == key or k.startswith(family)]:
+            del self._pads[held]
         for client in [c for c, k in self._clients.items() if k == key]:
             del self._clients[client]
+            self._helper_clients.discard(client)
 
     def move(self, old: str, new: str, *, keep: bool = False) -> None:
         """A conversation goes on under a new session and takes its pad along. With *keep*,
@@ -565,8 +652,12 @@ class PadStore:
                 self._drop_locked(old)
 
     def expire(self, owned: Callable[[str], bool]) -> int:
-        """Drop each pad unused for IDLE_S that nothing owns; returns how many. *owned* is asked
-        outside this store's lock, since the binding store calls in here under its own."""
+        """Drop the contents of each pad unused for IDLE_S that nothing owns; returns how many.
+        Each pad by its own last use: a helper's pad is asked about under its own key, so an
+        owner of its main's does not hold it, and a main's that goes takes no helper's along.
+        The client ids stay registered: the conversation may still be live, and its next
+        write opens a pad again. *owned* is asked outside this store's lock, since the binding
+        store calls in here under its own."""
         cutoff = self._now() - IDLE_S
         with self._lock:
             idle = [key for key, pad in self._pads.items() if pad.used <= cutoff]
@@ -577,7 +668,7 @@ class PadStore:
             with self._lock:
                 pad = self._pads.get(key)
                 if pad is not None and pad.used <= cutoff:
-                    self._drop_locked(key)
+                    del self._pads[key]
                     dropped += 1
         return dropped
 
@@ -585,14 +676,34 @@ class PadStore:
 PADS = PadStore()
 
 
+def _call_id() -> "str | None":
+    """The id of the tool call whose request is being served, as the CLI wrote it into the
+    request's metadata; None when the request carries none."""
+    try:
+        from mcp.server.lowlevel.server import request_ctx
+        meta = request_ctx.get().meta
+    except (ImportError, LookupError):
+        return None
+    if meta is None:
+        return None
+    found = meta.model_dump().get(CALL_ID_META)
+    return found if isinstance(found, str) and found else None
+
+
 def attach(options: Any, key: str, *, eager: bool = False, task: "str | None" = None,
-           words: "str | None" = None) -> Any:
+           words: "str | None" = None, callers: "PadCallers | None" = None) -> Any:
     """A copy of *options* with this conversation's pad tool: its own server, its grant, and a
     line in its system prompt, which this path always passes as a string. A role that disallows
     it is told nothing and gets neither. The server stays deferred unless *eager*: tool search
     loses a schema at each compaction, so a role whose requests are long conversations keeps it
     in sight. The first attach of a conversation passes its *task*, and the operator's *words*
-    when the turn has them: they open a pad that does not exist yet as its brief section."""
+    when the turn has them: they open a pad that does not exist yet as its brief section.
+
+    *callers*, given for a main's client alone, is the table that client's tree hook records
+    each pad call's caller in. With it the tool works on the caller's own pad: *key*'s for the
+    main, ``helper_key(key, id)`` for a helper, and a call whose caller the table does not
+    give (no id on the request, no entry, an id seen twice) is refused and changes nothing.
+    Without it every call works on *key*'s pad, as a client with no helpers needs."""
     from claude_agent_sdk import create_sdk_mcp_server, tool
 
     if {GRANT, f"mcp__{SERVER}"} & set(options.disallowed_tools):
@@ -600,17 +711,24 @@ def attach(options: Any, key: str, *, eager: bool = False, task: "str | None" = 
 
     from result_broker import ENV_CLIENT
     if client := (options.env or {}).get(ENV_CLIENT):
-        PADS.register(client, key)
+        PADS.register(client, key, helpers=callers is not None)
     if task is not None:
         PADS.seed(key, _brief(task, words))
 
     @tool(TOOL, DESCRIPTION, SCHEMA)
     async def _scratchpad(args: dict) -> dict:
+        pad = key
+        if callers is not None:
+            who = callers.pop(_call_id())
+            if who is None:
+                return {"content": [{"type": "text", "text": UNCHECKED}], "is_error": True}
+            if who:
+                pad = helper_key(key, who)
         if args["op"] == "run":
             import pad_run
-            text, refused = await pad_run.run(key, args)
+            text, refused = await pad_run.run(pad, args)
         else:
-            text, refused = PADS.respond(key, args)
+            text, refused = PADS.respond(pad, args)
         return {"content": [{"type": "text", "text": text}], "is_error": refused}
 
     server = create_sdk_mcp_server(name=SERVER, tools=[_scratchpad])

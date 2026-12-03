@@ -927,3 +927,54 @@ async def test_boot_parks_a_slot_whose_uid_still_holds_processes(runner, monkeyp
     ladder.extinct = False
     assert await pad_run.boot() is False
     assert "both slot uids" in pad_run._state.reason
+
+
+# --- a helper's pad ----------------------------------------------------------------------------
+
+
+async def test_a_helpers_run_is_over_its_own_pad_and_holds_only_that_pad(runner):
+    """In a main's client a run is under the caller's key: the helper's script sees and
+    changes the helper's pad, and while it runs only that pad is in flight, so the main can
+    run over its own at the same time (two slots in all, as ever)."""
+    from claude_agent_sdk import ClaudeAgentOptions
+
+    import hooks as hooks_mod
+    from test_main_session_options import _reading_finance_main, _Wake
+    from test_scratchpad import _rpc
+
+    spawner, _, store = runner
+    helper = "a3f09c2d18e47b560"
+    table = scratchpad.PadCallers()
+    options = scratchpad.attach(ClaudeAgentOptions(), "S1", callers=table)
+    (hook,) = hooks_mod.tree_matcher(lambda: {}, _Wake(), pad_callers=table).hooks
+    theirs = scratchpad.helper_key("S1", helper)
+    store.put("S1", ["the main's"])
+    store.put(theirs, ["a", "b"])
+
+    async def _run(tid: str, by: str | None, script: str) -> tuple[str, bool]:
+        data = {"hook_event_name": "PreToolUse", "tool_name": scratchpad.GRANT,
+                "tool_input": {"op": "run"}, "tool_use_id": tid}
+        if by is not None:
+            data["agent_id"] = by
+        with _reading_finance_main():
+            assert await hook(data, tid, {}) == {}
+        reply = await _rpc(options, "tools/call", {
+            "name": "scratchpad", "arguments": {"op": "run", "text": script},
+            "_meta": {"claudecode/toolUseId": tid}})
+        result = reply["result"]
+        return result["content"][0]["text"], result.get("isError", False)
+
+    held = _scripted(spawner, stdout=FRAME, hang=True)
+    running = asyncio.ensure_future(_run("t1", helper, "pass"))
+    await asyncio.sleep(0.01)
+    assert pad_run._state.in_flight == {theirs}
+    # the main's own run is not held up by its helper's
+    reply, error = await _run("t2", None, "pad[''] = pad[''].upper()")
+    assert error is False, reply
+    assert store.lines("S1") == ["THE MAIN'S"] and store.lines(theirs) == ["a", "b"]
+    held.kill()
+    await running
+    # and the helper's script changes the helper's pad alone
+    reply, error = await _run("t3", helper, "pad[''] = pad[''] + 'c\\n'; print(len(pad['']))")
+    assert error is False, reply
+    assert store.lines(theirs) == ["a", "b", "c"] and store.lines("S1") == ["THE MAIN'S"]

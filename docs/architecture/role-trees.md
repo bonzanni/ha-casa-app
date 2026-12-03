@@ -75,8 +75,8 @@ roles it cannot write to, and only when it holds the tool. All of it is the main
 prompt surface (INV-TURN-012, [`turn-loop.md`](turn-loop.md)). A helper gets the role's own
 prompt (`tools.role_prompt`: no memory view, no chat), then `role_tree.WORKER_RULES`: that
 prompt's scope and rules bind it; never talk to the person; end with what it needs; report
-answer, checks, gaps and what it showed him; and the memory reads it can call
-(`role_tree.worker_callable_tools`).
+answer, checks, gaps and what it showed him; and the memory reads it can call and, where
+its session has one, its own pad (`role_tree.worker_callable_tools`).
 
 **One reader follows a main's stream for the client's whole life.** A main has turns the SDK
 starts by itself — a colleague's message arrives, a helper finishes — so its client
@@ -204,13 +204,14 @@ Enforced by `role_tree.recipient_refusal`, which `hooks.tree_matcher` applies to
 own session, so it reaches nobody else. What it does not cover: what the message says, and
 whether the colleague answers.
 
-**INV-TREE-002**: A call a main's helper makes to a tool of Casa's own in-process servers (`mcp__casa-…`) other than the three memory reads is refused; a helper keeps every other tool.
+**INV-TREE-002**: A call a main's helper makes to a tool of Casa's own in-process servers (`mcp__casa-…`) other than the three memory reads and the scratchpad is refused; a helper keeps every other tool.
 
 Enforced by `role_tree.worker_call_refusal` in the tree hook, for a call carrying `agent_id`.
-Everything of Casa's that talks to the person or changes Casa's state is the main's. What it
-does not cover: a helper's plugin calls and built-ins, which every other gate still judges
-under the helper's own record (INV-TREE-003); and the memory reads, whose handlers read the
-running turn's record, not the helper's.
+What talks to the person or changes Casa's state is the main's, other than a helper's own
+scratchpad, whose caller the hook records (INV-PAD-001, [`scratchpad.md`](scratchpad.md)).
+What it does not cover: a helper's plugin calls and built-ins, which every other gate judges
+under the helper's record (INV-TREE-003); and the memory reads, whose handlers read the
+running turn's record.
 
 **INV-TREE-003**: A role's main session is started only when every hook callback of its options is wrapped so that a call carrying a helper's `agent_id` runs under that helper's own record.
 

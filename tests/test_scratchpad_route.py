@@ -156,6 +156,144 @@ async def test_no_field_names_a_pad(pads):  # noqa: F811
     assert pads.lines("S1") == ["## page", "mine", "## S2", "still mine"]
 
 
+# --- a main's client: the caller's pad -------------------------------------------------------
+
+W1 = "a3f09c2d18e47b560"
+W2 = "a7b21e0c9d4f38a16"
+PAGE = {"op": "write", "section": "page"}
+
+
+def _main_attached(key: str, client: str) -> ClaudeAgentOptions:
+    """A client built as a specialist's main is: the broker's env, then the pad with the table
+    its tree hook writes."""
+    return attach(ClaudeAgentOptions(env=rb.broker_env(client, main=True)), key,
+                  callers=scratchpad.PadCallers())
+
+
+def _opened(client: str, tu: str, by: str | None = None, *, main: bool = True) -> None:
+    """The record the admission hook makes of a plugin call: the session's own, or (*by*)
+    one of its helpers'. A main's record carries no expiry."""
+    operator_calls.CALLS.open(
+        client_id=client, tool_use_id=tu, tool_name="mcp__plugin_browser_api__run_read",
+        role="browser", plugin="browser",
+        identity=GrantIdentity(operator_id=100, bot_id=111, chat_id=42, enforcement_role="browser",
+                               artifact_id="1" * 64),
+        origin=dict(ORIGIN), agent_id=by, capped=not main)
+
+
+async def test_a_request_that_names_its_call_reaches_that_callers_pad(pads):  # noqa: F811
+    _main_attached("S1", "c1")
+    _opened("c1", "t-main")
+    _opened("c1", "t-one", W1)
+    _opened("c1", "t-two", W2)
+    for tu, text in (("t-one", "one's"), ("t-main", "the main's"), ("t-two", "two's")):
+        assert await _post({"client": "c1", "tool_use_id": tu, **PAGE, "text": text}) == {
+            "lines": 1, "bytes": len(text)}
+    assert pads.lines("S1") == ["## page", "the main's"]
+    assert pads.lines(scratchpad.helper_key("S1", W1)) == ["## page", "one's"]
+    assert pads.lines(scratchpad.helper_key("S1", W2)) == ["## page", "two's"]
+    read = {"client": "c1", "op": "read", "section": "page"}
+    assert (await _post({**read, "tool_use_id": "t-one"}))["text"] == "one's"
+    assert (await _post({**read, "tool_use_id": "t-main"}))["text"] == "the main's"
+    # nothing in the body but the call's own id says whose pad: a field naming a helper is
+    # not read, on a named request or an unnamed one
+    for wrong in ("agent_id", "helper", "caller", "casa_caller"):
+        reply = await _post({**read, "tool_use_id": "t-main", wrong: W2})
+        assert reply["text"] == "the main's"
+    operator_calls.CALLS.close_agent("c1", W1)
+    operator_calls.CALLS.close_agent("c1", W2)
+    assert (await _post({**read, "agent_id": W2}))["text"] == "the main's"
+
+
+async def test_a_helpers_first_read_through_the_route_finds_no_pad_of_another(pads):  # noqa: F811
+    _main_attached("S1", "c1")
+    pads.put("S1", ["## page", "the main's"])
+    pads.put(scratchpad.helper_key("S1", W2), ["## page", "two's"])
+    _opened("c1", "t-one", W1)
+    reply = await _post({"client": "c1", "tool_use_id": "t-one", "op": "read", "section": "page"})
+    assert _refused(reply, "no_pad")
+
+
+@pytest.mark.parametrize("unnamed", [{}, {"tool_use_id": None}], ids=["absent", "null"])
+async def test_an_unnamed_request_reaches_the_mains_pad_or_none(pads, unnamed):  # noqa: F811
+    _main_attached("S1", "c1")
+    body = {"client": "c1", **PAGE, "text": "row", **unnamed}
+    # the main's call is the only one in flight: served, from the main's pad, as it always was
+    _opened("c1", "t-main")
+    assert await _post(body) == {"lines": 1, "bytes": 3}
+    assert pads.keys() == ["S1"]
+    # a helper's call beside it: the existing answer for two
+    _opened("c1", "t-one", W1)
+    assert _refused(await _post({**body, "text": "late"}), "ambiguous_call")
+    # only a helper's call in flight: an unnamed request reaches no pad at all
+    operator_calls.CALLS.close("c1", "t-main")
+    reply = await _post({**body, "text": "late"})
+    assert _refused(reply, "ambiguous_call") and "tool_use_id" in reply["message"]
+    assert _refused(await _post({"client": "c1", "op": "read", "section": "page", **unnamed}),
+                    "ambiguous_call")
+    assert pads.keys() == ["S1"] and pads.lines("S1") == ["## page", "row"]
+
+
+async def test_a_call_id_a_main_saw_twice_is_refused_for_named_requests(pads):  # noqa: F811
+    _main_attached("S1", "c1")
+    _main_attached("S2", "c2")
+    write = {"client": "c1", **PAGE, "text": "row"}
+    _opened("c1", "tu", W1)
+    assert await _post({**write, "tool_use_id": "tu"}) == {"lines": 1, "bytes": 3}
+    operator_calls.CALLS.close("c1", "tu")
+    # the id comes back for another helper's call: the first call's late request could not be
+    # told from the second's own, so neither is served by that name
+    _opened("c1", "tu", W2)
+    assert operator_calls.CALLS.reused("c1", "tu") is True
+    reply = await _post({**write, "tool_use_id": "tu", "text": "late"})
+    assert _refused(reply, "ambiguous_call")
+    assert _refused(await _post({"client": "c1", "tool_use_id": "tu", "op": "read",
+                                 "section": "page"}), "ambiguous_call")
+    assert pads.keys() == [scratchpad.helper_key("S1", W1)]
+    # for the rest of that client's life, whoever opens it next
+    operator_calls.CALLS.close("c1", "tu")
+    _opened("c1", "tu")
+    assert _refused(await _post({**write, "tool_use_id": "tu"}), "ambiguous_call")
+    # the main's lone call is still served unnamed, as it always was
+    assert await _post(write) == {"lines": 1, "bytes": 3}
+    assert pads.lines("S1") == ["## page", "row"]
+    # another id of the client, and the same id on another client, are untouched
+    _opened("c1", "other", W2)
+    assert await _post({**write, "tool_use_id": "other"}) == {"lines": 1, "bytes": 3}
+    _opened("c2", "tu", W1)
+    assert operator_calls.CALLS.reused("c2", "tu") is False
+    assert await _post({**write, "client": "c2", "tool_use_id": "tu"}) == {"lines": 1, "bytes": 3}
+    # what a client saw is forgotten with the client
+    operator_calls.CALLS.close_client("c1")
+    assert operator_calls.CALLS.reused("c1", "tu") is False
+    assert operator_calls.CALLS._seen.get("c1") is None
+
+
+async def test_an_id_reopened_while_its_first_call_is_open_is_refused_too(pads):  # noqa: F811
+    _main_attached("S1", "c1")
+    _opened("c1", "tu", W1)
+    _opened("c1", "tu", W2)
+    reply = await _post({"client": "c1", "tool_use_id": "tu", **PAGE, "text": "row"})
+    assert _refused(reply, "ambiguous_call") and pads.keys() == []
+
+
+async def test_a_delegated_clients_route_is_as_it_was(pads):  # noqa: F811
+    """A client attached with no table: the pad is the client's own whatever the record says,
+    an unnamed request is served its only call, and an id seen twice is served."""
+    _attached("S1", "c1")
+    assert pads.serves_helpers("c1") is False
+    write = {"client": "c1", **PAGE, "text": "row"}
+    _opened("c1", "tu", W1, main=False)
+    assert await _post({**write, "tool_use_id": "tu"}) == {"lines": 1, "bytes": 3}
+    assert await _post(write) == {"lines": 1, "bytes": 3}
+    operator_calls.CALLS.close("c1", "tu")
+    _opened("c1", "tu", main=False)
+    assert await _post({**write, "tool_use_id": "tu", "text": "again"}) == {
+        "lines": 1, "bytes": 5}
+    assert pads.keys() == ["S1"] and pads.lines("S1") == ["## page", "again"]
+    assert operator_calls.CALLS._seen == {}
+
+
 # --- what it reads and writes ---------------------------------------------------------------
 
 
