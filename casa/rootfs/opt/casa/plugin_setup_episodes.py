@@ -284,7 +284,11 @@ def configure(*, dispatch, notify_operator, resolve_registry_entry,
 #      `report_dispatch_outcome` on the arm that consumed a `dispatched` row
 #      and removed from a row the same report returns to `pending`/`failed`;
 #      read only by the status tool — never by settlement, the evidence watch
-#      or `dispatch_still_owed`, which key on `settled_by`)}
+#      or `dispatch_still_owed`, which key on `settled_by`),
+#    "held_for" (#1746: "link" while a `pending` row is held only because
+#      its courier cannot delegate to the specialist yet; `_update_episode`
+#      drops it from every update that does not pass it again, and a row
+#      without it is not held for the link)}
 # There is at most ONE row per plugin — its CURRENT artifact's obligation.
 # ---------------------------------------------------------------------------
 
@@ -726,7 +730,9 @@ def health_issues() -> list[dict]:
     :data:`_HEALTH_DECAY_S`; ``pending`` never decays (actionable until
     dispatched — including an obligation still HOLDING for a consent verdict,
     which is precisely the state an operator needs to see when no DM was
-    reachable to prompt them)."""
+    reachable to prompt them). A ``pending`` row held only for its courier's
+    link to the specialist (``held_for == "link"``) is reported as
+    ``setup_episode_awaiting_link``."""
     out = []
     cutoff = _now() - _HEALTH_DECAY_S
     read = read_episodes()
@@ -735,6 +741,8 @@ def health_issues() -> list[dict]:
         if st == "pending" or (
                 st in ("failed", "stale", "refused")
                 and _stamp(e.get("updated_ts")) >= cutoff):
+            if st == "pending" and e.get("held_for") == "link":
+                st = "awaiting_link"
             out.append({
                 "kind": f"setup_episode_{st}",
                 "plugin": e.get("plugin"),
@@ -1638,6 +1646,7 @@ def _update_episode(episode_id: str, **fields) -> None:
     data = _load()
     for e in data["episodes"]:
         if e.get("id") == episode_id:
+            e.pop("held_for", None)     # stands only while each update says so
             e.update(fields, updated_ts=_now())
             break
     _save(data)
@@ -1868,7 +1877,7 @@ async def _run_episode(ep: dict) -> bool:
                              ep["id"])
             courier_ok = False
         if not courier_ok:
-            _update_episode(ep["id"], last_error=(
+            _update_episode(ep["id"], held_for="link", last_error=(
                 f"waiting for the {role} to be able to delegate to "
                 f"'{exec_role}'"))
             return
@@ -2071,6 +2080,7 @@ def report_dispatch_outcome(episode_id: str, *, tools_used_ok: set,
         # #1183: a row this report reopens or fails carries no consuming
         # mark from an earlier report on the same id.
         row.pop("dispatch_outcome", None)
+        row.pop("held_for", None)
         retries = int(row.get("execution_retries") or 0) + 1
         plugin = row.get("plugin")
         # What the turn could not do, in the words of the turn that was sent:

@@ -703,6 +703,39 @@ async def test_courier_gate_holds_until_the_assistant_declares_the_specialist(
 
 
 @pytest.mark.asyncio
+async def test_a_courier_hold_is_reported_as_waiting_for_the_link(
+        wired, monkeypatch):
+    # #1746: a row held only because the courier cannot delegate yet carries
+    # that as a structured fact, and health reports it under its own kind;
+    # any later update of the row that is not this hold drops the fact.
+    wired["entry"]["targets"] = ["specialist:finance"]
+    declared = {"v": False}
+    monkeypatch.setattr(pse, "_courier_ready",
+                        lambda courier, specialist: declared["v"])
+    _prompt()
+    await _decide()
+    await _drain_pending(wired)
+    ep = pse.episodes()[0]
+    assert ep["status"] == "pending" and ep.get("held_for") == "link"
+    assert [(r["kind"], r["detail"]) for r in pse.health_issues()] == [
+        ("setup_episode_awaiting_link",
+         "waiting for the assistant to be able to delegate to 'finance'")]
+    # The link is made, but another gate holds the row now: an ordinary
+    # pending row, announced as one.
+    declared["v"] = True
+    monkeypatch.setattr(pse, "_secrets_ready", lambda plugin: False)
+    await _drain_pending(wired)
+    ep = pse.episodes()[0]
+    assert ep["status"] == "pending" and "held_for" not in ep
+    assert [r["kind"] for r in pse.health_issues()] == ["setup_episode_pending"]
+    monkeypatch.setattr(pse, "_secrets_ready", lambda plugin: True)
+    await _drain_pending(wired)
+    ep = pse.episodes()[0]
+    assert ep["status"] == "dispatched" and "held_for" not in ep
+    assert pse.health_issues() == []
+
+
+@pytest.mark.asyncio
 async def test_courier_gate_fails_closed(wired, monkeypatch):
     wired["entry"]["targets"] = ["specialist:finance"]
 

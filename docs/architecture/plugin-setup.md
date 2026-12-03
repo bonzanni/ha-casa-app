@@ -71,7 +71,8 @@ resident. Before this hold, a setup obligation released earlier in the install w
 into that window, the ACL refused the courier's delegation, and each refusal spent one of
 the bounded execution retries INV-PLUG-024 grants — so the whole budget could be gone
 before the reload that would have let it succeed. Holding means nothing is spent until the
-courier can succeed. The row stays visible in plugin health while it waits. If the
+courier can succeed. The row stays in the plugin-health report while it waits, as a step
+awaiting that link, which Casa does not announce ([`plugin-health.md`](plugin-health.md)). If the
 assistant is never given the delegate, it waits indefinitely, which is accurate: no courier
 turn could run the setup in that state.
 

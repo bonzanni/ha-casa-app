@@ -328,6 +328,9 @@ _REASON_PHRASES = {
     # #1053: a declared system requirement whose program is not installed.
     "system_requirement_missing": "is missing a program it needs",
     "setup_episode_pending": "has a setup step still to finish",
+    # #1746: the detail says what it waits for (the courier's link to the
+    # specialist), so the phrase does not.
+    "setup_episode_awaiting_link": "has a setup step still to run",
     "setup_episode_failed": "could not finish setting up",
     # a stored-call turn's processes could not be confirmed ended: the agent
     # that ran it is out of service until a restart
@@ -389,6 +392,7 @@ _REASON_FALLBACK = "is not working"
 _INSTALL_PHASE_CODES = frozenset({
     "setup_env_unprovisioned",
     "setup_episode_pending",
+    "setup_episode_awaiting_link",
     "not_loaded",
     "target_pending",
 })
@@ -407,6 +411,15 @@ def held_while_installing(code: "str | None") -> bool:
     which reason a row carries (``is_install_phase``); only its announcement
     waits, and the pass at the run's end names it if it still stands."""
     return is_install_phase(code) or code == "env_unresolved"
+
+
+def announced(code: "str | None") -> bool:
+    """False for a row Casa never announces by itself (neither the DM nor the
+    in-band notice): a setup step waiting only for the assistant to be able
+    to ask its specialist, which the operator's linking decision resolves and
+    the assistant's own message asks about (#1746). ``plugin_status`` and the
+    report still show it."""
+    return code != "setup_episode_awaiting_link"
 
 
 def describe_issue(d: dict) -> str:
@@ -540,9 +553,10 @@ def render_notice(role: str, path: Path = HEALTH_PATH) -> str | None:
 
     The converse does not hold, and assuming it is the way to misread this
     function: an unrecorded row does not necessarily appear here. This selects
-    blocking ``issues`` addressed to THIS role or to no target, and names at
-    most :data:`_NOTICE_LIMIT` of them. A warning, an issue addressed to an
-    ``executor:*``, and anything past that limit are therefore not named here
+    blocking ``issues`` addressed to THIS role or to no target that Casa
+    announces (:func:`announced`), and names at most :data:`_NOTICE_LIMIT` of
+    them. A warning, an issue addressed to an ``executor:*``, a row Casa never
+    announces, and anything past that limit are therefore not named here
     under any condition — they stay unrecorded, so a later notification can
     name them, and ``plugin_status`` reports the whole standing set unfiltered
     at any time.
@@ -556,7 +570,8 @@ def render_notice(role: str, path: Path = HEALTH_PATH) -> str | None:
     ok_targets = {f"resident:{role}", f"specialist:{role}", None}
     return render_line([d for d in report.get("issues", [])
                         if d.get("target") in ok_targets
-                        and d.get("fingerprint") not in notified])
+                        and d.get("fingerprint") not in notified
+                        and announced(d.get("reason_code"))])
 
 
 def forget_notice(role: str, text: str) -> None:

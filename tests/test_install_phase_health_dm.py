@@ -91,7 +91,7 @@ async def _drain():
 @pytest.mark.parametrize("code", [
     "trigger_pending_ack", "callback_pending_ack", "event_pending_ack",
     "setup_env_unprovisioned", "setup_episode_pending", "not_loaded",
-    "target_pending"])
+    "target_pending", "setup_episode_awaiting_link"])
 async def test_install_phase_codes(code):
     assert plugin_health.is_install_phase(code)
 
@@ -423,3 +423,68 @@ async def test_a_setting_wired_before_the_install_ends_is_never_said(wired):
     lease.release()
     await _drain()
     assert wired.cm.channel.sent == []
+
+
+# ------------------ #1746: a setup step that waits only for the link
+
+
+def _notified(path):
+    return plugin_health.load_report(path)["notified_fingerprints"]
+
+
+async def test_a_setup_step_waiting_for_the_link_is_never_announced(wired):
+    # The assistant's closing message asks whether to link the specialist;
+    # neither the DM nor the in-band notice says it first, and the row is
+    # not marked, so a later state of it is new.
+    lease = await _install_run()
+    _recorded("mtg.mtg")
+    plugin_health.write_report(issues=[
+        _issue("mtg.mtg", "setup_episode_awaiting_link")], warnings=[],
+        path=wired.path)
+    await casa_core.notify_plugin_health(wired.cm, path=str(wired.path))
+    lease.release()
+    await _drain()
+    assert wired.cm.channel.sent == []
+    assert _notified(wired.path) == []
+    assert plugin_health.render_notice("assistant", wired.path) is None
+    # Still standing for whoever asks: plugin_status renders every row.
+    assert plugin_health.describe_issue(
+        plugin_health.load_report(wired.path)["issues"][0]).startswith(
+        "mtg.mtg has a setup step still to run")
+
+
+async def test_beside_an_ordinary_row_only_the_ordinary_one_is_said(wired):
+    lease = await _install_run()
+    _recorded("mtg.mtg")
+    plugin_health.write_report(issues=[
+        _issue("mtg.mtg", "setup_episode_awaiting_link"),
+        _issue("mtg.mtg", "env_unresolved")], warnings=[], path=wired.path)
+    await casa_core.notify_plugin_health(wired.cm, path=str(wired.path))
+    assert wired.cm.channel.sent == []
+    lease.release()
+    await _drain()
+    assert len(wired.cm.channel.sent) == 1
+    msg = wired.cm.channel.sent[0]
+    assert "mtg.mtg is missing a setting it needs" in msg
+    assert "setup step" not in msg
+    report = plugin_health.load_report(wired.path)
+    env_fp = next(d["fingerprint"] for d in report["issues"]
+                  if d["reason_code"] == "env_unresolved")
+    assert _notified(wired.path) == [env_fp]
+
+
+@pytest.mark.parametrize("later, said", [
+    ("setup_episode_pending", "mtg.mtg has a setup step still to finish"),
+    ("setup_episode_failed", "mtg.mtg could not finish setting up")])
+async def test_a_step_that_stops_waiting_for_the_link_is_announced(
+        wired, later, said):
+    plugin_health.write_report(issues=[
+        _issue("mtg.mtg", "setup_episode_awaiting_link")], warnings=[],
+        path=wired.path)
+    await casa_core.notify_plugin_health(wired.cm, path=str(wired.path))
+    assert wired.cm.channel.sent == []
+    plugin_health.write_report(issues=[_issue("mtg.mtg", later)], warnings=[],
+                               path=wired.path)
+    await casa_core.notify_plugin_health(wired.cm, path=str(wired.path))
+    assert len(wired.cm.channel.sent) == 1
+    assert said in wired.cm.channel.sent[0]

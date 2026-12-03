@@ -160,6 +160,14 @@ record is in-process, so after a restart nothing is deferred (a spare DM, never 
 the in-band notice and the status tool are unaffected. The ending pass is an ordinary one, so
 it names five rows and counts the rest like any other.
 
+**A setup step waiting only for its specialist's link is never announced.** A specialist's
+setup step is a turn in which the assistant asks that specialist, held while she cannot ask
+it yet; the episode records the hold (`held_for: "link"`) and health reports it as
+`setup_episode_awaiting_link`. Her own message after the install asks the operator whether
+to make that link, so neither the DM nor the in-band notice names the row, and nothing marks
+it (`plugin_health.py::announced`); the status tool lists it. Pending for any other reason,
+or failed, it is a new row and is announced as one.
+
 Two consequences are deliberate. A `target=None` row is operator-global — one DM naming it
 records it for every role. And a changed `detail` on an unchanged fingerprint no longer
 re-shows in-band; the DM never re-announced it either, so this closes an undesigned channel
