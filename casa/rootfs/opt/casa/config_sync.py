@@ -24,7 +24,7 @@ from typing import Callable
 import yaml
 
 import trigger_write_lock
-from atomic_io import atomic_write_text
+from atomic_io import atomic_copy, atomic_write_text
 from config import _ENV_RE, text_has_lone_placeholder
 
 logger = logging.getLogger("config_sync")
@@ -760,7 +760,7 @@ def _bytes_equal(a: Path, b: Path) -> bool:
 def _copy(src_root: Path, rel: str, dst_root: Path) -> None:
     dst = Path(dst_root) / rel
     dst.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(Path(src_root) / rel, dst)
+    atomic_copy(Path(src_root) / rel, dst)
 
 
 def _delete(root: Path, rel: str) -> None:
@@ -914,16 +914,17 @@ def _post_sync_validate_and_heal(
                 report.merge_refused.append(
                     {"path": rel, "reason": "revert unprepared: not preserved"})
                 continue
-            # Recorded BEFORE the copy: `shutil.copy2` writes the content
-            # and then the metadata, so a failure can leave the file already
-            # overwritten. Accounting it only on success meant a destructive
-            # overwrite could go unreported and unnotified.
+            # Recorded BEFORE the copy, the order that cannot leave an
+            # overwrite unreported. `_copy` replaces the file whole through a
+            # temporary file, so a failed copy leaves the merged file as it
+            # was; the `revert failed` entry below then stands beside the
+            # record and says the revert did not happen.
             _record_revert(rel, report)
             reverted.append(rel)
             try:
                 _copy(defaults_dir, rel, config_dir)
             except OSError as exc:
-                # The file may or may not have been replaced. Hold its baseline
+                # The file was not replaced. Hold its baseline
                 # so the next boot re-derives the whole decision instead of
                 # concluding there is nothing to do — otherwise a transient
                 # filesystem error becomes a permanent boot failure.
@@ -1711,7 +1712,7 @@ def run(*, defaults_dir, config_dir, baseline_dir, report_path,
             logger.info("config_sync: kept the earlier report, whose notice "
                         "is not sent yet; this pass has nothing to tell")
         else:
-            Path(report_path).write_text(report.to_json(), encoding="utf-8")
+            atomic_write_text(report_path, report.to_json())
         logger.info(
             "config_sync: updated=%d deleted=%d conflicts=%d schema_forced=%d "
             "casabak=%d merged=%d entries_dropped=%d post_sync_healed=%d "

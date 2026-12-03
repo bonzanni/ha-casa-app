@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
 import tempfile
 from pathlib import Path
 from typing import Any, Callable
@@ -109,6 +110,38 @@ def atomic_write_text(
     except BaseException:
         # Any failure before the replace leaves the original intact; drop
         # the orphaned temp file so a crashed write can't litter the dir.
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    fsync_directory(directory)
+
+
+def atomic_copy(
+    src: str | os.PathLike[str],
+    dst: str | os.PathLike[str],
+    *,
+    prefix: str = ".",
+) -> None:
+    """Atomically replace *dst* with a copy of *src*.
+
+    What :func:`shutil.copy2` gives — the bytes, then the permission bits and
+    timestamps of *src* — but staged in a sidecar temp file beside *dst* and
+    ``os.replace``d over it, so a failed copy leaves *dst* as it was instead
+    of truncated. The sidecar is named as in :func:`atomic_write_text`.
+    """
+    target = os.fspath(dst)
+    directory = os.path.dirname(target) or "."
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=prefix, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as out, open(src, "rb") as inp:
+            shutil.copyfileobj(inp, out)
+            out.flush()
+            shutil.copystat(src, tmp)
+            os.fsync(out.fileno())
+        os.replace(tmp, target)
+    except BaseException:
         try:
             os.unlink(tmp)
         except OSError:

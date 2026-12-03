@@ -286,6 +286,12 @@ writer logs the transition rather than performing it silently.
 pre-reconciliation commit where the repository is usable, and a backup copy otherwise — so an
 overwritten local edit is recoverable.
 
+**Writing a file fails.** A file the reconciler installs from the image, like a file a
+merge rewrites, is written to a temporary file beside it that then replaces it, so a failed
+write leaves the file's previous contents rather than a partial file, and the temporary file
+is removed. A temporary file left behind by a crash mid-write is not recognised as one: the
+next pass adopts it like any file the image does not know.
+
 **The notice cannot be sent.** Telegram absent, not ready, or refusing the send: the report
 stays unmarked and the notice owed (INV-CFG-022); a failure inside the notifier is logged
 and never fails the reload.
