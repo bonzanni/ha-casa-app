@@ -2444,14 +2444,18 @@ register_handler("agents", reload_agents)
 async def reload_config_sync(runtime: Any, *, role: str | None = None) -> list[str]:
     """Re-run the default-sync reconciler live (same entry as boot), then
     cascade agents + policies reloads so synced files take effect without a
-    container restart. Spec: 2026-06-08-config-sync-reconciler-design.md §3.1.
+    container restart, then send the person the pass's notice as a start
+    does (``casa_core.notify_config_sync``).
+    Spec: 2026-06-08-config-sync-reconciler-design.md §3.1.
     """
     import config_sync
 
     config_dir = runtime.config_dir
     defaults_dir = getattr(runtime, "defaults_dir", "/opt/casa/defaults")
     data_dir = getattr(runtime, "data_dir", "/data")
-    image_version = getattr(runtime, "image_version", "unknown")
+    image_version = (getattr(runtime, "image_version", None)
+                     or os.environ.get("CASA_VERSION", "unknown"))
+    report_path = os.path.join(data_dir, "config-sync-report.json")
 
     actions: list[str] = []
     # #620 (path 12): a pass that changes a known resident's triggers.yaml must
@@ -2469,7 +2473,7 @@ async def reload_config_sync(runtime: Any, *, role: str | None = None) -> list[s
         defaults_dir=defaults_dir,
         config_dir=config_dir,
         baseline_dir=os.path.join(data_dir, "config-baseline"),
-        report_path=os.path.join(data_dir, "config-sync-report.json"),
+        report_path=report_path,
         image_version=image_version,
     )
     actions.append(f"reconcile_rc={rc}")
@@ -2517,6 +2521,15 @@ async def reload_config_sync(runtime: Any, *, role: str | None = None) -> list[s
             logger.warning("config_sync cascade: triggers:%s failed: %s", r, exc)
             actions.append(f"triggers:{r}:error:{kind}")
             _note_failure(None, actions[-1])
+
+    # Tell the person what the pass overwrote or merged, as a start does; a
+    # notice Telegram cannot take yet stays owed in the report.
+    try:
+        import casa_core
+        await casa_core.notify_config_sync(
+            getattr(runtime, "channel_manager", None), report_path=report_path)
+    except Exception:  # noqa: BLE001 — a failed notice never fails the reload
+        logger.warning("config_sync reload: notice failed", exc_info=True)
 
     return actions
 

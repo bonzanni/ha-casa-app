@@ -665,6 +665,68 @@ class SyncReport:
         return json.dumps(asdict(self), indent=2, sort_keys=True) + "\n"
 
 
+def notice_text(report: dict) -> str | None:
+    """The heads-up a report owes the person, or None when it owes none.
+    Ignores ``notified``: whether the text was sent is the caller's question."""
+    # Entry-level reconcile has two more ways to lose local content — an
+    # entry displaced/overridden by the merge, and an entry dropped for
+    # failing the schema. Both must reach the operator; a merge that only ADDS
+    # the image's entries must not, or the ordinary case alerts every update.
+    destructive_merges = [
+        m["path"] for m in report.get("merged", [])
+        if m.get("displaced_local") or m.get("conflicted")
+        or m.get("reinserted") or m.get("top_level_changed")
+    ]
+    over = bool(
+        report.get("conflicts") or report.get("schema_forced")
+        or report.get("casabak") or report.get("entries_dropped")
+        or destructive_merges
+    )
+    # A runtime.yaml whose name lists were merged: one line naming what the
+    # release added and removed. A merge that applied no list change is
+    # silent; a reverted one is in the overwrite list instead.
+    ver = report.get("image_version", "the latest update")
+    list_lines = []
+    for m in report.get("merged", []):
+        changes = "; ".join(
+            f"{verb} {', '.join(m[verb])}" for verb in ("added", "removed")
+            if m.get(verb))
+        if not changes or m.get("reverted"):
+            continue
+        kept = ("Your tool and server lists were kept; other settings were "
+                "replaced." if m.get("top_level_changed")
+                else "Your own changes were kept.")
+        list_lines.append(f"{ver} changed {m['path']}: {changes}. {kept}")
+    if not over and not list_lines:
+        return None
+
+    paths = list(dict.fromkeys(
+        [c["path"] for c in report.get("conflicts", [])]
+        + [c["path"] for c in report.get("schema_forced", [])]
+        + [d["path"] for d in report.get("entries_dropped", [])]
+        + destructive_merges
+        + list(report.get("casabak", []))
+    ))
+    listed = ", ".join(paths[:8]) + ("…" if len(paths) > 8 else "")
+    content = (
+        f"Heads up: applying {ver} overwrote {len(paths)} of your config "
+        f"customization(s) so casa would keep booting: {listed}. "
+        "Say 'reconcile config' and I'll show what changed (via git history) "
+        "and carry any of it back."
+    )
+    return "\n".join(([content] if over else []) + list_lines)
+
+
+def _notice_owed(report_path) -> bool:
+    """Whether the report at *report_path* owes a notice not sent yet."""
+    try:
+        old = json.loads(Path(report_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return (isinstance(old, dict) and not old.get("notified")
+            and notice_text(old) is not None)
+
+
 def _list_tree_files(root: Path) -> set[str]:
     """Relative posix paths of regular files under SYNC_TREES of *root*.
 
@@ -1643,7 +1705,13 @@ def run(*, defaults_dir, config_dir, baseline_dir, report_path,
             validate_text=validate_text,
         )
         Path(report_path).parent.mkdir(parents=True, exist_ok=True)
-        Path(report_path).write_text(report.to_json(), encoding="utf-8")
+        # A report whose notice was not sent yet stays until a pass has
+        # something of its own to tell.
+        if notice_text(asdict(report)) is None and _notice_owed(report_path):
+            logger.info("config_sync: kept the earlier report, whose notice "
+                        "is not sent yet; this pass has nothing to tell")
+        else:
+            Path(report_path).write_text(report.to_json(), encoding="utf-8")
         logger.info(
             "config_sync: updated=%d deleted=%d conflicts=%d schema_forced=%d "
             "casabak=%d merged=%d entries_dropped=%d post_sync_healed=%d "

@@ -58,8 +58,8 @@ the release changed it, and then the release's version is taken, replacing a loc
 to it. A merge that writes loses the file's comments and formatting; a release that
 changed only a comment leaves the bytes alone. A file the merge cannot handle (a
 placeholder written as text, a list that is not a list of strings, a result that fails
-the schema) takes whole-file resolution. At start the operator is told which names a
-release added and removed. To keep a tool off across releases, deny it: the merge keeps a
+the schema) takes whole-file resolution. After a pass, at start or by a live reload, the
+operator is told which names the merge added to or removed from their file. To keep a tool off across releases, deny it: the merge keeps a
 name the person put in `tools.disallowed`, and the session options Casa builds from the
 file carry every name in that list, except that a role's main session is never denied
 `Agent`, `Task` or `SendMessage`.
@@ -229,6 +229,19 @@ What it does not cover:
 - A rename is one name removed and another added: a tool removed locally returns under
   its new name, and a deny of the old name does not cover the new one.
 
+**INV-CFG-022**: A reconciliation pass that overwrote a customised file or part of one, or merged a release's list change into one, is told to the person once Telegram takes it, whether the pass ran at start or by a live reload; a later pass with nothing to tell does not replace a report whose notice is still owed.
+
+Enforced by one notifier, called at start once Telegram is up and by the `config_sync`
+reload after its cascades, which marks the report only after a send Telegram did not
+refuse; and by the reconciler keeping an unmarked report that owes a notice when its own
+pass has nothing to tell.
+
+What it does not cover: a pass that has something of its own to tell replaces an owed
+notice (a replaced file's earlier contents stay in the pre-sync commit when one was taken, or else in a `.casabak`, which a later write to the same sidecar replaces). A kept
+report keeps its earlier pass's other fields, its post-sync errors included; the current
+pass is only in the log. Nothing retries an owed notice between a start and a live
+reload.
+
 **INV-CFG-009**: A `${VAR}` placeholder is resolved once its scalar is being built, so a variable's contents are never lexed as part of the document, and a quoted placeholder's value reaches its field unaltered.
 
 Enforced in the loader's own YAML constructor — the last point at which the scalar's style
@@ -273,6 +286,10 @@ writer logs the transition rather than performing it silently.
 pre-reconciliation commit where the repository is usable, and a backup copy otherwise — so an
 overwritten local edit is recoverable.
 
+**The notice cannot be sent.** Telegram absent, not ready, or refusing the send: the report
+stays unmarked and the notice owed (INV-CFG-022); a failure inside the notifier is logged
+and never fails the reload.
+
 ## Extension points
 
 **A new default tree** must be added to the reconciler's list *and* to the version-control
@@ -299,6 +316,7 @@ and any writer that emits a version literal has to move with it.
 
 **Source**
 - `casa/rootfs/opt/casa/config_sync.py::reconcile`
+- `casa/rootfs/opt/casa/config_sync.py::notice_text`
 - `casa/rootfs/opt/casa/config.py::_EnvSafeLoader`
 - `casa/rootfs/opt/casa/config.py::_construct_env_scalar`
 - `casa/rootfs/opt/casa/config.py::load_yaml_with_env`

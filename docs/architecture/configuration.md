@@ -31,8 +31,9 @@ is reconciled against image defaults at boot and can be reloaded in-process afte
 
 **Reload is scope-specific, and it is not a restart.** The registered scopes — triggers,
 agent, agents, policies, plugin_env, config_sync, and full (the set INV-CFG-001 pins) — each
-rebuild a defined slice: config_sync, for one, reruns reconciliation then cascades agents and
-policies. Nothing reloads the configurator, which ships with Casa
+rebuild a defined slice: config_sync, for one, reruns reconciliation, cascades agents and
+policies, then tells the operator what the pass overwrote or merged, as a start does
+(INV-CFG-022). Nothing reloads the configurator, which ships with Casa
 ([`configurator.md`](configurator.md)).
 There is no
 scope that rereads manifest options, reconstructs channels, or re-reads arbitrary files. If
