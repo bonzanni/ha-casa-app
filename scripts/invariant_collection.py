@@ -15,8 +15,6 @@ from __future__ import annotations
 import functools
 from pathlib import Path
 
-import yaml
-
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 SUITE_ROOTS = ("tests/", "casa_browser/tests/")
@@ -70,6 +68,11 @@ def bindings_under(prefix: str) -> list[str]:
     """Every `invariant_tests` reference whose file lies under `prefix`, in manifest order."""
     docs = REPO_ROOT / "docs"
     refs: list[str] = []
+    # Imported here: the collection hook loads this module in every pytest session,
+    # and one CI lane runs a single test file with only the test requirements
+    # installed, where PyYAML is absent. Only reading the manifests needs it.
+    import yaml
+
     for source in [docs / "manifest.yaml"] + sorted((docs / "manifest.d").glob("*.yaml")):
         for entry in yaml.safe_load(source.read_text()) or []:
             for tests in (entry.get("invariant_tests") or {}).values():
