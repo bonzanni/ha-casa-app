@@ -488,3 +488,58 @@ def test_post_sync_real_validator_ignores_stale_specialist_material_dir(
     report = _run_with_repo(
         tmp_path, lambda: validate_config_repo(str(live)))
     assert report.post_sync_errors == []
+
+
+_FAILING_COPY = r"""
+import resource, signal, sys
+from pathlib import Path
+signal.signal(signal.SIGXFSZ, signal.SIG_IGN)   # a write past the cap fails with EFBIG
+resource.setrlimit(resource.RLIMIT_FSIZE, (4096, 4096))
+import config_sync
+try:
+    config_sync._copy(Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3]))
+except OSError as exc:
+    print("OSError", exc.errno)
+else:
+    print("copied")
+"""
+
+
+def test_a_copy_that_fails_partway_leaves_the_live_file_as_it_was(
+        tmp_path: Path) -> None:
+    """The reconciler installs a shipped file over a live one. A write that
+    fails partway (here: the file-size limit, as a full disk would) must leave
+    the live file's previous bytes and no temporary file beside it; a copy that
+    succeeds gives the shipped bytes, mode and timestamps."""
+    import os
+    import subprocess
+    import sys
+
+    rel = "agents/butler/runtime.yaml"
+    shipped = ("# shipped\n" + "x" * 80 + "\n") * 800        # ~64 KiB
+    _write(tmp_path / "defaults", rel, shipped)
+    (tmp_path / "defaults" / rel).chmod(0o640)
+    previous = "# the operator's file\nmodel: opus\n"
+    _write(tmp_path / "live", rel, previous)
+    live = tmp_path / "live" / rel
+
+    out = subprocess.run(
+        [sys.executable, "-c", _FAILING_COPY, str(tmp_path / "defaults"), rel,
+         str(tmp_path / "live")],
+        env={**os.environ,
+             "PYTHONPATH": os.path.dirname(config_sync.__file__)},
+        capture_output=True, text=True, timeout=60)
+    assert out.stdout.split()[:1] == ["OSError"], out.stdout + out.stderr
+
+    assert live.read_text(encoding="utf-8") == previous, \
+        "a failed copy left the live file overwritten"
+    assert sorted(p.name for p in live.parent.iterdir()) == ["runtime.yaml"], \
+        "a failed copy left a temporary file beside the live one"
+
+    config_sync._copy(tmp_path / "defaults", rel, tmp_path / "live")
+    src_st = (tmp_path / "defaults" / rel).stat()
+    dst_st = live.stat()
+    assert live.read_text(encoding="utf-8") == shipped
+    assert dst_st.st_mode & 0o777 == 0o640
+    assert dst_st.st_mtime_ns == src_st.st_mtime_ns
+    assert sorted(p.name for p in live.parent.iterdir()) == ["runtime.yaml"]

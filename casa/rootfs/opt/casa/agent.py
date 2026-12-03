@@ -64,7 +64,8 @@ from claude_runtime import (
 )
 from config import AgentConfig, effort_for
 from role_tree import (
-    NOTE_MARK, MainIdentity, TreeBinding, TreeState, has_chat, main_name, note_message,
+    NO_HELPERS_NOTE, NOTE_MARK, MainIdentity, TreeBinding, TreeState, has_chat, main_name,
+    note_message,
 )
 from specialist_registry import CLOSING_MARKER, DelegationComplete
 from hooks import read_evidence_matchers, resolve_hooks
@@ -2771,9 +2772,14 @@ class Agent:
                         notes.append(earlier)
             if memory_note:
                 notes.append(memory_note)
-            prompt_text = (
-                compose_turn_preamble(datetime.now(resolve_tz()), notes) + user_text
-            )
+            turn_now = datetime.now(resolve_tz())
+            prompt_text = compose_turn_preamble(turn_now, notes) + user_text
+            # The per-turn path has no helper tools; a main's turn that ends
+            # up there is told so in its notes. Its system prompt stays the
+            # main's.
+            bypass_prompt_text = prompt_text if main is None else (
+                compose_turn_preamble(turn_now, [*notes, NO_HELPERS_NOTE])
+                + user_text)
 
             # The pool decides the resume sid internally (AR-3), but the
             # ProcessError fallback below needs to know whether the failed
@@ -2991,7 +2997,7 @@ class Agent:
                     await client.open()
                     async with client.lock:
                         sid = await client.run_turn_locked(
-                            prompt_text, origin=origin_snapshot,
+                            bypass_prompt_text, origin=origin_snapshot,
                             cid=cid_var.get(), on_message=on_message,
                         )
                 finally:
@@ -4112,6 +4118,14 @@ class Agent:
         # tier:role assignment into immutable artifact paths. Resolved
         # off-loop + cached per instance (see _get_plugin_resolution).
         resolution = await self._get_plugin_resolution()
+        # INV-PLUG-008 again at each build, on a copy: a required variable the
+        # plugin-env reload dropped after the snapshot published withholds the
+        # plugin from this session too. The snapshot and its binding stay as
+        # published until the agent is reconstructed.
+        from plugin_grants import withhold_env_unresolved
+        resolution, _ = await asyncio.to_thread(
+            withhold_env_unresolved, resolution,
+            context=f"resident:{self.config.role} session build")
 
         # Authorization grants (A:§3.2): APPEND the fail-closed PreToolUse authz
         # matcher for this role's PROTECTED plugin tools, preserving the

@@ -25,6 +25,7 @@ from aiohttp import web
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 from agent_loader import load_all_agents
+from atomic_io import atomic_write_json
 from authz_grants import CHALLENGES, GRANTS
 import callback_http
 from bus import BusMessage, BusShutdownError, MessageBus, MessageType
@@ -1174,8 +1175,7 @@ async def _notify_config_sync_locked(channel_manager: Any,
 
     report["notified"] = True
     try:
-        with open(report_path, "w", encoding="utf-8") as fh:
-            json.dump(report, fh)
+        atomic_write_json(report_path, report, indent=None)
     except OSError as exc:
         logger.warning("config_sync notify: could not mark report notified: %s", exc)
 

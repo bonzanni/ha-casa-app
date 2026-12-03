@@ -1849,9 +1849,8 @@ def test_the_file_validator_survives_a_non_enumerated_exception(tmp_path,
 
 def test_a_failed_revert_is_reported_and_holds_its_baseline(tmp_path,
                                                             monkeypatch):
-    """`shutil.copy2` writes content then metadata, so a failure can leave the
-    file already overwritten. Accounting the revert only on success meant a
-    destructive overwrite could go unreported; and mirroring the baseline
+    """A revert is accounted before its copy, so a copy that fails is still
+    reported, with a `revert failed` entry beside it; and mirroring the baseline
     before the heal meant the next boot saw image == baseline, re-derived
     nothing, and a transient error became a permanent boot failure."""
     _write(tmp_path / "baseline", REL, _SHIPPED_V1)

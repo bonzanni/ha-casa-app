@@ -25,7 +25,10 @@ that has any, one `<casa_notes>` block of Casa's per-turn notes (on Telegram, in
 the drained chat notes, a reply's note, a captioned file's note, and a summons' group and the
 answer it replied to: [`own-voice.md`](own-voice.md), [`telegram.md`](telegram.md),
 [`inbound-files.md`](inbound-files.md), [`guest-summons.md`](guest-summons.md); on every
-turn of a memory role, the correction note), which retention
+turn of a memory role, the correction note; last, on a main's turn the pool could not take,
+`role_tree.NO_HELPERS_NOTE`: that turn runs on the per-turn path, whose session cannot start
+or message a helper, and the note tells the main to do a short task itself and, for a longer
+one, to tell the person to ask again in a moment — [`role-trees.md`](role-trees.md)), which retention
 strips with the envelope (INV-MEM-022 in [`memory-labelling.md`](memory-labelling.md)). The origin's
 `user_text` normally holds that same text, which a delegation launched from the turn
 records and quotes back. The one exception is a turn `handle_message` synthesized from a

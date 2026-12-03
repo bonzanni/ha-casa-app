@@ -164,6 +164,8 @@ specialist session builds — excluded from the SDK plugin list, its server gran
 recorded binding, and surfaced as an `env_unresolved` resolution issue — and any pending
 setup episode holds. Wiring the value and running the plugin-env reload makes the plugin
 loadable; the agents that should carry it still need their own reload to rebuild sessions.
+A value the plugin-env reload drops withholds the plugin from a resident's next session;
+that agent's recorded binding keeps naming the plugin until the agent's own reload.
 
 ## Extension points
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.394.2] - 2026-12-03
+
+### Fixed
+
+- An agent no longer starts a plugin whose required secret you removed: the plugin is left out from the agent's next message, until the secret is set again.
+- In the rare moment an agent has to answer without its background helpers (while its conversation is being restarted), it no longer says it is working on something long that it cannot start; it does a short task itself and asks you to send a longer one again in a moment.
+- When Casa updates one of your configuration files to a new version's and the write fails partway (a full disk, for example), the file keeps its previous contents instead of being left cut short.
+
 ## [0.394.1] - 2026-12-03
 
 ### Fixed
