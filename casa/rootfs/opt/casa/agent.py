@@ -4659,7 +4659,8 @@ class Agent:
         (``role_tree.worker_casa_tools``), on the model ``session.helper_model``
         names or else the main's, at the effort Casa passes for that model,
         on the role's own prompt as a run for another agent's task
-        gets it and the helper's rules (``role_tree.worker_prompt``): no
+        gets it and the helper's rules (``role_tree.worker_prompt``), with the
+        memory reads it can call (``role_tree.worker_callable_tools``): no
         memory view, nothing of the chat, nothing only the main is told; and
         the hook that checks whom the session writes to and what
         a helper calls; and the hook that, after a compaction, tells the
@@ -4693,6 +4694,15 @@ class Agent:
         if scratchpad.SERVER in (options.mcp_servers or {}):
             offered.append(scratchpad.GRANT)
         _kept, hidden = role_tree.worker_casa_tools(offered)
+        # The helper is told the memory reads it can call: those it is offered
+        # and kept, less what the session denies, when the framework server
+        # is attached.
+        servers = options.mcp_servers if isinstance(options.mcp_servers, dict) else {}
+        casa_tools = tuple(
+            name for name in role_tree.worker_callable_tools(
+                offered, options.disallowed_tools or ())
+            if name.startswith("mcp__casa-framework__")
+        ) if "casa-framework" in servers else ()
         return dataclasses.replace(
             options,
             hooks=hooks,
@@ -4703,7 +4713,7 @@ class Agent:
                 description=(f"{display}'s helper: one piece of {display}'s "
                              "work, done in the background."),
                 prompt=role_tree.worker_prompt(
-                    self.config, tools_mod.role_prompt(self.config)),
+                    self.config, tools_mod.role_prompt(self.config), casa_tools),
                 background=True,
                 model=helper_model,
                 effort=effort_for(helper_model),

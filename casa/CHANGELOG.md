@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.392.1] - 2026-12-03
+
+### Changed
+
+- Agents are told more precisely how to work with their background helpers: to do short things themselves, to give a helper a complete task (what is wanted, what is already known, what to bring back), and to continue the same helper when it needs something instead of starting over. A helper is told how to report and what to do when it needs your answer. Each agent's conversation with you in its own chat starts fresh once, on its next turn after the update.
+
 ## [0.392.0] - 2026-12-03
 
 ### Added

@@ -65,7 +65,31 @@ REPEATED = (
     "not send it again as it was: if it still matters, put it, in other words, into your next "
     "message to that colleague; if the person is waiting on it, tell them.")
 DELEGATE_RULE = "Use delegate_to_agent"
-HELPER_LAST = "say exactly what you need as your result and end: you will be resumed with the answer."
+HELPERS = (
+    "- For work that is yours and that a helper could do with its tools: what takes a step or two, "
+    "do yourself. Anything longer, hand to a helper: start {role}-worker in the background, tell "
+    "the person in a line that you are on it when they are waiting for an answer, and end your "
+    "turn. You are told when it finishes; the person is not: giving them the result is up to you.",
+    "- A helper does not see this chat. Say what is wanted, what done looks like, what you already "
+    "know, the person's own words where the wording matters, and what to give back.",
+    "- When a helper asks for something, or its result falls short, do not start another: message "
+    "that helper by its id, also after it has finished. It still has its history. You can stop "
+    "one too.",
+)
+HELPERS_OWN = "- A request from one of your own helpers is yours: act on it."
+WORKER_RULES = (
+    "You are doing one piece of {name}'s work in the background. You have the task you were given "
+    "and nothing of the conversation.\n"
+    "- The text above is {name}'s own prompt. Its scope and rules still bind you, but you do not "
+    "talk to the person. Where it or the task needs the person's answer, another agent, or a tool "
+    "you do not have, say exactly what you need as your result and end: {name} sees to it and "
+    "continues you, and you still have your history.\n"
+    "- Do the task with your tools. Report the answer first, then what you checked, then what you "
+    "could not do. Say what you showed the person, if a tool of yours showed them anything.")
+HELPER_LAST = ("then what you could not do. Say what you showed the person, if a tool of yours "
+               "showed them anything.")
+HELPER_CONTINUED = "{name} sees to it and continues you, and you still have your history."
+MEMORY_LINE = "- Of Casa's own tools, you can read memory ({reads})."
 MONEY = DelegateEntry(agent="finance", purpose="household money", when="when it is about money")
 PAPERWORK = DelegateEntry(agent="assistant", purpose="the household's paperwork",
                           when="when it is paperwork")
@@ -164,7 +188,7 @@ async def test_a_main_is_told_its_rules_after_its_own_prompt(wired):
         prompt = (await _main(wired, role)).system_prompt
         rules = _rules(prompt, name)
         assert prompt.count(FIRST_RULE.format(name=name)) == 1
-        assert f"start {role}-worker in the background" in rules[1]
+        assert rules[1:5] == [*(rule.format(role=role) for rule in HELPERS), HELPERS_OWN]
         assert REPEATED in rules and "say it in other words" not in prompt
         assert prompt.endswith("\n".join(rules) + "\n\n" + _block(prompt, "colleagues"))
         assert prompt.index("</channel_context>") < prompt.index(rules[0])
@@ -250,8 +274,11 @@ async def test_the_worker_gets_the_roles_own_prompt_and_no_memory(wired, monkeyp
         helper = opts.agents[f"{role}-worker"].prompt
         # the role's own prompt as its runs for another agent's task get it
         own = tools_mod._build_specialist_options(agent.config).system_prompt
-        assert helper == f"{own.rstrip()}\n\n" + role_tree.WORKER_RULES.format(name=name)
+        # no casa-framework server in this household: no line about memory
+        assert helper == f"{own.rstrip()}\n\n" + WORKER_RULES.format(name=name)
         assert helper.endswith(HELPER_LAST)
+        assert HELPER_CONTINUED.format(name=name) in helper
+        assert "Of Casa's own tools" not in helper
         assert f"one piece of {name}'s work in the background" in helper
         assert "Say what you showed the person, if a tool of yours showed them anything." in helper
         # the main has the memory view, the helper has none, and nothing of
@@ -260,6 +287,65 @@ async def test_the_worker_gets_the_roles_own_prompt_and_no_memory(wired, monkeyp
         for only_the_mains in ("SECRET-FACT", "<channel_context>", "<colleagues>", "<delegates>",
                                FIRST_RULE.format(name=name), DELEGATE_RULE):
             assert only_the_mains not in helper
+
+
+def _casa_server(world, monkeypatch) -> None:
+    """Serve the casa-framework server as Casa does, from each build's
+    grants, to both builders of a main."""
+    from mcp_registry import McpServerRegistry
+    registry = McpServerRegistry()
+    registry.register_sdk_factory(
+        "casa-framework", lambda _role, grants: tools_mod.create_casa_tools(grants))
+    monkeypatch.setattr(tools_mod, "_mcp_registry", registry, raising=False)
+    for role in ("assistant", "finance"):
+        monkeypatch.setattr(getattr(world, role), "_mcp_registry", registry)
+
+
+def _tools(agent, *, allowed=None, disallowed=None) -> None:
+    tools = agent.config.tools
+    agent.config = dataclasses.replace(agent.config, tools=dataclasses.replace(
+        tools,
+        allowed=list(tools.allowed if allowed is None else allowed),
+        disallowed=list(tools.disallowed if disallowed is None else disallowed)))
+
+
+_READS = ("search_memory", "browse_memory_day", "open_memory")
+
+
+async def test_a_helper_is_told_the_memory_reads_it_can_call(wired, monkeypatch):
+    _casa_server(wired, monkeypatch)
+    ellen = wired.assistant
+
+    async def _line(role: str, name: str) -> str | None:
+        helper = (await _main(wired, role)).agents[f"{role}-worker"].prompt
+        rules = WORKER_RULES.format(name=name)
+        assert rules in helper
+        tail = helper[helper.index(rules) + len(rules):]
+        return tail.removeprefix("\n") or None
+
+    # The assistant's own grants: all three reads, and the line names them.
+    assert all(f"mcp__casa-framework__{t}" in ellen.config.tools.allowed for t in _READS)
+    assert await _line("assistant", "Ellen") == MEMORY_LINE.format(
+        reads="search_memory, browse_memory_day, open_memory")
+
+    # One read denied by the role: the line names the other two.
+    _tools(ellen, disallowed=[*ellen.config.tools.disallowed, "mcp__casa-framework__open_memory"])
+    assert await _line("assistant", "Ellen") == MEMORY_LINE.format(
+        reads="search_memory, browse_memory_day")
+
+    # None granted: no line at all.
+    _tools(ellen, allowed=[t for t in ellen.config.tools.allowed
+                           if not t.endswith(_READS)], disallowed=[])
+    assert await _line("assistant", "Ellen") is None
+
+    # A specialist granted the whole server with one read denied: the reads
+    # it can call, and none of the server's other tools.
+    alex = wired.finance
+    assert await _line("finance", "Alex") is None
+    _tools(alex, allowed=[*alex.config.tools.allowed, "mcp__casa-framework"],
+           disallowed=[*alex.config.tools.disallowed, "mcp__casa-framework__browse_memory_day"])
+    assert await _line("finance", "Alex") == MEMORY_LINE.format(
+        reads="search_memory, open_memory")
 
 
 # --- every other session -------------------------------------------------------------------------
@@ -297,13 +383,17 @@ async def test_no_other_session_is_given_these_rules(wired, monkeypatch, role, s
     name = "Alex" if role == "finance" else "Ellen"
     prompt = await _other(wired, role, session)
 
+    helpers = [rule.format(role=role) for rule in HELPERS]
     for mains_only in (FIRST_RULE.format(name=name), DELEGATE_RULE, "<colleagues>",
-                       f"{role}-worker", "-42 (", HELPER_LAST):
+                       f"{role}-worker", "-42 (", HELPER_LAST, HELPER_CONTINUED.format(name=name),
+                       *helpers,
+                       "A helper does not see this chat", "Of Casa's own tools"):
         assert mains_only not in prompt
 
     # What the main is told comes from these three; changed, they change the
     # main's prompt and nothing of this session's.
     main_before = (await _main(wired, role)).system_prompt
+    assert all(main_before.count(rule) == 1 for rule in helpers)
     monkeypatch.setattr(role_tree, "MAIN_RULES", "OTHER RULES {name} {role}")
     monkeypatch.setattr(role_tree, "WORKER_RULES", "OTHER HELPER RULES {name}")
     monkeypatch.setattr(role_tree, "colleagues_block", lambda identity, role_map: "OTHER LIST")
