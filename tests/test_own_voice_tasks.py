@@ -937,6 +937,29 @@ async def test_a_run_that_left_a_specialist_without_its_chat_says_so_to_the_resi
     assert tools._OFFER_DUE == {}
 
 
+@pytest.mark.parametrize("mode", ["sync", "async"])
+async def test_a_run_that_ended_on_a_card_tells_the_resident_the_card_is_there(
+        world, mode):
+    """#1741: the card already asks the person, so the resident reads Casa's
+    note beside the run's closing words, once, on both completion paths."""
+    async def card_mid_run(client):
+        tools._note_card_waiting()
+
+    Client.on_query = card_mid_run
+    _FakeSpecialistClient.reset(response="The approval card is waiting for your tap.")
+    _, result = await _ellens_result(world, mode)
+    line = tools.CARD_WAITING_NOTE.format(name=tools._display_name_for_role("finance"))
+    assert result.endswith(line) and "<silent/>" in line
+    assert tools._CARD_WAITING == {}
+
+
+@pytest.mark.parametrize("mode", ["sync", "async"])
+async def test_a_run_that_posted_no_card_carries_no_card_note(world, mode):
+    _FakeSpecialistClient.reset(response="Installed.")
+    _, result = await _ellens_result(world, mode)
+    assert "has the card" not in result
+
+
 # A closing answer longer than the result cap that opens with the marker: its
 # capped copy is nothing but the marker and blank lines, its whole text is an
 # answer.

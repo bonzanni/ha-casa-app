@@ -245,6 +245,23 @@ async def test_remove_with_eraser_no_channel_refuses(flow, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_the_erase_question_is_noted_for_the_run_that_asked(flow, monkeypatch):
+    """#1741: the run ends on the question's card; a question that could not
+    be posted notes nothing."""
+    flow.tm._CARD_WAITING.clear()
+    token = flow.tm._delegation_quota_key.set("run-1")
+    try:
+        assert (await _remove(flow.tm))["kind"] == "erase_choice_pending"
+        assert list(flow.tm._CARD_WAITING) == ["run-1"]
+        flow.tm._CARD_WAITING.clear()
+        monkeypatch.setattr(flow.tm, "_channel_manager", None, raising=False)
+        assert (await _remove(flow.tm))["kind"] == "consent_channel_unavailable"
+        assert flow.tm._CARD_WAITING == {}
+    finally:
+        flow.tm._delegation_quota_key.reset(token)
+
+
+@pytest.mark.asyncio
 async def test_keep_removes_as_before(flow):
     out = await _remove(flow.tm, erase_data=False)
     assert out["ok"] is True and not _still_registered(flow)

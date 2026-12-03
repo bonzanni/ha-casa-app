@@ -47,6 +47,13 @@ newer request; nothing was installed." (or "updated"); a card still being writte
 happens is never posted, and the older request is told `approval_superseded`. Deny and an
 unanswered card close the record; nothing runs.
 
+**The run that asked ends on the card.** The request tool tells it to stop, and its closing
+words reach the resident with `CARD_WAITING_NOTE` beside them
+(`tools._with_card_waiting_note`): the card asks the person itself, so the resident is told
+not to repeat the request and to stay silent unless the answer holds something else. The
+erase-data question of an uninstall ([`plugin-erase-episode.md`](plugin-erase-episode.md))
+ends its run the same way and carries the same note.
+
 **Approve carries the configurator on.** The tap records the consent ack, moves the record to
 `approved` and calls `configurator_continue.start`, which never awaits: it takes the
 approval's launch slot and spawns one task. That task takes the configurator's permit, a

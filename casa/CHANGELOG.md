@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.391.1] - 2026-12-03
+
+### Fixed
+
+- After you ask for a specialist or persona to be installed or upgraded, or for something with stored data to be uninstalled, Casa posts a card with buttons. The assistant no longer follows the card with a message asking you to tap it, which often arrived after you already had.
+
 ## [0.391.0] - 2026-12-01
 
 ### Removed

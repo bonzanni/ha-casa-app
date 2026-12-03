@@ -193,6 +193,26 @@ async def test_the_attempt_uses_the_approval_whatever_follows(env, lib, ending):
     assert payload["approval"] == "requested" and len(lib.cards) == 1
 
 
+async def test_a_posted_approval_card_is_noted_for_the_run_that_asked(env, lib):
+    """#1741: the run that ends on the card is the one whose answer carries
+    Casa's note; a request outside any delegation notes nothing."""
+    record = await _approved(lib)
+    tools_mod._CARD_WAITING.clear()
+    assert (await _request(record))["approval"] == "requested"
+    assert tools_mod._CARD_WAITING == {}
+    token = tools_mod._delegation_quota_key.set("run-1")
+    try:
+        assert (await _request(record, _request_args()))["approval"] == "requested"
+    finally:
+        tools_mod._delegation_quota_key.reset(token)
+    assert list(tools_mod._CARD_WAITING) == ["run-1"]
+    line = tools_mod.CARD_WAITING_NOTE.format(
+        name=tools_mod._display_name_for_role("configurator"))
+    assert tools_mod._with_card_waiting_note("Waiting.", "run-1", "configurator") == (
+        f"Waiting.\n\n{line}")
+    assert tools_mod._with_card_waiting_note("Waiting.", "run-1", "configurator") == "Waiting."
+
+
 def _request_args():
     return {"slug": SLUG, "root_digest": ARGS["root_digest"], "staged_dir": ARGS["staged_dir"],
             "receipt_id": ARGS["receipt_id"], "mode": "install", "config": {"A": "1"},
