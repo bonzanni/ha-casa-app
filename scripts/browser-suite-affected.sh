@@ -3,6 +3,7 @@
 #
 #   scripts/browser-suite-affected.sh <base-sha> <head-sha>
 #   scripts/browser-suite-affected.sh --casa-only-roots   (one root per line)
+#   scripts/browser-suite-affected.sh --shared-in-casa-only   (one path per line)
 #
 # Prints ONE line and exits 0:
 #   run: <reason>    the suite must run
@@ -20,16 +21,27 @@
 # path. A path is "proven" here because, when the gate does run the suite, it runs it in
 # an export of HEAD WITHOUT these roots (scripts/gate.sh): a browser test that came to
 # depend on one of them fails there, at the commit that introduced the dependency.
+#
+# SHARED_IN_CASA_ONLY names the exceptions inside those roots: the documentation
+# manifests carry the invariant bindings the browser suite's own test compares with its
+# collection (casa_browser/tests/test_invariant_bindings_collect.py), so a change to them
+# runs the suite, and the gate's export keeps them.
 set -euo pipefail
 
 CASA_ONLY_ROOTS=(casa/ tests/ docs/ test-local/)
+SHARED_IN_CASA_ONLY=(docs/manifest.yaml docs/manifest.d/)
 
-# The gate removes exactly these roots from the tree it runs the suite in.
+# The gate removes exactly these roots from the tree it runs the suite in, and then
+# restores the shared paths inside them.
 if [ "${1:-}" = "--casa-only-roots" ] && [ "$#" -eq 1 ]; then
   printf '%s\n' "${CASA_ONLY_ROOTS[@]%/}"
   exit 0
 fi
-[ "$#" -eq 2 ] || { echo "usage: $0 <base-sha> <head-sha> | --casa-only-roots" >&2; exit 2; }
+if [ "${1:-}" = "--shared-in-casa-only" ] && [ "$#" -eq 1 ]; then
+  printf '%s\n' "${SHARED_IN_CASA_ONLY[@]%/}"
+  exit 0
+fi
+[ "$#" -eq 2 ] || { echo "usage: $0 <base-sha> <head-sha> | --casa-only-roots | --shared-in-casa-only" >&2; exit 2; }
 base="$1" head="$2"
 cd "$(git rev-parse --show-toplevel)"
 
@@ -45,6 +57,9 @@ for p in "${paths[@]}"; do
   casa_only=
   for root in "${CASA_ONLY_ROOTS[@]}"; do
     case "$p" in "$root"*) casa_only=1; break ;; esac
+  done
+  for shared in "${SHARED_IN_CASA_ONLY[@]}"; do
+    case "$p" in "$shared"*) casa_only=; break ;; esac
   done
   if [ -z "$casa_only" ]; then
     echo "run: ${p//$'\n'/\\n} changed in $base..$head"   # one line, whatever the name

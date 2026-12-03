@@ -878,9 +878,13 @@ PLUGIN_SHARD_RANGES = {
 # test classes their methods live in. The plugin-access-profiles row was
 # re-pinned at the same time: its related list no longer names the deleted
 # background-jobs document.
+# The plugin-authorization row was re-pinned when the docs checker began to
+# resolve a plain binding structurally (#1736): its INV-PLUG-005 and
+# INV-PLUG-007 bindings name the test classes their methods live in, and
+# nothing else changed.
 PLUGIN_SHARD_ROW_DIGESTS = {
     "architecture/plugin-authorization.md":
-        "640085f28e9f21bfda154b8c708ab5b6075727a24beac7c4a9ecbbfd6b95d149",
+        "ab26a8701adec420900037b4b845e0762f4b9f800294e8c77fa2bfb3529ef87f",
     "architecture/plugin-delivered-files.md":
         "06be628ad8c9cd6134135f26b8eb4c8e5934a528e1946133b419997878f9328e",
     "architecture/plugin-delivered-slots.md":

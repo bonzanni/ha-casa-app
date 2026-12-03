@@ -23,7 +23,7 @@ def _files() -> list[Path]:
     app = [f for f in APP.rglob("*")
            if f.is_file() and not SKIP_DIRS.intersection(f.relative_to(APP).parts)]
     # The corpus's pages ship with the repository, not the image: the gate runs this suite
-    # without Casa's roots (docs/ among them), CI with them.
+    # without Casa's roots (docs/ among them, all but its manifests), CI with them.
     return app + sorted((REPO / "docs" / "reference").glob("casa-browser*.md"))
 
 
@@ -42,7 +42,7 @@ def test_the_scan_covers_what_ships_and_nothing_of_the_tests():
     shipped = ["casa_browser/Dockerfile", "casa_browser/config.yaml", "casa_browser/DOCS.md",
                "casa_browser/rootfs/opt/casa_browser/controller.py",
                "casa_browser/rootfs/opt/casa_browser/locales/en.json"]
-    if (REPO / "docs").is_dir():
+    if (REPO / "docs" / "reference").is_dir():
         shipped.append("docs/reference/casa-browser-actions.md")
     for path in shipped:
         assert path in rel, path

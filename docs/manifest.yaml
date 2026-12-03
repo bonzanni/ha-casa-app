@@ -277,10 +277,13 @@
     - scripts/verify_docs.py::_check_prose_invariant_references
     - scripts/verify_docs.py::write_nav
     - scripts/coverage_ledger.py::check
+    - scripts/invariant_collection.py
   tests:
     - tests/test_verify_docs.py
     - tests/test_coverage_ledger.py
     - tests/test_docs_impact_contract.py
+    - tests/test_invariant_bindings_collect.py
+    - casa_browser/tests/test_invariant_bindings_collect.py
   related: [doctrine/publishing.md]
   defines_invariants: [INV-DOC-001, INV-DOC-002, INV-DOC-003, INV-DOC-004, INV-DOC-005, INV-DOC-007, INV-DOC-008, INV-DOC-009, INV-DOC-010]
   invariant_tests:

@@ -90,6 +90,7 @@ def test_a_casa_only_change_skips(repo, rel):
     "pytest.ini", ".githooks/binary-allowlist.txt", ".gitattributes",
     ".github/workflows/qa.yml", "brand-new-top-level.txt", "casa",      # a FILE named casa
     "casa_browserx/a.py", "docsy/a.md", "testsuite/a.py",
+    "docs/manifest.yaml", "docs/manifest.d/architecture-a-d.yaml",
 ])
 def test_every_other_path_runs(repo, rel):
     base = _base(repo)
@@ -179,11 +180,29 @@ def test_the_roots_the_gate_removes_are_the_roots_that_skip():
     assert r.stdout.splitlines() == ["casa", "tests", "docs", "test-local"]
 
 
+def test_the_shared_paths_inside_the_casa_only_roots_are_the_manifests():
+    """The browser suite's binding test reads the documentation manifests: a change to
+    them runs the suite, and the gate's export restores them (#1736)."""
+    r = subprocess.run(["bash", str(SCRIPT), "--shared-in-casa-only"], capture_output=True,
+                       text=True, check=True)
+    assert r.stdout.splitlines() == ["docs/manifest.yaml", "docs/manifest.d"]
+
+
+def test_a_manifest_change_among_casa_only_ones_runs(repo):
+    base = _base(repo)
+    for rel in ("docs/a.md", "tests/test_y.py", "docs/manifest.d/casa_browser.yaml"):
+        _write(repo, rel, "v2\n")
+    _commit(repo)
+    assert _decision(repo, base) == (
+        f"run: docs/manifest.d/casa_browser.yaml changed in {base}..HEAD")
+
+
 def test_the_gate_runs_the_browser_suite_without_the_casa_only_roots():
     """What makes the Casa-only list self-checking: when the suite does run, it runs in a
     tree from which exactly those roots were removed. Reading the gate text is the cheap
     pin; running the gate end to end is the gate itself."""
     gate = (ROOT / "scripts" / "gate.sh").read_text()
     assert "scripts/browser-suite-affected.sh --casa-only-roots" in gate
+    assert "scripts/browser-suite-affected.sh --shared-in-casa-only" in gate
     assert 'make -C "$browser_tree"' in gate and "make test-casa" in gate
     assert "\nmake test-unit\n" not in gate

@@ -569,9 +569,10 @@ def test_a_binding_node_absent_from_the_file_is_refused(tmp_path):
         "\n  invariant_tests:\n    INV-X-001: [tests/test_a.py::test_vanished]"
     )
     root = _corpus(tmp_path, manifest, docs=INV_DOC)
-    assert any(
-        "test_vanished" in p and "does not appear" in p for p in verify_docs.verify(root)
-    )
+    assert [p for p in verify_docs.verify(root) if "test_vanished" in p] == [
+        "architecture/turn-loop.md: INV-X-001 names 'tests/test_a.py::test_vanished' "
+        "but 'test_vanished' does not appear in tests/test_a.py"
+    ]
 
 
 def test_a_correct_binding_passes(tmp_path):
@@ -580,13 +581,104 @@ def test_a_correct_binding_passes(tmp_path):
     assert verify_docs.verify(root) == []
 
 
+def test_a_module_level_async_binding_passes(tmp_path):
+    """An `async def` test at module level resolves; the same coroutine moved into a
+    class under the same bare binding does not, since `pytest file::test_b` then
+    collects nothing (#1736)."""
+    manifest = _inv_manifest("\n  invariant_tests:\n    INV-X-001: [tests/test_a.py::test_b]")
+    root = _corpus(tmp_path, manifest, docs=INV_DOC)
+    (root / "tests" / "test_a.py").write_text("async def test_b():\n    pass\n")
+    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+    assert verify_docs.verify(root) == []
+    (root / "tests" / "test_a.py").write_text(
+        "class TestC:\n    async def test_b(self):\n        pass\n")
+    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+    problems = verify_docs.verify(root)
+    assert any("INV-X-001" in p and "Class::method" in p for p in problems), problems
+
+
+def _bound_corpus(tmp_path, ref: str, source: str):
+    manifest = _inv_manifest(f"\n  invariant_tests:\n    INV-X-001: ['{ref}']")
+    root = _corpus(tmp_path, manifest, docs=INV_DOC)
+    (root / "tests" / "test_a.py").write_text(source)
+    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+    return root
+
+
+def _inv_problems(root) -> list[str]:
+    return [p for p in verify_docs.verify(root) if "INV-X-001" in p]
+
+
+def test_a_binding_outside_the_checked_suites_is_refused(tmp_path):
+    """Only the unit suites under `tests/` and `casa_browser/tests/` compare bindings with
+    what pytest collected; a binding to a tracked file elsewhere would be checked by
+    nobody, so the corpus refuses it (#1736)."""
+    manifest = _inv_manifest(
+        "\n  invariant_tests:\n    INV-X-001: [scripts/check_a.py::test_b]")
+    root = _corpus(tmp_path, manifest, docs=INV_DOC)
+    (root / "scripts").mkdir()
+    (root / "scripts" / "check_a.py").write_text("def test_b():\n    pass\n")
+    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+    problems = _inv_problems(root)
+    assert any("'scripts/check_a.py::test_b', outside the unit suites" in p
+               for p in problems), problems
+
+
+def test_a_dotted_class_method_binding_is_refused(tmp_path):
+    """`TestC.test_b` is not a pytest node id (`pytest file::TestC.test_b` collects
+    nothing); a dot must not be read as attribute traversal (#1736)."""
+    root = _bound_corpus(tmp_path, "tests/test_a.py::TestC.test_b",
+                         "class TestC:\n    def test_b(self):\n        pass\n")
+    problems = _inv_problems(root)
+    assert any("is not a pytest node id" in p and "Class::method" in p
+               for p in problems), problems
+
+
+def test_a_bare_test_class_binding_passes(tmp_path):
+    """`pytest file::TestC` collects the class's tests: a class binding is valid."""
+    root = _bound_corpus(tmp_path, "tests/test_a.py::TestC",
+                         "class TestC:\n    def test_b(self):\n        pass\n")
+    assert _inv_problems(root) == []
+
+
+def test_a_plain_binding_naming_a_method_inside_a_class_is_refused(tmp_path):
+    """`pytest tests/test_a.py::test_b` collects nothing when `test_b` is a method of
+    `TestC` — the id that collects it is `tests/test_a.py::TestC::test_b` (#1736). The
+    plain arm used to search the file's text, so the method's name satisfied it and an
+    invariant bound only by such ids was unbound in effect while the corpus stayed green."""
+    manifest = _inv_manifest("\n  invariant_tests:\n    INV-X-001: [tests/test_a.py::test_b]")
+    root = _corpus(tmp_path, manifest, docs=INV_DOC)
+    (root / "tests" / "test_a.py").write_text(
+        "class TestC:\n    def test_b(self):\n        pass\n")
+    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+    problems = verify_docs.verify(root)
+    assert any(
+        "INV-X-001" in p and "'test_b' does not appear" in p and "Class::method" in p
+        for p in problems
+    ), problems
+
+
+def test_a_plain_binding_quoted_only_in_a_comment_or_string_is_refused(tmp_path):
+    """A comment or a string literal that names the test is not the test (#1736)."""
+    manifest = _inv_manifest("\n  invariant_tests:\n    INV-X-001: [tests/test_a.py::test_b]")
+    root = _corpus(tmp_path, manifest, docs=INV_DOC)
+    (root / "tests" / "test_a.py").write_text(
+        "# test_b was folded into test_c\n"
+        "NOTE = 'see test_b'\n\n\n"
+        "def test_c():\n    pass\n")
+    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+    problems = verify_docs.verify(root)
+    assert any("INV-X-001" in p and "'test_b' does not appear" in p for p in problems), (
+        problems
+    )
+
+
 def test_a_class_qualified_binding_resolves_via_ast(tmp_path):
     """A pytest-runnable `Class::method` node id (a test nested inside a
     class, e.g. `pytest tests/test_a.py::TestC::test_b`) must verify —
     Python source never contains a literal '::' between a class and its
-    method, so the plain substring search the bare-function case uses can
-    never match this shape; it must resolve structurally via AST instead,
-    exactly like a `covers:` entry's dotted symbol."""
+    method, so it resolves structurally via AST, exactly like a `covers:`
+    entry's dotted symbol."""
     manifest = _inv_manifest(
         "\n  invariant_tests:\n    INV-X-001: [tests/test_a.py::TestC::test_b]"
     )
@@ -633,8 +725,8 @@ def test_a_parametrised_binding_is_refused_naming_the_unparametrised_id(tmp_path
 
 def test_a_parametrised_binding_is_refused_even_when_a_comment_quotes_it(tmp_path):
     """A bracketed node id is refused BEFORE either resolution arm looks at the file.
-    The module-level arm is a substring search, so a comment (or a docstring, or a
-    string literal) that happens to quote `test_b[False]` used to satisfy it and the
+    The module-level arm was then a substring search, so a comment (or a docstring, or
+    a string literal) that happens to quote `test_b[False]` used to satisfy it and the
     corpus went green on a binding pytest would never collect. Red at the tree that
     only added the hint: `verify()` returned `[]` for this corpus."""
     manifest = _inv_manifest(

@@ -1035,3 +1035,40 @@ def configurator_origin():
         yield
     finally:
         agent_mod.origin_var.reset(tok)
+
+
+# ---------------------------------------------------------------------------
+# Invariant bindings against pytest's own collection (#1736). Every collected
+# item is recorded BEFORE `-k`/`-m`/`--deselect` act, so a full-directory run
+# knows every node pytest can select, whatever it then runs.
+def _load_invariant_collection():
+    import importlib.util
+
+    name = "casa_invariant_collection"
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(
+            name, Path(__file__).resolve().parent.parent / "scripts" / "invariant_collection.py")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return sys.modules[name]
+
+
+_COLLECTED_NODE_IDS: set[str] = set()
+
+
+def pytest_itemcollected(item):
+    key = _load_invariant_collection().node_key(item)
+    if key is not None:
+        _COLLECTED_NODE_IDS.add(key)
+
+
+@pytest.fixture
+def unselectable_invariant_bindings(request):
+    """The `tests/` bindings that select no item this session collected; skips the
+    test when the session collected only part of `tests/`."""
+    collection = _load_invariant_collection()
+    why = collection.partial_collection(request.config, Path(__file__).resolve().parent)
+    if why is not None:
+        pytest.skip(f"invariant bindings need a whole-directory collection: {why}")
+    return collection.unselectable("tests/", _COLLECTED_NODE_IDS)

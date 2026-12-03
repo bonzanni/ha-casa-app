@@ -32,6 +32,7 @@ make test-browser # the optional casa_browser/ app's suite (Python 3.13, venv_br
                   # scripts/setup-browser-dev.sh), parallel with --dist worksteal; test-unit
                   # runs it after Casa's suite (make test-casa). scripts/gate.sh runs it only
                   # when the change touches more than casa/ tests/ docs/ test-local/
+                  # (a change to the docs manifests counts as more)
                   # (CASA_GATE_BROWSER=always forces it); CI runs both suites on every PR
 ```
 `test-unit` runs `-n auto --maxprocesses=12 --dist loadfile`; file-scoped

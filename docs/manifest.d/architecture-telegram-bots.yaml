@@ -71,6 +71,6 @@
   related: [architecture/telegram.md, architecture/telegram-bots.md, architecture/telegram-failures.md, architecture/stored-call-buttons.md]
   defines_invariants: [INV-TG-002, INV-TG-003, INV-TG-007]
   invariant_tests:
-    INV-TG-002: [tests/test_telegram_inline_callback.py::test_wrong_user_refused_without_claiming, tests/test_verdict_broker.py::test_claim_forbidden_on_actor_mismatch]
+    INV-TG-002: [tests/test_telegram_inline_callback.py::TestFailClosedActorBinding::test_wrong_user_refused_without_claiming, tests/test_verdict_broker.py::test_claim_forbidden_on_actor_mismatch]
     INV-TG-003: [tests/test_verdict_broker.py::test_claim_does_not_resolve_until_commit_and_stale_after_retire]
     INV-TG-007: [tests/test_telegram_dm_settle.py::test_pin_inv_tg_007_plain_settle_clears_the_keyboard, tests/test_telegram_dm_settle.py::test_pin_inv_tg_007_rich_settle_clears_the_keyboard, tests/test_telegram_dm_settle.py::test_pin_inv_tg_007_entity_fallback_retry_clears_the_keyboard, tests/test_telegram_dm_settle.py::test_pin_inv_tg_007_empty_markup_survives_to_the_wire, tests/test_telegram_dm_settle.py::test_pin_inv_tg_007_a_settle_that_names_its_buttons_keeps_exactly_those]

@@ -100,11 +100,13 @@ decision comes from git alone: the paths of the tree diff between the gate's bas
 with rename detection off, so a move reports both its old and its new path. It is
 fail-closed: only a change whose every path lies under the Casa-only roots (`casa/`, `tests/`,
 `docs/`, `test-local/`) skips the suite, and the gate prints `browser suite skipped:` with
-the range. Any other path runs it — `casa_browser/` and also the `Makefile`, `scripts/`,
+the range. The corpus manifests (`docs/manifest.yaml`, `docs/manifest.d/`) are the exception
+inside `docs/`: they bind invariants to browser tests, so a change to them runs the suite.
+Any other path runs it — `casa_browser/` and also the `Makefile`, `scripts/`,
 `pytest.ini`, `.githooks/`, `.gitattributes`, `.github/` and any new top-level path — as
 does a classifier that fails. When the suite runs, the gate runs it in a fresh checkout of
-`HEAD` with the Casa-only roots removed, so a browser test that comes to depend on one of
-them fails at the commit that adds the dependency. `CASA_GATE_BROWSER=always` forces the
+`HEAD` with the Casa-only roots removed, except those manifests, so a browser test that comes
+to depend on anything else under them fails at the commit that adds the dependency. `CASA_GATE_BROWSER=always` forces the
 suite. CI is unaffected: the `browser-unit` job runs on every pull request.
 
 **A failing gate suite keeps its output.** The gate runs each suite through
