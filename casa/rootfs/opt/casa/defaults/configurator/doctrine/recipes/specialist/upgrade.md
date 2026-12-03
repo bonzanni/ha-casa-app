@@ -99,8 +99,8 @@ apply unchanged.
    `recipes/specialist/install.md` step 7 does: `set_plugin_env_reference` once per variable,
    then `casa_reload(scope="plugin_env")`, then `verify_plugin_state(plugin_name="<slug>.<plugin>")`.
    An unresolved required variable keeps the plugin withheld. When nothing is unresolved, there
-   is nothing to wire. Then `config_git_commit` (it reloads `agents`, which loads the new
-   version), then your answer — see `completion.md`. The new version's owned plugin
+   is nothing to wire. Then `config_git_commit` (it records the upgrade; the new
+   version was already loaded when `specialist_upgrade` returned `active`), then your answer — see `completion.md`. The new version's owned plugin
    set REPLACES the old one atomically as part of `specialist_upgrade` itself (a plugin the old
    version owned but the new one no longer declares is removed; anything newly declared is
    activated) — never `plugin_add` or `plugin_remove` here.
@@ -113,10 +113,9 @@ apply unchanged.
   will correctly refuse with `kind: "slug_collision"`; this is not a bug to work around.
 - Omitting `receipt_id` on `specialist_upgrade`, or reusing one from an earlier inspect call — it
   refuses with `kind: "receipt_required"`; always use the id the LATEST inspect returned.
-- Skipping the commit after `state == "active"` — the new tuple is on disk but the live registry
-  keeps running the old compiled bundle until the commit's reload runs. Even after it, a
-  conversation already open keeps its personality and plugin versions; only new ones get the
-  new version.
+- Skipping the commit after `state == "active"` — the new version is already loaded, but the
+  change is not recorded. A conversation already open keeps its personality and plugin
+  versions either way; only new ones get the new version.
 - Treating `state == "pending-configuration"` or `state == "error"` as a failed upgrade that needs
   retrying blind — in BOTH cases the previously-active version, and its owned plugin set, is still
   running unchanged; report the specific gap (missing config, or the validation error) and let the

@@ -33,7 +33,8 @@ from when it was active.
    the same survival applies — no plugin data was deleted and nothing was
    revoked at the provider. Run `plugin_list()` to see which entries are
    gone.
-3. `config_git_commit` (it reloads `agents`, which loads the restored version), then
+3. `config_git_commit` (it records the rollback; the restored version was already loaded when
+   `specialist_rollback` returned), then
    your answer — see `completion.md`.
 
 ## Common mistakes
@@ -43,9 +44,9 @@ from when it was active.
   set with it); it is not a version history. A second call after a successful rollback
   swaps them back again, re-applying what the first call undid; `kind: "no_prior_tuple"` is
   returned only when nothing was ever retained.
-- Skipping the commit — same as every other install/upgrade path, the restored tuple is not live
-  until the commit's reload runs, and even then only for new conversations: an open one keeps
-  its personality and plugin versions.
+- Skipping the commit — the restored version is already loaded, but the change is not
+  recorded. It is live only for new conversations: an open one keeps its personality and
+  plugin versions.
 - Trying to `plugin_add`/`plugin_remove` the bundled plugin set yourself to "help" a rollback along
   — the owned-set swap is atomic and part of `specialist_rollback` itself; a manual edit first is
   just refused (`kind: "owned_by_specialist"`), and one attempted after is reverted by the rollback.
