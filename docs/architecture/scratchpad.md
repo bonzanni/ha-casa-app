@@ -234,7 +234,15 @@ agent can copy pad text into its result, which already reaches the assistant by 
 **A restart empties every pad.** Pads are memory and each start is a new
 process, while bindings and transcripts survive, so a delegated conversation can resume with no
 pad. The tool then answers `No pad for
-this conversation`, naming the start time, and the model rebuilds from its source. A pad's words are
+this conversation`, naming the start time, and the model rebuilds from its source. A `run`
+is the exception: with no pad its script runs over an empty snapshot of its own, and once the
+script has run the reply opens with `NO_PAD_AT_START`, the same reasons and `RAN_ON_EMPTY`.
+Nothing is under the key during the run; `PadStore.create` makes the pad only from a result
+that has lines, and refuses when a pad appeared meanwhile, which is left as written, or when
+the conversation ended or moved to another key meanwhile (the run's token from
+`PadStore.begin` is then no longer the key's). So a
+script that only prints (a calculation, which the tool's description and the prompt lines
+name) needs no pad and leaves none. A pad's words are
 in the session's transcript like any other tool output, kept with it
 ([`persistent-state.md`](persistent-state.md)).
 

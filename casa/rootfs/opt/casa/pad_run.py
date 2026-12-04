@@ -29,7 +29,8 @@ from typing import Any, Awaitable, Callable
 
 import uid_kill
 from scratchpad import (PADS, PAGE_NOTE, READ_CHARS, READ_CHARS_MAX, READ_CHARS_MIN,
-                        SECTION_MARK, _clean, _named, _quote, _Refused, _sections, _shape, _split)
+                        SECTION_MARK, _clean, _named, _quote, _Refused, _sections, _shape, _split,
+                        no_pad)
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +51,9 @@ PARENT_DEATH = 104            # the prelude's code for a parent that is not Casa
 UNAVAILABLE = "run is unavailable on this install; Casa's log says why."
 NOT_READY = "run is not ready yet: Casa is still starting."
 BUSY_PAD = "A run is already going on this pad."
+# a run in a conversation with no pad: the opening of its no-pad sentence, and what follows it
+NO_PAD_AT_START = "There was no pad when this run started"
+RAN_ON_EMPTY = "The script ran over an empty one."
 BUSY_SLOTS = "Two runs are already going on; try again in a moment."
 UNREADABLE = "The result could not be read."
 
@@ -502,9 +506,22 @@ async def run(key: str, args: dict) -> tuple[str, bool]:
     if key in _state.in_flight:
         return BUSY_PAD, True
     snap = PADS.snapshot(key)
-    if snap is None:
-        return PADS.respond(key, {"op": "read"})
-    stamp, lines = snap
+    # no pad: the script runs over an empty snapshot of its own, and nothing is in the store
+    # for this key until its result has lines (`PadStore.create`)
+    if snap is not None:
+        return await _run_over(key, *snap, script, chars)
+    token = PADS.begin(key)
+    if token is None:                    # the run before this one has not written its result
+        return BUSY_PAD, True
+    try:
+        return await _run_over(key, token, [], script, chars)
+    finally:
+        PADS.end(key, token)
+
+
+async def _run_over(key: str, stamp: "int | object", lines: list[str], script: str,
+                    chars: int) -> tuple[str, bool]:
+    """One run of *script* over the pad under *key* as its snapshot (*stamp*, *lines*) has it."""
     try:
         snapshot = snapshot_sections(lines)
     except _Refused as refused:
@@ -522,10 +539,13 @@ async def run(key: str, args: dict) -> tuple[str, bool]:
     finally:
         _state.in_flight.discard(key)
         await _release_slot(uid)
-    return await _reply(key, stamp, lines, snapshot, outcome, chars)
+    text, refused = await _reply(key, stamp, lines, snapshot, outcome, chars)
+    if not isinstance(stamp, int) and outcome.frame:     # the script did run, over no pad
+        text = f"{no_pad(NO_PAD_AT_START)} {RAN_ON_EMPTY}\n{text}"
+    return text, refused
 
 
-async def _reply(key: str, stamp: int, lines: list[str], snapshot, outcome: Outcome,
+async def _reply(key: str, stamp: "int | object", lines: list[str], snapshot, outcome: Outcome,
                  chars: int) -> tuple[str, bool]:
     if not outcome.frame:
         # The box failed, whatever the status: a refusal before the frame, setpriv's own
@@ -557,7 +577,8 @@ async def _reply(key: str, stamp: int, lines: list[str], snapshot, outcome: Outc
         after = lines_from_result(doc["pad"], snapshot)
     except _Refused as refused:
         return head + "\n".join(p for p in (f"{refused} Nothing changed.", extra) if p), True
-    said, refused = PADS.apply(key, stamp, after)
+    said, refused = (PADS.apply(key, stamp, after) if isinstance(stamp, int)
+                     else PADS.create(key, stamp, after))
     if refused:
         return head + "\n".join(p for p in (f"{said} Nothing changed.", extra) if p), True
     body = [f"{_status_line(outcome)}", said]

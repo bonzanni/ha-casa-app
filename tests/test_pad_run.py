@@ -768,9 +768,101 @@ async def test_run_takes_text_and_chars_and_needs_a_pad(runner):
     assert (reply, error) == ("run takes text and chars. Nothing changed.", True)
     reply, error = await pad_run.run("k", {"op": "run"})
     assert (reply, error) == ("run needs text. Nothing changed.", True)
-    reply, error = await pad_run.run("k", {"op": "run", "text": "pass"})
-    assert error is True and reply.startswith("No pad for this conversation")
     assert spawner.calls == []
+
+
+async def test_a_run_with_no_pad_runs_over_an_empty_one(runner):
+    """A script that only prints (a calculation) needs no pad: it runs over an empty
+    one, the reply says there was none, and none is left behind."""
+    spawner, _, store = runner
+    _scripted(spawner, stdout=FRAME + _result_line([], printed="3467.36\n"))
+    reply, error = await pad_run.run("k", {"op": "run", "text": "print('3467.36')"})
+    assert error is False, reply
+    assert reply.startswith(pad_run.NO_PAD_AT_START) and pad_run.RAN_ON_EMPTY in reply
+    assert "3467.36" in reply
+    assert len(spawner.calls) == 1
+    assert store.lines("k") is None              # nothing was written: still no pad
+
+
+async def test_a_run_with_no_pad_keeps_what_its_script_wrote(runner):
+    spawner, _, store = runner
+    _scripted(spawner, stdout=FRAME + _result_line([["a", "y\n"]]))
+    reply, error = await pad_run.run("k", {"op": "run", "text": "pad['a'] = 'y\\n'"})
+    assert error is False, reply
+    assert store.lines("k") == ["## a", "y"]
+
+
+async def test_a_failed_run_with_no_pad_leaves_none(runner):
+    spawner, _, store = runner
+    _scripted(spawner, status=1, stdout=FRAME, stderr=b"boom")
+    reply, error = await pad_run.run("k", {"op": "run", "text": "raise SystemExit(1)"})
+    assert error is True and reply.startswith(pad_run.NO_PAD_AT_START)
+    assert store.lines("k") is None
+
+
+async def test_a_pad_written_during_a_run_with_no_pad_is_left_as_written(runner):
+    """Notes that reach the key while a no-pad run is going are kept whole: the run's
+    result is refused, whether it had lines or not."""
+    spawner, _, store = runner
+    proc = _scripted(spawner, stdout=FRAME + _result_line([["a", "y\n"]]), delay=0.05)
+    task = asyncio.ensure_future(pad_run.run("k", {"op": "run", "text": "pad['a'] = 'y\\n'"}))
+    await asyncio.sleep(0.01)
+    assert store.lines("k") is None              # nothing is under the key during the run
+    store.respond("k", {"op": "write", "text": "notes"})
+    reply, error = await task
+    assert error is True and "The pad changed during the run." in reply
+    assert store.lines("k") == ["notes"]
+
+
+@pytest.mark.parametrize("how", ["move", "move_written", "discard", "discard_main"])
+async def test_a_no_pad_run_writes_nothing_under_a_key_its_conversation_left(runner, how):
+    """The conversation ends or moves on during a run that began with no pad: its result
+    is not written under the key it left, with or without notes written meanwhile."""
+    spawner, _, store = runner
+    key = "main" + scratchpad.HELPER_SEP + "h1" if how == "discard_main" else "k"
+    _scripted(spawner, stdout=FRAME + _result_line([["a", "y\n"]]), delay=0.05)
+    task = asyncio.ensure_future(pad_run.run(key, {"op": "run", "text": "pad['a'] = 'y\\n'"}))
+    await asyncio.sleep(0.01)
+    if how == "move_written":
+        store.respond("k", {"op": "write", "text": "notes"})
+    if how.startswith("move"):
+        store.move("k", "new")
+    else:
+        store.discard("main" if how == "discard_main" else "k")
+    reply, error = await task
+    assert error is True and "The pad changed during the run." in reply
+    assert store.lines(key) is None
+    assert store.lines("new") == (["notes"] if how == "move_written" else None)
+    assert store._starting == {}
+
+
+async def test_a_second_no_pad_run_waits_for_the_first_ones_result(runner):
+    """A run that began with no pad keeps the key until its result is written: one that
+    starts meanwhile is told the pad is busy, and the first one's notes are kept."""
+    spawner, _, store = runner
+    token = store.begin("k")
+    reply, error = await pad_run.run("k", {"op": "run", "text": "print(4)"})
+    assert (reply, error) == (pad_run.BUSY_PAD, True) and spawner.calls == []
+    assert store.create("k", token, ["## a", "result"]) == (
+        scratchpad._summary([], ["## a", "result"]), False)
+    store.end("k", token)
+    assert store.lines("k") == ["## a", "result"] and store._starting == {}
+
+
+async def test_a_refused_run_with_no_pad_does_not_say_the_script_ran(runner, monkeypatch):
+    spawner, _, store = runner
+    monkeypatch.setattr(pad_run._state, "available", False)
+    reply, error = await pad_run.run("k", {"op": "run", "text": "print(1)"})
+    assert error is True and pad_run.RAN_ON_EMPTY not in reply
+    assert spawner.calls == []
+
+
+async def test_a_no_pad_run_whose_child_never_reached_the_script_does_not_say_it_ran(runner):
+    spawner, _, store = runner
+    _scripted(spawner, status=1, stdout=b"", stderr=b"box failed")
+    reply, error = await pad_run.run("k", {"op": "run", "text": "print(1)"})
+    assert error is True and pad_run.RAN_ON_EMPTY not in reply
+    assert len(spawner.calls) == 1
 
 
 async def test_run_reaches_the_tool_through_the_sdk_bridge(runner):
