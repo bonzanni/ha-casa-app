@@ -1175,13 +1175,13 @@ async def test_memory_keeps_a_line_for_the_start_line_and_one_for_the_answer(
 # returns: the person watches it there, so the requester owes no status line
 # ---------------------------------------------------------------------------
 
-async def _pending_payload(world, monkeypatch, mode):
+async def _pending_payload(world, monkeypatch, mode, origin=None):
     """Ellen's payload of a delegation to Alex that is still running when it
     returns: async at once, sync once its wait runs out."""
     _FakeSpecialistClient.reset(response="€420, mostly Albert Heijn.")
     Client.hold = asyncio.Event()
     monkeypatch.setattr(tools, "_SYNC_WAIT_TIMEOUT_S", 0.05)
-    payload = await _delegate(mode)
+    payload = await _delegate(mode, origin=origin)
     Client.hold.set()
     await asyncio.sleep(0.05)
     await _settled()
@@ -1195,6 +1195,18 @@ async def test_a_task_still_running_in_alexs_chat_tells_ellen_nothing_is_owed(
     payload = await _pending_payload(world, monkeypatch, mode)
     assert payload["own_chat_note"] == tools.OWN_CHAT_PENDING_NOTE.format(name=NAME)
     assert _alex_texts(world)[0] == START
+
+
+@pytest.mark.parametrize("mode", ["sync", "async"])
+async def test_an_invoke_turn_is_told_to_answer_though_the_task_shows_in_alexs_chat(
+        world, monkeypatch, mode):
+    """#1773: the caller of `/invoke` reads one reply, so the turn is never
+    told that nothing is owed, also when the task shows in Alex's chat."""
+    origin = dict(_ellen_turn(), channel="webhook", _origin_route="invoke")
+    payload = await _pending_payload(world, monkeypatch, mode, origin=origin)
+    assert payload["note"] == tools.INVOKE_PENDING_NOTE
+    assert "own_chat_note" not in payload
+    assert _alex_texts(world)[0] == START        # the task does show there
 
 
 async def test_a_pending_task_of_a_chat_that_is_not_open_carries_no_own_chat_note(

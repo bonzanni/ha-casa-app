@@ -1012,6 +1012,28 @@ OWN_CHAT_PENDING_NOTE = (
     "If you have nothing else for them, reply with exactly <silent/>.)")
 
 
+# The pending result's note on a turn started through `/invoke` (#1773): that
+# caller reads this turn's one reply and nothing after it, so a delegate's
+# later answer cannot reach it through the request. It replaces the own-chat
+# note too, whose "nothing is owed here" would leave the caller with no reply.
+INVOKE_PENDING_NOTE = (
+    "Delegation continues in background, but whoever sent this request reads only your "
+    "one reply to it: no later answer can reach them through this request. Say in your "
+    "reply that the work has started and that its result will not arrive through this "
+    "request."
+)
+
+
+def _pending_notes(origin: dict | None, birth: "TaskBirth | None", role: str,
+                   default: str | None = None) -> dict:
+    """The notes of a pending delegation result: on a turn of the `/invoke`
+    route its one note; else *default* (absent when ``None``) and the own-chat
+    note."""
+    if isinstance(origin, dict) and origin.get("_origin_route") == "invoke":
+        return {"note": INVOKE_PENDING_NOTE}
+    return {**({"note": default} if default else {}), **_own_chat_pending(birth, role)}
+
+
 def _own_chat_pending(birth: "TaskBirth | None", role: str) -> dict:
     """The pending result's note when the task shows in *role*'s own chat."""
     if birth is None or not birth.in_own_chat:
@@ -7228,7 +7250,7 @@ async def delegate_to_agent(args: dict) -> dict:
                 "agent": agent_name,
                 "mode": "async",
                 **({"casa_note": _note} if _note else {}),
-                **_own_chat_pending(_birth, agent_name),
+                **_pending_notes(origin, _birth, agent_name),
             })
 
         # mode == "sync"
@@ -7266,12 +7288,11 @@ async def delegate_to_agent(args: dict) -> dict:
                     "delegation_id": delegation_id,
                     "agent": agent_name,
                     "timeout_s": 60,
-                    "note": (
+                    **({"casa_note": _note} if _note else {}),
+                    **_pending_notes(origin, _birth, agent_name, (
                         "Delegation continues in background; you will receive a "
                         "NOTIFICATION when complete."
-                    ),
-                    **({"casa_note": _note} if _note else {}),
-                    **_own_chat_pending(_birth, agent_name),
+                    )),
                 })
 
         # Task finished within budget — return ok or error synchronously.

@@ -198,6 +198,7 @@ ORIGIN_SITES = {
     ("origin-builders", "casa_core.py", "build_invoke_message"): (2, FRESH, "test_bot_webhook_routes.py::test_an_invoked_turn_is_born_with_its_roles_route"),
     ("origin-builders", "casa_core.py", "main._setup_dispatch"): (1, FRESH, "test_bot_webhook_routes.py::test_a_setup_turn_stays_on_casas_bot_after_its_role_is_bound_elsewhere"),
     ("origin-builders", "phone/record.py", "hand_off"): (3, FRESH, "test_phone_record.py::test_hand_off_builds_the_restricted_operator_turn"),
+    ("origin-builders", "tools.py", "_pending_notes"): (1, NOISE, "reads the ingress kind (_origin_route), not a Telegram route"),
     ("origin-builders", "tools.py", "read_call"): (1, RULE_C, "test_phone_tools.py::test_the_transcript_file_goes_out_on_casas_own_bot"),
     ("origin-builders", "channels/telegram.py", "TelegramChannel._dispatch_button_continuation"): (3, INBOUND, "test_endpoint_isolation.py::test_every_turn_an_endpoint_builds_carries_the_bot_it_arrived_on"),
     ("origin-builders", "channels/telegram.py", "TelegramChannel._dispatch_dm_turn"): (3, INBOUND, "test_endpoint_isolation.py::test_every_turn_an_endpoint_builds_carries_the_bot_it_arrived_on"),
