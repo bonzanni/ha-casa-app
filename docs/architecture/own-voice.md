@@ -154,7 +154,8 @@ post echo's note, one close-the-loop note per result). A delegation still runnin
 `sync` one past its 60-second wait) carries `own_chat_note` on its `pending` result
 (`OWN_CHAT_PENDING_NOTE`): the person sees the work and will get the answer in that chat,
 so the requester owes no holding line — one written while the answer was landing
-reached the person after it. A closing message is called read only once its post was
+reached the person after it. An `/invoke` turn gets `INVOKE_PENDING_NOTE` instead
+([`delegation.md`](delegation.md)). A closing message is called read only once its post was
 delivered, the outcome `tools._settle_task` returns, so an answer whose post did not go out
 (a Telegram timeout, flood control, a bot released meanwhile, no endpoint at
 `tools._task_endpoint`) is not called read, and the result is the one for an answer not

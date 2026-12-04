@@ -42,6 +42,10 @@ background; you will receive a NOTIFICATION when complete."), so the assistant's
 pending work applies: one short holding line such as "Alex is on it." A task shown in
 the delegate's own chat is the exception: either `pending` result carries `own_chat_note`
 (`OWN_CHAT_PENDING_NOTE`, [`own-voice.md`](own-voice.md)), and no holding line is owed.
+A turn started through `/invoke` is the other exception: its caller reads that turn's one
+reply and nothing after it, so either `pending` result carries `INVOKE_PENDING_NOTE` as its
+one note, in place of the plain one and of `own_chat_note`: it says no later answer reaches
+the caller through that request and asks the assistant to say so in her reply.
 
 **Two limits bound delegations.** The *depth cap* stops delegation from chaining: an agent
 reached through delegation cannot call the delegation tool again. The *concurrency limit*

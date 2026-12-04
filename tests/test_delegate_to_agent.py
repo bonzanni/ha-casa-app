@@ -1471,6 +1471,52 @@ class TestTimeoutDegrades:
         # Let the background task finish so we don't leak it.
         await asyncio.sleep(0.3)
 
+    @pytest.mark.parametrize("mode", ["sync", "async"])
+    @pytest.mark.parametrize("invoke", [True, False])
+    async def test_an_invoke_turn_is_not_promised_a_late_answer(
+        self, tmp_path, monkeypatch, mode, invoke,
+    ):
+        """#1773: the caller of `/invoke` reads one reply, so the pending
+        result of a turn on that route says no later answer reaches them; a
+        chat turn's result keeps what it said."""
+        from tools import INVOKE_PENDING_NOTE, delegate_to_agent, init_tools
+        import tools as tools_mod
+
+        specialists = tmp_path / "ex"
+        specialists.mkdir()
+        _seed_specialist_dir(specialists, "finance", enabled=True)
+        _use_synthetic_roles_dir(monkeypatch, tmp_path, "finance")
+        reg = SpecialistRegistry(str(specialists),
+                                 tombstone_path=str(tmp_path / "del.json"))
+        reg.load()
+        bus = MessageBus()
+        bus.register("assistant", None)
+        init_tools(ChannelManager(), bus, reg,
+                   agent_role_map={"assistant": _caller_cfg(delegates=("finance",))})
+        _FakeSpecialistClient.reset(response="eventual", delay=0.2)
+        monkeypatch.setattr(tools_mod, "_SYNC_WAIT_TIMEOUT_S", 0.05)
+        origin = (dict(_origin(channel="webhook"), _origin_route="invoke")
+                  if invoke else _origin())
+
+        with patch("tools.ClaudeSDKClient", _FakeSpecialistClient):
+            result = await _with_origin(
+                delegate_to_agent.handler({
+                    "agent": "finance", "task": "slow task",
+                    "context": "", "mode": mode,
+                }),
+                origin,
+            )
+            payload = json.loads(result["content"][0]["text"])
+            await asyncio.sleep(0.3)     # the background task ends
+        assert payload["status"] == "pending"
+        if invoke:
+            assert payload["note"] == INVOKE_PENDING_NOTE
+        elif mode == "sync":
+            assert payload["note"] == ("Delegation continues in background; you will "
+                                       "receive a NOTIFICATION when complete.")
+        else:
+            assert "note" not in payload
+
     async def test_degraded_path_eventually_posts_notification(
         self, tmp_path, monkeypatch,
     ):

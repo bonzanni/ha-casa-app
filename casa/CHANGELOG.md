@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.394.4] - 2026-12-04
+
+### Fixed
+
+- A request sent through the signed `/invoke` route whose work the assistant hands to another agent no longer promises an answer that never comes. When that agent takes longer than the assistant waits, she is now told the caller reads only her one reply, so she says the work has started and that its result will not arrive through that request.
+
 ## [0.394.3] - 2026-12-04
 
 ### Changed
