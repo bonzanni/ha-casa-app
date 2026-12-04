@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.394.3] - 2026-12-04
+
+### Changed
+
+- The assistant no longer refuses a sum on money when no agent that does financial calculations is installed: she works it out herself. With such an agent installed she still hands every money calculation to it, and declines rather than compute when it cannot be reached.
+- The assistant's instructions now say that in her own chat with you she asks a colleague by message.
+
 ## [0.394.2] - 2026-12-03
 
 ### Fixed
