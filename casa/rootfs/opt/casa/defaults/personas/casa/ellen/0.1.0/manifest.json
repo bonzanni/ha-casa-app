@@ -5,7 +5,7 @@
       "path": "persona.md",
       "type": "file",
       "executable": false,
-      "checksum": "sha256:838bdc9330600182a5a4c15e9f1a9e493c8ac0b2ff12a9aa176da4992100a783"
+      "checksum": "sha256:cbafa5374ae5e9b248dad27c9d78f2eb1315316428f0ce77e035c2beb4007fe1"
     },
     {
       "path": "persona.yaml",
@@ -14,5 +14,5 @@
       "checksum": "sha256:6de0fcc1eff71024f85a91a463c400ec14f14ffeb05cd8d570945d3c0ff78a72"
     }
   ],
-  "checksum": "sha256:15b91873c08b1b704e7b4e7785b21359d88e3a16a8ba05e799dc7b23db7b60ef"
+  "checksum": "sha256:b3c4c23827401c9c21d650a05aaf664aa7b933cc370007c057ddab0c4314ceed"
 }

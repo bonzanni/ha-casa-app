@@ -36,27 +36,47 @@ def system_md_text() -> str:
 
 
 def test_system_prompt_forbids_llm_arithmetic_for_finance(system_md_text):
-    """Phase 6 / E-5: Ellen never performs financial arithmetic
-    herself; she always delegates to Alex (finance role) and, when
-    delegation fails, declines rather than producing an LLM-computed
+    """Where an agent does financial calculations, Ellen never performs
+    financial arithmetic herself: she hands it to that agent and, when it
+    cannot be reached, declines rather than producing an LLM-computed
     answer. Anchor strings are load-bearing — accidental rewording
     that breaks them is the regression this test catches."""
-    text = system_md_text.lower()
+    text = " ".join(system_md_text.lower().split())
     # Anchor 1: explicit "never compute" rule.
-    assert "never compute" in text or "never perform arithmetic" in text, (
+    assert "never compute" in text, (
         "Ellen prompt must explicitly forbid LLM arithmetic for "
         "financial figures — anchor phrase missing."
     )
-    # Anchor 2: route to Alex / finance.
-    assert "alex" in text and "delegate" in text, (
-        "Ellen prompt must point at Alex / delegation as the way to "
-        "compute financial figures."
+    # Anchor 2: the rule rests on an agent that does such calculations.
+    assert "described as doing financial calculations" in text
+    # Anchor 3: explicit decline behavior when that agent is unreachable.
+    assert "clear decline rather than computing the answer yourself" in text, (
+        "Ellen prompt must teach the user-facing decline shape when the "
+        "agent cannot be reached — anchor phrase missing."
     )
-    # Anchor 3: explicit decline behavior on delegation failure.
-    assert "without alex" in text or "finance is reachable" in text, (
-        "Ellen prompt must teach the user-facing decline shape on "
-        "delegation failure — anchor phrase missing."
-    )
+    # Without such an agent she does the sum herself.
+    assert "when no agent in your lists does financial calculations" in text
+
+
+def test_system_prompt_names_no_installed_specialist(system_md_text):
+    """A specialist is an add-on a default install does not have: the
+    prompt neither names one as the agent to hand work to nor addresses
+    one by its role. (The name in its two example sentences is only an
+    example of a delegate's name.)"""
+    text = system_md_text.lower()
+    assert 'agent="finance"' not in text
+    assert "`finance` role" not in text
+    assert "without alex" not in text
+    assert "finance must" not in text
+
+
+def test_system_prompt_sends_a_colleague_a_message(system_md_text):
+    """An agent in <colleagues> is asked by message, not with
+    delegate_to_agent; Casa's own rules for a main say the same."""
+    text = " ".join(system_md_text.lower().split())
+    assert "`<colleagues>`" in text
+    assert "`delegate_to_agent` is not for a colleague" in text
+    assert "ask it by message instead" in text
 
 
 def test_system_prompt_teaches_talking_with_a_specialist(system_md_text):
@@ -1282,13 +1302,25 @@ RETENTION_PARAGRAPH = " ".join(_RETENTION_SENTENCES)
 # text, word by word: one opcode on `assistant:restricted_webhook`, two on
 # `assistant:voice`, five on `assistant:text`, all inside those passages; the
 # six butler and concierge carriers byte-identical. No retention claim.
+# CHANGED (colleagues are asked by message; the sum rule depends on her lists
+# of agents), the three `assistant:*` carriers ONLY. Core's sentence "Never
+# perform financial arithmetic; delegate it to the finance specialist you may
+# have installed (decline rather than compute if none is reachable)." becomes
+# two: financial arithmetic goes to an agent described as doing financial
+# calculations when one is in her lists (decline when it does not answer), and
+# is Ellen's own only when no agent in her lists does such calculations. The Text projection gains one paragraph before "When a request falls
+# within what one of your delegates owns": an agent in the list of colleagues
+# is asked by message, not with `delegate_to_agent`. The shipped Ellen persona
+# loses "never does financial arithmetic herself" (edited in place, as v0.151.0
+# did: the image ships exactly its slots' default packs). The six butler and
+# concierge carriers byte-identical. No retention claim.
 _RESIDUAL_DIGESTS = {
     "assistant:restricted_webhook":
-        "55d7692853d7a1d1e1ebe56fade7356c1a6d8796f02ad91cae358b4d3b14172a",
+        "898675f7fe23cd992946c66de985f0b1c3fba9f73b88b79ae364c6ec99b4d9c7",
     "assistant:text":
-        "6b6a337bfa5231fb6304057b8bd5cc0171fd01c7df13c16edf2b311250e06cdd",
+        "a1d54af800bc58a16c1257340fc60aabcb5f52e009f22cd2cd47440334e67532",
     "assistant:voice":
-        "2018a1810a70b3b140ef3ab17545a59d025fe079f7c5a97d7bdaab7ccf8f1e9d",
+        "f3fbcf3ae2e8418678bac996e4b430d9f60055cbc18b3e243af84147a51dade1",
     "butler:restricted_webhook":
         "817241ec5da254b2fef07d2d0e6c7db0073bf1965a28be8d9b6818e59bc7f60b",
     "butler:text":
