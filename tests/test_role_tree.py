@@ -297,7 +297,7 @@ def test_what_a_worker_keeps_of_casas_are_tools_casa_has():
 
 def test_a_worker_is_told_of_the_pad_only_among_the_tools_it_can_call(loaded):
     pad = ("you have a scratchpad of your own, kept for a day after you last use it: on long "
-           "work keep your list and progress there")
+           "work keep your list and progress there; its run is also your calculator")
     cfg = loaded["with_chat"]
     reads = ("mcp__casa-framework__search_memory", "mcp__casa-framework__open_memory")
 

@@ -349,7 +349,7 @@ async def test_a_helper_is_told_the_memory_reads_it_can_call(wired, monkeypatch)
 
 
 PAD_HALF = ("you have a scratchpad of your own, kept for a day after you last use it: on long "
-            "work keep your list and progress there")
+            "work keep your list and progress there; its run is also your calculator")
 
 
 async def test_a_helper_is_told_of_its_pad_only_when_its_session_has_one(wired, monkeypatch):

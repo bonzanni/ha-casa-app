@@ -179,7 +179,8 @@ could not do. Say what you showed the person, if a tool of yours showed them any
 WORKER_TOOLS_LINE = "- Of Casa's own tools, {tools}."
 WORKER_READS = "you can read memory ({reads})"
 WORKER_PAD = ("you have a scratchpad of your own, kept for a day after you last use it: on "
-              "long work keep your list and progress there")
+              "long work keep your list and progress there; its run is also your "
+              "calculator")
 
 _CASA_SERVERS = "mcp__casa-"
 _WORKER_REFUSAL = ("This tool of Casa's is available only to the main conversation. Say what "

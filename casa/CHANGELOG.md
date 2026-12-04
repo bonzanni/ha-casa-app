@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.394.5] - 2026-12-04
+
+### Fixed
+
+- A specialist and its helpers now know their scratchpad is also their calculator, and a calculation runs there without anything having been written first. Before, a specialist asked for a sum outside its own data could look for a calculation tool, not find one, and answer that it could not compute.
+
 ## [0.394.4] - 2026-12-04
 
 ### Fixed
