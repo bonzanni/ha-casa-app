@@ -54,7 +54,10 @@ trap 'rm -rf "$tmp"' EXIT
 python_bin="python3"
 [ -x venv_test/bin/python ] && python_bin="venv_test/bin/python"
 
-changed="$(git diff --name-only "$base"...HEAD)"
+# --no-renames: a rename must list BOTH paths. With rename detection the old
+# path vanishes from the list, so a document the base manifest says covers it
+# is never impacted, and its stale prose ships with nothing going red.
+changed="$(git diff --no-renames --name-only "$base"...HEAD)"
 
 # A version-only bump to an app manifest is not a schema change. BOTH added and
 # removed lines are inspected: deleting an option produces no added schema line,
@@ -64,7 +67,7 @@ changed="$(git diff --name-only "$base"...HEAD)"
 # scripts/browser-release-matrix.py's APPS); each is judged on its own diff.
 # BEGIN version-only manifests
 for manifest in casa/config.yaml casa_browser/config.yaml; do
-  printf '%s\n' "$changed" | grep -qxF -- "$manifest" || continue
+  grep -qxF -- "$manifest" <<< "$changed" || continue
   substantive="$(git diff -U0 "$base"...HEAD -- "$manifest" \
     | grep -E '^[+-]' | grep -vE '^(\+\+\+|---)' | grep -vE '^[+-]version:' || true)"
   if [ -z "$substantive" ]; then
@@ -130,8 +133,15 @@ deleted="$(git diff --name-only --diff-filter=D "$base"...HEAD | grep '^docs/' |
 #
 #     Docs-impact: architecture/tools-interface.md — none (claimed symbols unchanged)
 #
-# Per-document ON PURPOSE: one blanket waiver would let a six-document change
-# through on a single line, and looking at each document is the whole point.
+# Per-document ON PURPOSE: a blanket waiver ("every impacted document") would
+# let a six-document change through without naming any of them, and looking at
+# each document is the whole point. One line MAY name several documents that
+# share one reason (#787) — `Docs-impact: <doc> <doc>, <doc> — <reason>` — but
+# every document is still named, and each is checked exactly as if it had its
+# own line: duplicates across or within lines, updated documents and
+# unimpacted ones are all refused. On release tips most waivers repeated one
+# reason for many documents a single changed file enlisted; the list form
+# drops the repetition, not the naming.
 #
 # Read from the ACK COMMIT ONLY, as a trailer at column zero. This mirrors
 # scripts/attest.sh, whose receipts a new commit voids on purpose: a waiver is a
@@ -246,41 +256,90 @@ none_claimed=0
 while IFS= read -r ack; do
   [ -n "$ack" ] || continue
   ack_lines=$((ack_lines + 1))
-  ack_doc="${ack%%[[:space:]]*}"
-  ack_rest="$(printf '%s' "${ack#"$ack_doc"}" | sed 's/^[[:space:]]*//')"
-  # A separator is required, so `Docs-impact: <doc> <doc>` cannot pass by looking
-  # like a reason.
-  case "$ack_rest" in
-    "—"*|"--"*|"-"*) ;;
-    *)
-      err "Docs-impact for '$ack_doc' needs '— <reason>'."
-      exit 1 ;;
-  esac
+  # The documents are every token before the separator: one, or several under
+  # one shared reason, separated by whitespace (a comma ending a token is list
+  # punctuation and dropped, so `a.md, b.md` reads as two names while a path
+  # holding a comma stays whole). The first token is always a document, as it
+  # was when a line named exactly one. A separator is required, so
+  # `Docs-impact: <doc> <doc>` cannot pass by looking like a reason.
+  ack_docs=""
+  ack_rest="$ack"
+  while :; do
+    ack_rest="$(printf '%s' "$ack_rest" | sed 's/^[[:space:]]*//')"
+    ack_tok="${ack_rest%%[[:space:]]*}"
+    if [ -z "$ack_tok" ]; then
+      err "Docs-impact for '$(printf '%s' "$ack_docs" | tr '\n' ' ' | sed 's/^ *//')' needs '— <reason>'."
+      exit 1
+    fi
+    # The separator is a whole token — `—`, `--` or `-` standing alone, the
+    # only forms waivers have ever used — so a name that begins with a dash is
+    # still a name, and a dash glued to a word is not guessed at.
+    if [ -n "$ack_docs" ]; then
+      case "$ack_tok" in
+        "—"|"--"|"-") break ;;
+      esac
+    fi
+    ack_name="$(printf '%s' "$ack_tok" | sed 's/,*$//')"
+    if [ -z "$ack_name" ]; then
+      err "Docs-impact line '$ack' has a stray '$ack_tok' where a document belongs."
+      exit 1
+    fi
+    ack_docs="$ack_docs
+$ack_name"
+    ack_rest="${ack_rest#"$ack_tok"}"
+  done
+  # One name per line, never an unquoted expansion: a token such as
+  # `architecture/*` must stay a (refused) name, not glob into files.
+  # Drop only the leading newline the loop starts from; a grep filter here
+  # would also drop any line grep judges to be binary.
+  ack_docs="${ack_docs#$'\n'}"
+  if [ -z "$ack_docs" ]; then
+    err "Docs-impact line '$ack' names no document."
+    exit 1
+  fi
+  ack_doc="$(printf '%s' "$ack_docs" | tr '\n' ' ')"
   ack_reason="$(printf '%s' "$ack_rest" | sed 's/^\(—\|--\|-\)[[:space:]]*//')"
   # A REAL reason: at least three alphanumerics, so punctuation, a second
   # separator, or a lone character cannot stand in for having thought about it;
   # and not merely the document's own name echoed back.
   ack_core="$(printf '%s' "$ack_reason" | tr -cd '[:alnum:]' | tr '[:upper:]' '[:lower:]')"
-  ack_docname="$(printf '%s' "$ack_doc" | tr -cd '[:alnum:]' | tr '[:upper:]' '[:lower:]')"
-  if [ "${#ack_core}" -lt 3 ] || [ "$ack_core" = "$ack_docname" ]; then
+  if [ "${#ack_core}" -lt 3 ]; then
     err "Docs-impact for '$ack_doc' has no real reason: '$ack_reason'"
     err "Say why the prose is still true, in words."
     exit 1
   fi
+  while IFS= read -r one_doc; do
+    one_name="$(printf '%s' "$one_doc" | tr -cd '[:alnum:]' | tr '[:upper:]' '[:lower:]')"
+    if [ "$ack_core" = "$one_name" ]; then
+      err "Docs-impact for '$ack_doc' has no real reason: '$ack_reason'"
+      err "Say why the prose is still true, in words."
+      exit 1
+    fi
+  done <<< "$ack_docs"
   # `none` is a RESERVED TOKEN, not a document: it asserts that this change
   # leaves no document needing a waiver. No corpus path can collide with it —
   # every one carries a top directory and a suffix. Without the reservation the
   # set contract below would classify the form CLAUDE.md prescribes for a
   # tests-only change as an irrelevant waiver and refuse every one of them.
-  if [ "$ack_doc" = "none" ]; then
+  if grep -qx 'none' <<< "$ack_docs"; then
+    if [ "$ack_docs" != "none" ]; then
+      err "Docs-impact: 'none' stands alone on its line; it cannot be listed"
+      err "with documents: '$ack_doc'"
+      exit 1
+    fi
     none_claimed=1
     echo "note: docs-impact reserved token 'none' — $ack_reason"
     continue
   fi
-  printf '%s\n' "$ack_doc" >> "$tmp/acked.txt"
-  echo "note: docs-impact acknowledged for $ack_doc — $ack_reason"
+  while IFS= read -r one_doc; do
+    printf '%s\n' "$one_doc" >> "$tmp/acked.txt"
+    echo "note: docs-impact acknowledged for $one_doc — $ack_reason"
+  done <<< "$ack_docs"
 done < "$tmp/acks.txt"
-ack_unique="$(sort -u "$tmp/acked.txt" | { grep -c . || true; })"
+# Names are sorted and counted as BYTES (LC_ALL=C, wc -l): a UTF-8 collation
+# can rank two distinct names equal, so `sort -u` keeps one, and `grep -c .`
+# skips a line holding no valid character. Either lets a name skip its checks.
+ack_unique="$(LC_ALL=C sort -u "$tmp/acked.txt" | wc -l | tr -d ' ')"
 
 # One path per line, never `for doc in $impacted`: word splitting would break a
 # path containing a space into fragments, and matching those fragments against
@@ -296,12 +355,12 @@ touched_n=0
 while IFS= read -r doc; do
   [ -n "$doc" ] || continue
   impacted_n=$((impacted_n + 1))
-  if printf '%s\n' "$deleted" | grep -qxF -- "$doc"; then
+  if grep -qxF -- "$doc" <<< "$deleted"; then
     err "$doc claimed a changed surface and was deleted in the same change."
     err "Retire a claimed document on its own, not alongside the change."
     exit 1
   fi
-  if printf '%s\n' "$touched" | grep -qxF -- "$doc"; then
+  if grep -qxF -- "$doc" <<< "$touched"; then
     touched_n=$((touched_n + 1))
     continue
   fi
@@ -313,16 +372,19 @@ done <<< "$impacted"
 # diff at all: the loop above consults acked.txt only for documents the range did
 # NOT touch, so a waiver naming a document the range updates was never
 # contradicted and shipped into the audit trail unchallenged. The set contract
-# is `A = I − T`, evaluated in both directions.
+# is `A = I − T`, evaluated in both directions. A membership test over a shell
+# list reads a here-string, never `printf | grep -q`: on a long list grep exits
+# at the first match, printf takes SIGPIPE, and under pipefail a found name
+# reads as absent.
 while IFS= read -r doc; do
   [ -n "$doc" ] || continue
-  if ! printf '%s\n' "$impacted" | grep -qxF -- "$doc"; then
+  if ! grep -qxF -- "$doc" <<< "$impacted"; then
     printf '%s\n' "$doc" >> "$tmp/irrelevant.txt"
-  elif printf '%s\n' "$touched" | grep -qxF -- "$doc"; then
+  elif grep -qxF -- "$doc" <<< "$touched"; then
     printf '%s\n' "$doc" >> "$tmp/contradictory.txt"
   fi
-done < <(sort -u "$tmp/acked.txt")
-sort "$tmp/acked.txt" | uniq -d > "$tmp/duplicate.txt"
+done < <(LC_ALL=C sort -u "$tmp/acked.txt")
+LC_ALL=C sort "$tmp/acked.txt" | LC_ALL=C uniq -d > "$tmp/duplicate.txt"
 
 missing="$(wc -l < "$tmp/missing.txt" | tr -d ' ')"
 contradictory="$(wc -l < "$tmp/contradictory.txt" | tr -d ' ')"

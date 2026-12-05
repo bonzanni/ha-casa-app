@@ -298,6 +298,7 @@
     INV-DOC-008:
       - tests/test_docs_impact_contract.py::test_inv_doc_008_a_waiver_for_an_updated_document_is_refused
       - tests/test_docs_impact_contract.py::test_inv_doc_008_only_the_tip_commit_may_carry_a_waiver
+      - tests/test_docs_impact_contract.py::test_inv_doc_008_one_line_may_name_several_documents_each_checked
     INV-DOC-010:
       - tests/test_verify_docs.py::test_write_nav_refuses_an_unloadable_shard_without_writing
       - tests/test_verify_docs.py::test_bare_cli_reports_a_broken_shard_before_navigation_staleness

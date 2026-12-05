@@ -70,7 +70,7 @@ does not cover: an entry-level problem in a manifest that did load (a malformed 
 list, say) is reported as its own finding while navigation still renders, and `--impact`
 neither renders nor writes navigation and is not governed by it.
 
-**INV-DOC-008**: A `Docs-impact:` waiver is checked against the diff it ships with — the waived documents are exactly the documents the change impacts and does not update, no document is waived twice, the reserved token `none` asserts that set is empty, only the tip commit may carry a waiver line, a subject line is never one, and every tip carries a line; whether a waiver's reason is true remains a review question.
+**INV-DOC-008**: A `Docs-impact:` waiver is checked against the diff it ships with — the waived documents are exactly the documents the change impacts and does not update, a line may name several documents under one reason and each is judged as if on its own line, no document is waived twice, the reserved token `none` asserts that set is empty, only the tip commit may carry a waiver line, a subject line is never one, and every tip carries a line; whether a waiver's reason is true remains a review question.
 
 **INV-DOC-007**: Growth splits, it never appends: the change that crosses the size ceiling lands visibly, the next change touching the over-ceiling document — its file or its manifest row — must split it first, a new path may not be born over the ceiling, and the ceiling is not raised; nothing shards on its own.
 
@@ -127,7 +127,9 @@ skeleton; and that all generated navigation is current.
 request exists: the same corpus verification, and the documentation-impact rule — a change
 touching a surface some document claims must update that document, or carry a
 per-document reasoned waiver (`Docs-impact: <doc> — <why the prose is still true>`) in the
-tip commit. CI runs the identical script as a backstop for pushes made with hooks
+tip commit. Documents that share one reason may share one line
+(`Docs-impact: <doc> <doc>, <doc> — <reason>`); each is still named, and each is checked
+as if it had its own line. CI runs the identical script as a backstop for pushes made with hooks
 uninstalled. The order matters and was learned the hard way: as a CI-only check it reported
 after the pull request existed, leaving a red mark that a fast merge could pass, and one
 did — six documents' worth of drift shipped that way.
@@ -137,7 +139,8 @@ exactly the documents the change impacts and does not update: waiving a document
 same change edits is refused (the waiver says the prose is still true, so you did not
 edit it — the diff says otherwise), as is waiving a document the change does not impact,
 and as is waiving one document twice. When no document needs a waiver the tip says so in
-the same grammar, with the reserved token `Docs-impact: none — <reason>`; every tip
+the same grammar, with the reserved token `Docs-impact: none — <reason>`, which stands
+alone on its line; every tip
 carries a line, so the absence of one is itself a refusal. Only the tip commit may carry
 a waiver line: the squash message concatenates every commit's, so a line left behind in
 an earlier commit would otherwise reach `main` waiving a diff it never saw, and the
