@@ -54,10 +54,12 @@ trap 'rm -rf "$tmp"' EXIT
 python_bin="python3"
 [ -x venv_test/bin/python ] && python_bin="venv_test/bin/python"
 
+# core.quotePath=false, on every path list below: git otherwise prints a
+# non-ASCII path quoted and escaped ("caf\303\251.py"), which matches no claim.
 # --no-renames: a rename must list BOTH paths. With rename detection the old
 # path vanishes from the list, so a document the base manifest says covers it
 # is never impacted, and its stale prose ships with nothing going red.
-changed="$(git diff --no-renames --name-only "$base"...HEAD)"
+changed="$(git -c core.quotePath=false diff --no-renames --name-only "$base"...HEAD)"
 
 # A version-only bump to an app manifest is not a schema change. BOTH added and
 # removed lines are inspected: deleting an option produces no added schema line,
@@ -100,10 +102,13 @@ if [ "$base_has_manifest" = 1 ]; then
   fi
   git show "$base:docs/manifest.yaml" > "$tmp/base-manifest.yaml"
   # #367: base-side claims live in manifest shards too. Each shard is a top-level
-  # YAML list, so plain concatenation yields one valid list. `grep || true`: a base
-  # with no shards (grep exit 1) must not kill the run under pipefail.
-  git ls-tree --name-only "$base" -- docs/manifest.d/ 2>/dev/null \
+  # YAML list, so concatenation yields one valid list — with a newline before each
+  # shard, or a file ending in a comment with no final newline swallows the next
+  # shard's first entry. `grep || true`: a base with no shards (grep exit 1) must
+  # not kill the run under pipefail.
+  git -c core.quotePath=false ls-tree --name-only "$base" -- docs/manifest.d/ 2>/dev/null \
     | { grep '\.yaml$' || true; } | while read -r shard; do
+        printf '\n' >> "$tmp/base-manifest.yaml"
         git show "$base:$shard" >> "$tmp/base-manifest.yaml"
       done
 else
@@ -121,8 +126,8 @@ impacted="$(printf '%s\n' "$changed" \
 # waiver block decides is now reachable on every invocation.
 
 # A DELETED doc is not an updated doc.
-touched="$(git diff --name-only --diff-filter=d "$base"...HEAD | grep '^docs/' | sed 's|^docs/||' || true)"
-deleted="$(git diff --name-only --diff-filter=D "$base"...HEAD | grep '^docs/' | sed 's|^docs/||' || true)"
+touched="$(git -c core.quotePath=false diff --name-only --diff-filter=d "$base"...HEAD | grep '^docs/' | sed 's|^docs/||' || true)"
+deleted="$(git -c core.quotePath=false diff --name-only --diff-filter=D "$base"...HEAD | grep '^docs/' | sed 's|^docs/||' || true)"
 
 # A claimed surface can genuinely change without invalidating the prose — the claim
 # is file-level, so editing one function in a file whose OTHER symbol the document
