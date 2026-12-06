@@ -261,7 +261,8 @@ git config --unset i18n.logOutputEncoding
 # Astra r6: a renamed claimed source must still list its OLD path, or the
 # document the base manifest says covers it is never impacted. This lifts the
 # script's own changed-path line and runs it over a real rename.
-changed_line="$(grep -m1 '^changed="$(git diff' "$repo_root/scripts/docs_impact.sh")"
+changed_line="$(grep -m1 -E '^changed="\$\(git ' "$repo_root/scripts/docs_impact.sh")"
+[ -n "$changed_line" ] || fail "harness: changed-path line not found in the script"
 reset_pr
 printf 'surface\n' > old-surface.txt; git add old-surface.txt; git commit -q -m "base surface"
 git branch -f rn-base HEAD
@@ -302,6 +303,53 @@ Docs-impact: architecture/🫠.md architecture/🫡.md — two distinct names"
       fail "architecture/🫠.md" "" "" "irrelevant=1"
   fi
 fi
+
+# #1779: a non-ASCII path is listed as itself, never quoted and escaped, in the
+# changed, touched and deleted lists alike. Lifts the script's own lines.
+lists_code="$(grep -E '^(changed|touched|deleted)="\$\(git ' "$repo_root/scripts/docs_impact.sh")"
+[ "$(printf '%s\n' "$lists_code" | grep -c .)" = 3 ] || fail "harness: expected 3 path-list lines" "$lists_code"
+reset_pr
+mkdir -p docs; printf 'removed doc\n' > "docs/ü.md"; git add -A; git commit -q -m "base doc"
+git branch -f qp-base HEAD
+printf 'x\n' > café.py; printf 'y\n' > "docs/é.md"; git rm -q "docs/ü.md"
+git add -A; git commit -q -m "non-ascii paths"
+qp_out="$(base=qp-base; eval "$lists_code"
+  printf '%s\n' "$changed" | sed 's/^/changed:/'
+  printf '%s\n' "$touched" | sed 's/^/touched:/'
+  printf '%s\n' "$deleted" | sed 's/^/deleted:/')"
+if grep -qx 'changed:café.py' <<< "$qp_out" \
+   && grep -qx 'touched:é.md' <<< "$qp_out" \
+   && grep -qx 'deleted:ü.md' <<< "$qp_out"; then
+  pass "a non-ASCII path is listed as itself"
+else
+  fail "a non-ASCII path is listed as itself" "$qp_out"
+fi
+git branch -D -q qp-base; rm -rf docs
+
+# #1779: a manifest file with no final newline must not swallow the next
+# shard's first entry. Lifts the script's own base-manifest assembly.
+shard_code="$(python3 - "$repo_root" <<'PY_SHARD'
+import pathlib, sys
+src = (pathlib.Path(sys.argv[1]) / "scripts/docs_impact.sh").read_text()
+start = '  git show "$base:docs/manifest.yaml" > "$tmp/base-manifest.yaml"'
+end = '      done\n'
+i = src.index(start); j = src.index(end, i) + len(end)
+print(src[i:j])
+PY_SHARD
+)"
+reset_pr
+mkdir -p docs/manifest.d
+printf -- '- doc: a.md\n  covers: [a.py]\n# final comment' > docs/manifest.yaml
+printf -- '- doc: b.md\n  covers: [b.py]\n' > docs/manifest.d/b.yaml
+git add -A; git commit -q -m "manifest without a final newline"
+sh_tmp="$work/shard-run"; rm -rf "$sh_tmp"; mkdir -p "$sh_tmp"
+( tmp="$sh_tmp"; base=HEAD; set -euo pipefail; eval "$shard_code" )
+if grep -qx -- '- doc: b.md' "$sh_tmp/base-manifest.yaml"; then
+  pass "a shard after a file with no final newline keeps its first entry"
+else
+  fail "a shard after a file with no final newline keeps its first entry" "$(cat "$sh_tmp/base-manifest.yaml")"
+fi
+rm -rf docs
 
 mkdir -p architecture; : > architecture/zz-glob-bait.md
 reset_pr; tip "change
