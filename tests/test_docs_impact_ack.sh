@@ -144,6 +144,172 @@ Docs-impact: $D2 — reason two"
 expect "per-document waivers cover both" ok "$D1
 $D2" "" ""
 
+# --- several documents may share one line, each still named (#787) --------
+reset_pr; tip "change
+
+Docs-impact: $D1 $D2 — the claimed symbols in the changed file are unchanged"
+expect "a list waiver covers every named document" ok "$D1
+$D2" "" "" "acknowledged for $D2"
+
+reset_pr; tip "change
+
+Docs-impact: $D1, $D2 — same reason, comma-separated"
+expect "a comma-separated list is accepted" ok "$D1
+$D2" "" "" "ack_unique=2"
+
+reset_pr; tip "change
+
+Docs-impact: $D1 $D2 — one of these is in fact updated"
+expect "a list naming an updated document is refused" fail "$D1
+$D2" "$D2" "" "contradictory=1"
+
+reset_pr; tip "change
+
+Docs-impact: $D1 $D2 — one of these is not impacted"
+expect "a list naming an unimpacted document is refused" fail "$D1" "" "" "irrelevant=1"
+
+reset_pr; tip "change
+
+Docs-impact: $D1 $D1 — the same document listed twice"
+expect "a document listed twice on one line is refused" fail "$D1" "" "" "duplicate=1"
+
+reset_pr; tip "change
+
+Docs-impact: $D1 $D2 — shared reason
+Docs-impact: $D2 — and again on its own line"
+expect "a listed document waived again is refused" fail "$D1
+$D2" "" "" "duplicate=1"
+
+reset_pr; tip "change
+
+Docs-impact: none $D1 — none cannot be listed"
+expect "none inside a list is refused" fail "$D1" "" "" "stands alone"
+
+reset_pr; tip "change
+
+Docs-impact: $D1 $D2"
+expect "a list with no separator is refused" fail "$D1
+$D2" "" "" "needs"
+
+reset_pr; tip "change
+
+Docs-impact: $D1 $D2 — $D2"
+expect "a list whose reason echoes one of its names is refused" fail "$D1
+$D2" "" "" "no real reason"
+
+# Terra r1: two single-document shapes the list parse must not break.
+reset_pr; tip "change
+
+Docs-impact: -odd/a.md — a path that starts with a dash is still a name"
+expect "a first token starting with a dash is a document" ok "-odd/a.md" "" "" "acknowledged for -odd/a.md"
+
+reset_pr; tip "change
+
+Docs-impact: architecture/a,b.md — a comma inside a path keeps the path whole"
+expect "a comma inside a path does not split it" ok "architecture/a,b.md" "" "" "ack_unique=1"
+
+# Terra r2: a dash-led name later in a list is a name, never the separator.
+reset_pr; tip "change
+
+Docs-impact: $D1 -odd/a.md — the second name begins with a dash"
+expect "a dash-led name later in a list is checked as a name" fail "$D1" "" "" "irrelevant=1"
+
+reset_pr; tip "change
+
+Docs-impact: $D1 -odd/a.md — the second name begins with a dash"
+expect "a dash-led listed name the change updates is refused" fail "$D1
+-odd/a.md" "-odd/a.md" "" "contradictory=1"
+
+reset_pr; tip "change
+
+Docs-impact: $D1 —glued to the reason"
+expect "a separator glued to a word is refused" fail "$D1" "" "" "needs"
+
+# Astra r2: a token of commas alone is not list punctuation to drop.
+reset_pr; tip "change
+
+Docs-impact: none ,, — a stray token beside none"
+expect "a comma-only token beside none is refused" fail "" "" "" "stray"
+
+reset_pr; tip "change
+
+Docs-impact: ,, $D1 — a stray token before a name"
+expect "a comma-only first token is refused" fail "$D1" "" "" "stray"
+
+# Astra r3: a touched list larger than a pipe buffer must still be read whole
+# (a pipe into grep -q took SIGPIPE under pipefail and read as "not touched").
+big_touched="$(printf '%s\n' "$D1"; for i in $(seq 1 3200); do printf 'architecture/padding-%05d-%s.md\n' "$i" xxxxxxxxxxxxxxxxxx; done)"
+reset_pr; tip "change
+
+Docs-impact: $D1 $D2 — one of these is in fact updated"
+expect "a waived document found in a large touched list is refused" fail "$D1
+$D2" "$big_touched" "" "contradictory=1"
+
+# Astra r4/r5: names are sorted and counted as bytes. A Latin-1 repository
+# delivers a raw 0xff byte through `git log`; a name made of that byte alone
+# holds no valid UTF-8 character and must still be counted and checked.
+reset_pr
+git config i18n.commitEncoding ISO-8859-1
+git config i18n.logOutputEncoding ISO-8859-1
+git commit -q --allow-empty -F - <<EOF_MSG
+$(printf 'change\n\nDocs-impact: %s \377 -- still accurate' "$D1")
+EOF_MSG
+LC_ALL=C.UTF-8 expect "a name with no valid character is counted" fail "$D1" "" "" "ack_unique=2"
+git config --unset i18n.commitEncoding
+git config --unset i18n.logOutputEncoding
+
+# Astra r6: a renamed claimed source must still list its OLD path, or the
+# document the base manifest says covers it is never impacted. This lifts the
+# script's own changed-path line and runs it over a real rename.
+changed_line="$(grep -m1 '^changed="$(git diff' "$repo_root/scripts/docs_impact.sh")"
+reset_pr
+printf 'surface\n' > old-surface.txt; git add old-surface.txt; git commit -q -m "base surface"
+git branch -f rn-base HEAD
+git mv old-surface.txt new-surface.txt; git commit -q -m "rename"
+rn_out="$(base=rn-base; eval "$changed_line"; printf '%s\n' "$changed")"
+if printf '%s\n' "$rn_out" | grep -qx 'old-surface.txt' && printf '%s\n' "$rn_out" | grep -qx 'new-surface.txt'; then
+  pass "a rename lists both the old and the new path"
+else
+  fail "a rename lists both the old and the new path" "$rn_out"
+fi
+git branch -D -q rn-base
+
+# Astra r4: under en_US.UTF-8, GNU sort ranks these two distinct names equal,
+# so an unscoped `sort -u` kept one and the other skipped its checks. It needs
+# GNU sort (Ubuntu 26.04's default sort is uutils, which breaks ties by bytes;
+# its GNU one is `gnusort`) and the locale; without either the case says SKIP.
+gnu_sort_dir=""
+if sort --version 2>/dev/null | head -1 | grep -q 'GNU coreutils'; then
+  gnu_sort_dir=native
+elif command -v gnusort >/dev/null 2>&1; then
+  gnu_sort_dir="$work/gnu-sort"; mkdir -p "$gnu_sort_dir"
+  ln -sf "$(command -v gnusort)" "$gnu_sort_dir/sort"
+  command -v gnuuniq >/dev/null 2>&1 && ln -sf "$(command -v gnuuniq)" "$gnu_sort_dir/uniq"
+fi
+if [ -z "$gnu_sort_dir" ]; then
+  echo "SKIP names a UTF-8 collation ranks equal are both checked (no GNU sort)"
+elif ! locale -a 2>/dev/null | grep -qix 'en_US.utf-\?8'; then
+  echo "SKIP names a UTF-8 collation ranks equal are both checked (no en_US.UTF-8 locale)"
+else
+  reset_pr; tip "change
+
+Docs-impact: architecture/🫠.md architecture/🫡.md — two distinct names"
+  if [ "$gnu_sort_dir" = native ]; then
+    LC_ALL=en_US.UTF-8 expect "names a UTF-8 collation ranks equal are both checked" \
+      fail "architecture/🫠.md" "" "" "irrelevant=1"
+  else
+    PATH="$gnu_sort_dir:$PATH" LC_ALL=en_US.UTF-8 expect "names a UTF-8 collation ranks equal are both checked" \
+      fail "architecture/🫠.md" "" "" "irrelevant=1"
+  fi
+fi
+
+mkdir -p architecture; : > architecture/zz-glob-bait.md
+reset_pr; tip "change
+
+Docs-impact: architecture/* — a pattern is a name, never a glob"
+expect "a glob token is not expanded into files" fail "$D1" "" "" "architecture/* is waived but"
+rm -rf architecture
+
 # --- a waiver may not contradict the diff it ships with -------------------
 # RED CASE for #685 / INV-DOC-008 (specified by Terra, drive run 2026-08-25).
 # With impacted == touched == {D1}, `I - T` is empty, so ANY waiver is

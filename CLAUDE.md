@@ -164,7 +164,9 @@ mid-2026). Keep it publish-ready at all times:
   easily miss what a document actually quotes. When a named document is genuinely still
   accurate, acknowledge it per document rather than making a cosmetic edit —
   `Docs-impact: architecture/tools-interface.md — none (claimed symbols unchanged)` —
-  **in the tip commit's message**, at column zero. A later commit voids it, exactly as
+  **in the tip commit's message**, at column zero. Documents that share one reason may
+  share one line, each still named: `Docs-impact: architecture/a.md architecture/b.md —
+  <reason>`. A later commit voids it, exactly as
   it voids a `scripts/attest.sh` receipt: the acknowledgement is a statement about the
   diff as it finally stands. **Carry the line into the squash-merge message** — a
   waiver that only ever existed on a deleted branch is not the audit trail it claims to

@@ -94,6 +94,21 @@ def test_inv_doc_008_a_waiver_for_an_unimpacted_document_is_refused(repo: Path) 
     assert "irrelevant=1" in out, out
 
 
+def test_inv_doc_008_one_line_may_name_several_documents_each_checked(repo: Path) -> None:
+    """#787: a line may name several documents under one reason, and each named
+    document is judged as if it had its own line."""
+    _commit(repo, f"change\n\nDocs-impact: {D1} {D2} — claimed symbols unchanged")
+    rc, out = _decide(repo, impacted=f"{D1}\n{D2}")
+    assert rc == 0, out
+    assert "ack_lines=1 ack_unique=2" in out, out
+
+    _git(repo, "checkout", "-q", "-B", "pr", "main")
+    _commit(repo, f"change\n\nDocs-impact: {D1} {D2} — one of them is updated")
+    rc, out = _decide(repo, impacted=f"{D1}\n{D2}", touched=D2)
+    assert rc == 1, out
+    assert "contradictory=1" in out, out
+
+
 def test_inv_doc_008_only_the_tip_commit_may_carry_a_waiver(repo: Path) -> None:
     """The #694 shape. The intermediate line is MALFORMED on purpose: it must be
     refused for sitting in the wrong commit, not reported as a grammar error —
