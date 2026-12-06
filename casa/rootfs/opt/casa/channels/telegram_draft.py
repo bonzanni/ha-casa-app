@@ -19,6 +19,10 @@ text that fitted keeps being re-sent under the same rules. Any other failure
 is logged once per stream and otherwise ignored: the text counts as sent, so
 a failed draft is never retried — it goes out again only as new text or at
 the keepalive.
+
+Ending the stream stops the sending; it does not take the draft off the
+screen. :attr:`DraftStream.shown` says whether a draft call was ever made,
+so whoever ends a turn that sends nothing knows a draft may still be there.
 """
 from __future__ import annotations
 
@@ -50,6 +54,9 @@ class DraftStream:
         #: that scope's stop key, or the correlation id with no scope
         self.stop_key = getattr(scope, "stop_key", None) or cid
         self.ended = False
+        #: a draft call was made, whatever came of it: the chat may show a
+        #: draft. Set before the call, so one cut short by :meth:`end` counts.
+        self.shown = False
         self._send = send
         self._on_end = on_end
         self._interval = interval
@@ -113,6 +120,7 @@ class DraftStream:
             text = self._sent
         else:
             return None
+        self.shown = True
         try:
             wait = await self._send(text)
         except DraftTooLong:

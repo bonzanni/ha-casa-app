@@ -4965,8 +4965,42 @@ class TelegramChannel(Channel):
                 _log_summons(said, **reply.meta)
         target_chat = _resolve_chat_id(context, self.chat_id)
         self._release_typing(context, target_chat)
+        await self._clear_draft(context, str(target_chat))
         if context.get("synthetic") == "chat_opening":
             self._end_greeting(delivered=False)     # a silent greeting answers no Start
+
+    #: The one character of the message that clears a draft: invisible, so
+    #: nothing shows in the moment before it is deleted.
+    _DRAFT_CLEAR_TEXT = "\u2060"
+
+    async def _clear_draft(self, context: dict[str, Any], target_chat: str) -> None:
+        """#1781: take a silent turn's draft off the screen.
+
+        Ending a draft stream only stops its calls: the draft stays until the
+        bot sends a message or Telegram drops it, about 30 s later, and the
+        Bot API has no call that removes one. A turn that sends nothing
+        therefore sends one message with no notification, holding one
+        invisible character, and deletes it at once — nothing of it shows.
+
+        Only for a turn whose stream made a draft call, and not while another
+        draft is being written in the same chat: that message would take the
+        newer turn's draft off the screen too. A failure is logged; the draft
+        then goes when Telegram drops it."""
+        stream = context.get("_draft_stream")
+        if (not isinstance(stream, DraftStream) or not stream.shown
+                or self._app is None):
+            return
+        if any(chat == target_chat for chat, _ in self._streams.values()):
+            return
+        try:
+            sent = await self._app.bot.send_message(
+                chat_id=int(target_chat), text=self._DRAFT_CLEAR_TEXT,
+                disable_notification=True)
+            await self._app.bot.delete_message(
+                chat_id=int(target_chat), message_id=sent.message_id)
+        except Exception as exc:  # noqa: BLE001 — the draft then times out
+            logger.warning("silent turn's draft not cleared (cid=%s): %s",
+                           stream.cid, type(exc).__name__)
 
     # ------------------------------------------------------------------
     # Outbound: streaming
@@ -5020,6 +5054,9 @@ class TelegramChannel(Channel):
             send=_send, cid=_lease_cid, scope=context.get("_turn_scope"),
             on_end=lambda: self._streams.pop(key, None))
         self._streams[key] = (target_chat, stream)
+        # #1781: a turn that ends sending nothing clears its draft
+        # (turn_finished), and finds it here.
+        context["_draft_stream"] = stream
         # The draft is there from the start of the turn, empty, so Stop can
         # be pressed before the first word.
         stream.start()

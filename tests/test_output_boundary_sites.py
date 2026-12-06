@@ -154,6 +154,7 @@ RAW_TRANSPORT_FUNCTIONS = {
     ("channels/telegram.py", "notify_operator"): "notice",           # the memory wipe's restart and done lines
     ("channels/telegram.py", "_send_plain_line"): "notice",          # the memory wipe's courtesy line
     ("channels/telegram.py", "send_step_line"): "notice",            # the configurator's step line, Casa template
+    ("channels/telegram.py", "_clear_draft"): "notice",              # #1781: one invisible character, sent silently and deleted, to clear a silent turn's draft
     # a summoned turn's one inline message: the terminal edit carries the
     # admitted final reply (guest_finish refuses a bare string) or a fixed
     # Casa line; the ticker and the waiting line are Casa-composed

@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.394.6] - 2026-12-07
+
+### Fixed
+
+- In Telegram, a turn that ends without sending anything no longer leaves a "…" bubble in the chat for up to half a minute. Casa now clears it straight away, without a notification or anything else visible.
+
 ## [0.394.5] - 2026-12-04
 
 ### Fixed
