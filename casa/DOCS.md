@@ -2103,15 +2103,24 @@ sent, you also have to ask it yourself, in your own chat with it.
 
 1. **A phone number on a SIP trunk.** At a phone carrier that offers SIP
    trunks, get a number (or move yours) and point its trunk at the SIP address
-   of your OpenAI project. On the trunk, also set a fallback (your voicemail,
-   or a forward) for calls Casa does not answer, and a maximum call duration.
+   of your OpenAI project:
+   `sip:<project id>@sip.api.openai.com;transport=tls`. For a project with EU
+   data residency it is
+   `sip:<project id>@sip-eu.api.openai.com;transport=tls` (see also
+   `live_api_host` in step 5). The project id
+   starts with `proj_` and is in the project's general settings. On the
+   trunk, also set a fallback (a spoken message or a voicemail) for calls Casa
+   does not answer, and a maximum call duration if your carrier offers one. Do
+   not let the fallback forward to a phone that sends its unanswered calls to
+   this line: the call could go round in circles. There is an example for
+   Twilio below.
 2. **Make Casa reachable for OpenAI.** Set `public_url` and publish the
    external API port (`18065/tcp`) through your reverse proxy, as for
    [callbacks](#plugins-v0710); the path is `/phone/incoming`. It is not
    served through Home Assistant's ingress.
 3. **Register the webhook at OpenAI.** In your OpenAI project, add a webhook
-   for incoming calls with the URL `<public_url>/phone/incoming`, and note its
-   signing secret.
+   for incoming calls (the event `live.transport.incoming`) with the URL
+   `<public_url>/phone/incoming`, and note its signing secret.
 4. **Add the vault item.** In 1Password, in the vault named in
    `onepassword_default_vault`, keep an item with the project's API key (a
    field `credential`, `password` or `api key`) and the signing secret (a
@@ -2126,9 +2135,52 @@ sent, you also have to ask it yourself, in your own chat with it.
    token; add the item there on [the secrets page](#the-secrets-page).
 5. **Set the options** and restart: `phone_enabled` on, `phone_transfer_number`
    (your mobile, for example), `phone_line_number` (the number of the line
-   itself), and optionally `phone_owner_name`, `live_voices` and
-   `live_api_host`. After the restart the log says
-   `phone: enabled, webhook at …`, or names what is missing.
+   itself), and optionally `phone_owner_name` and `live_voices`. For an OpenAI
+   project with EU data residency, `live_api_host` has to be
+   `eu.api.openai.com`; otherwise leave it empty. After the restart the log
+   says `phone: enabled, webhook at …`, or names what is missing.
+6. **Call the number** from any phone. The assistant should answer, and after
+   you hang up the two messages about the call should arrive in your chat. Do
+   not skip this: the log line in step 5 covers only Casa's side. Casa cannot
+   see whether your carrier sends it the calls, so a line that is set up wrong
+   there looks the same to Casa as a line nobody calls.
+7. **Forward your mobile**, if the assistant should take the calls you do not
+   pick up. Set this on the mobile itself, in its call settings or by dialling
+   a code. These are the usual codes on GSM networks; your carrier may use
+   others:
+
+   | Dial | What it does |
+   |---|---|
+   | `**004*<line number>#` | Forward calls when you do not answer, are busy or cannot be reached |
+   | `*#61#`, `*#67#`, `*#62#` | Show where calls go when you do not answer, are busy, or cannot be reached |
+   | `##004#` | Stop forwarding them |
+
+   Write the line's number with its country code. Then call your mobile from
+   another phone and let it ring: the assistant should answer.
+
+**Example: a line with Twilio.** In the Twilio Console:
+
+1. Under **Elastic SIP Trunking**, create a trunk. In its general settings,
+   turn on **Secure Trunking**. To let Casa put callers through, also turn on
+   **Call Transfers**, including transfers to the PSTN (ordinary phone
+   numbers), and set **Caller ID for Transfer Target** to `Transferor`, so that
+   Casa can recognise a call that comes back.
+2. Under **Origination**, add the SIP address from step 1 above. For the
+   fallback, set the trunk's **Disaster Recovery URL** to a page that returns
+   TwiML, for example a short spoken message.
+3. Under **Numbers**, add your phone number to the trunk.
+4. Check the number's region. Twilio keeps separate settings, call logs and
+   API keys for each region, and a number uses only the settings of its
+   **active region**, shown in the number's **Regional** tab. The trunk has to
+   exist in that region and the number has to be attached to it there. If you
+   change the active region later, set up the trunk in the new region first;
+   otherwise calls stop arriving, and Casa cannot warn you.
+
+**When no calls arrive.** Call the line's number directly. If the assistant
+answers, the line works, and the forwarding on your mobile is the thing to
+check. If it does not answer, look for the call in your carrier's call log.
+With Twilio, look in the log of the number's active region, and check that the
+number is attached to the trunk in that region.
 
 **Changing what the assistant says.** The instructions for the call are files
 in `/config/phone/prompts/` (`agent.md` for the voice, `lines.yaml` for the
