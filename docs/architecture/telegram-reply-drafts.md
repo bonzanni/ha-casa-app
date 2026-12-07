@@ -39,7 +39,9 @@ takes it off every stream update and holds one still being written, so the draft
 until the first word after it ([`output-boundary.md`](output-boundary.md)). When the model is done,
 `Agent.handle_message` ends the stream and the reply goes out through the ordinary send:
 `send_response` for a reply, `send` for Casa's own line. Nothing is sent early and edited
-later.
+later. Ending the stream only stops its calls: the draft goes when the bot sends a message,
+or when Telegram drops it, about 30 s later; the Bot API has no call that removes one. So a
+turn that sends nothing clears its draft itself (INV-TG-027).
 
 **The model never waits on the network.** The callback releases the turn's typing lease at
 its first call — until then "typing…" shows beside the empty draft — and otherwise only
@@ -92,9 +94,23 @@ the agent is then told, with a line of Casa's, which of them the Stop ended
 is logged and the reply still goes. The draft therefore never outlives the turn, and nothing
 waits on a draft to deliver the answer.
 
-What it does not cover: what the client shows of a draft once it is ended — after a turn that
-sends nothing, an empty draft stays until Telegram removes it on its own; a reply too long
-for one message is split into several by the ordinary send, as any reply is.
+What it does not cover: what the client shows of a draft once it is ended — that is
+INV-TG-027 for a turn that sends nothing; a reply too long for one message is split into
+several by the ordinary send, as any reply is.
+
+**INV-TG-027**: A turn that ends sending nothing, after its stream made a draft call, sends one silent message holding one invisible character and deletes it at once, which takes the draft off the screen — unless another draft is being written in the same chat.
+
+`TelegramChannel.turn_finished`, the hook `handle_message` calls when it sends nothing, does
+it (`TelegramChannel._clear_draft`). A message from the bot is the one thing that removes a
+draft; with no notification and nothing visible in it, and deleted straight away, it leaves
+no trace in the chat, the chat list or the notifications (checked on a phone). The stream's
+`shown` flag is set before each draft call, so a call cut short by the turn's end counts. A
+newer draft in the same chat — another turn already writing there — would be removed with
+it, so then nothing is sent. A turn whose approval card follows clears its draft before the
+card is posted; the card would have removed it as well.
+
+What it does not cover: a turn whose final send fails — its draft goes when Telegram drops
+it; and a failed clear, which is logged and leaves the draft to Telegram.
 
 **INV-TG-024**: A stop update acts only on a draft the receiving endpoint is writing now, in the chat the update names — it ends that stream and asks the turn the draft was opened for to stop; every other update, and every other press, is left alone and nothing is sent.
 
@@ -161,9 +177,11 @@ stop key; the turn then ends through its normal end, as a Stop press does.
 - `casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel.create_on_token`
 - `casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel._send_draft`
 - `casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel._on_stop_update`
+- `casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel._clear_draft`
 
 **Tests**
 - `tests/test_telegram_draft_stream.py`
+- `tests/test_silent_turn_draft_clear.py`
 - `tests/test_telegram_stop_update.py`
 - `tests/test_turn_stop.py`
 - `tests/test_sdk_pool_stop.py`

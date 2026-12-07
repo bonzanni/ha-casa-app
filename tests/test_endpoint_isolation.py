@@ -275,8 +275,11 @@ async def test_a_turn_on_222_is_answered_through_222_only(pair):
     sent = [(name, kw["text"] if "text" in kw else kw["api_kwargs"]["rich_message"]["markdown"])
             for name, kw in calls(pair.finance)
             if name in ("send_message_draft", "send_message", "do_api_request")]
+    # turn_finished clears a draft that was shown (#1781), and does so through
+    # the same bot as everything else of the turn.
     assert sent == [("do_api_request", "partial"),
-                    ("do_api_request", "the answer")]
+                    ("do_api_request", "the answer"),
+                    ("send_message", "\u2060")]
 
 
 # ---------------------------------------------------------------------------
