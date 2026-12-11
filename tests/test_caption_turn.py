@@ -94,6 +94,47 @@ async def test_a_captioned_file_is_stored_and_runs_one_turn_with_the_caption_ver
     assert turn.trusted_user_origin is not None
 
 
+_CANNOT_OPEN = ("You cannot open this kind with Read; to use it, pass it to a "
+                "plugin tool with share_inbound_file.")
+
+
+async def test_a_captioned_office_files_note_says_read_cannot_open_it(wired, monkeypatch):
+    from test_agent_inbox import OFFICE
+
+    async def fetch(bot, file_id, cap):
+        return OFFICE
+    monkeypatch.setattr(ai, "fetch_telegram_file", fetch)
+    ch, bus = _ch()
+    await ch._on_non_text_message(NS(message=_file_msg(
+        CAPTION, document=_doc("notes.docx"))))
+    [stored] = wired.list_files()
+    [turn] = await _drain_bus(bus)
+    assert turn.content == CAPTION                     # the operator's words, untouched
+    rf = turn.context["_received_file"]
+    assert rf["files"] == [{"path": stored.path, "name": "notes.docx"}]
+    assert stored.path in rf["note"] and rf["note"].endswith(_CANNOT_OPEN)
+
+
+async def test_an_albums_note_names_the_file_read_cannot_open():
+    from channels.telegram import caption_file_note
+    note = caption_file_note([("a.pdf", "PDF", "1 KB", "/r/1-a.pdf"),
+                              ("b.docx", "DOCX", "1 KB", "/r/2-b.docx")], album=True)
+    assert note.count(_CANNOT_OPEN) == 1 and note.endswith(f" b.docx: {_CANNOT_OPEN}")
+
+
+async def test_a_captioned_pdfs_note_says_nothing_of_read(wired):
+    ch, bus = _ch()
+    await ch._on_non_text_message(NS(message=_file_msg(CAPTION)))
+    [stored] = wired.list_files()
+    [turn] = await _drain_bus(bus)
+    note = turn.context["_received_file"]["note"]
+    # Everything after the file's facts, to the end: nothing follows it.
+    assert note.startswith("The person sent a file with this message: ")
+    assert note.endswith(
+        f"). It is in your inbox at {stored.path}; that path is for your tools, "
+        "not for your reply. Their message is the caption they wrote on the file.")
+
+
 @pytest.mark.parametrize("caption", [None, "", "   \n"])
 async def test_a_file_without_a_caption_is_acknowledged_and_runs_no_turn(wired, caption):
     ch, bus = _ch()

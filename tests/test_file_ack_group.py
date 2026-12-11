@@ -113,12 +113,12 @@ async def test_an_album_handled_concurrently_still_gets_one_message(wired):
 async def test_a_refused_file_is_reported_in_the_same_message(wired):
     ch, _ = _ch(fail_reaction=True)
     await _send(ch, "a.pdf", group="g1")
-    await _send(ch, "notes.docx", group="g1")
+    await _send(ch, "notes.pages", group="g1")
     await _send(ch, "huge.pdf", group="g1", size=ai.CAP_BYTES + 1)
     [text] = _chat(ch)
-    first, docx, huge = text.split("\n")
+    first, pages, huge = text.split("\n")
     assert first.startswith("Got a.pdf — 1 KB.")
-    assert docx.startswith("notes.docx: I can't open a .docx")
+    assert pages.startswith("notes.pages: I can't take a .pages")
     assert huge.startswith("huge.pdf: That PDF is more than")
 
 
@@ -188,20 +188,20 @@ async def test_a_caption_written_on_the_last_file_still_covers_the_album(wired):
 async def test_an_album_caption_leaves_the_refusals_in_the_message(wired):
     ch, bus = _ch()
     await asyncio.gather(_send(ch, "a.pdf", "file these", group="g1"),
-                         _send(ch, "notes.docx", group="g1"))
+                         _send(ch, "notes.pages", group="g1"))
     [turn] = await _drain_bus(bus)
     assert [f["name"] for f in turn.context["_received_file"]["files"]] == ["a.pdf"]
     [text] = _chat(ch)
-    assert text.startswith("notes.docx: I can't open a .docx")
+    assert text.startswith("notes.pages: I can't take a .pages")
 
 
 async def test_a_refused_captioned_file_still_has_its_album_acted_on(wired):
     ch, bus = _ch()
-    await asyncio.gather(_send(ch, "notes.docx", "file these", group="g1"),
+    await asyncio.gather(_send(ch, "notes.pages", "file these", group="g1"),
                          _send(ch, "a.pdf", group="g1"))
     [turn] = await _drain_bus(bus)
     assert [f["name"] for f in turn.context["_received_file"]["files"]] == ["a.pdf"]
-    assert [t[:32] for t in _chat(ch)] == ["notes.docx: I can't open a .docx"]
+    assert [t[:34] for t in _chat(ch)] == ["notes.pages: I can't take a .pages"]
 
 
 async def test_an_album_caption_with_no_turn_acknowledges_every_file(wired):
@@ -387,8 +387,8 @@ async def test_a_refused_file_beside_stored_ones_gets_only_its_line(wired):
     await _send(ch, "b.pdf")
     assert len(bot.reactions) == 2
     assert list(bot.chat.values()) == [
-        "notes.xyz: I can't open a .xyz, so I haven't kept it. "
-        "PDFs, images, and text or CSV files all work."]
+        "notes.xyz: I can't take a .xyz, so I haven't kept it. "
+        "PDFs, images, text or CSV files, and Word, Excel or PowerPoint files all work."]
 
 
 async def test_a_file_whose_reaction_fails_gets_todays_line(wired):
@@ -407,3 +407,21 @@ async def test_a_captioned_file_gets_a_thumbs_up_and_its_turn(wired):
     [turn] = await _drain_bus(bus)
     assert turn.content == "add it to the invoices"
     assert bot.reactions == [(OPERATOR, 42)] and bot.chat == {}
+
+
+async def test_a_group_with_an_office_file_drops_the_read_promise(wired, monkeypatch):
+    """Read cannot open a Word file, so a listing that covers one promises no
+    read; the suffix alone decides."""
+    from test_agent_inbox import OFFICE, PDF
+
+    async def fetch(bot, file_id, cap):
+        return OFFICE if file_id == "docx" else PDF
+    monkeypatch.setattr(ai, "fetch_telegram_file", fetch)
+    ch, _ = _ch(fail_reaction=True)
+    await _send(ch, "a.pdf")
+    msg = _file_msg(None, document=NS(file_id="docx", file_name="b.docx", file_size=1234))
+    msg.message_id = next(_mids)
+    await ch._on_non_text_message(NS(message=msg))
+    assert _chat(ch) == [f"Got 2 files: a.pdf (1 KB), b.docx (1 KB). "
+                         f"I'll keep them {DAYS} days."]
+    assert sorted(f.ext for f in wired.list_files()) == [".docx", ".pdf"]

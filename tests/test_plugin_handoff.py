@@ -426,3 +426,24 @@ def test_share_is_granted_to_the_assistant_only():
                                "roles/resident/assistant/role.yaml"]
     with open(os.path.join(base, "roles/resident/assistant/role.yaml")) as fh:
         assert "mcp__casa-framework__share_inbound_file" in yaml.safe_load(fh)["tools"]["allowed"]
+
+
+async def test_an_office_file_is_shared_under_the_operators_name(inbox, handoff):
+    """A Word file Read cannot open reaches a plugin under the operator's name,
+    and handing it off clears the turn's "hasn't opened" line."""
+    import tools
+    import output_boundary as ob
+    from test_agent_inbox import OFFICE
+    await inbox.publish(OFFICE, ".docx", "notes.docx")
+    [f] = inbox.list_files()
+    scope = ob.TurnScope(id="t1", cid="c", role="assistant", display_name="Alex",
+                         channel="telegram", message_type="channel_in")
+    origin = {"role": "assistant", "turn_scope": scope}
+    await _call(tools.list_inbound_files, {}, origin)
+    assert scope.admit(ob.IntentKind.FINAL_REPLY, "x").annotations == (
+        "(Alex hasn't opened “notes.docx”.)",)
+    text = await _call(tools.share_inbound_file, {"path": f.path}, origin)
+    shared = next(line for line in text.splitlines() if line.startswith(handoff))
+    assert shared.endswith("notes.docx")
+    assert ch.capture(shared, root=handoff) == ("notes.docx", OFFICE)
+    assert scope.admit(ob.IntentKind.FINAL_REPLY, "x").annotations == ()

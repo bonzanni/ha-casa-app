@@ -1,9 +1,12 @@
 """Inbound files for the Telegram default agent (#1036).
 
-A PDF, image or text file the operator sends in the Telegram DM is downloaded,
-checked, and published into a per-role ``ready/`` directory that the agent's own
-``Read`` tool may open. Arrival runs no agent turn: Casa stores the file and
-acknowledges it; the agent reads it later, when asked.
+A PDF, image, text, Word, Excel or PowerPoint file the operator sends in the
+Telegram DM is downloaded, checked, and published into a per-role ``ready/``
+directory that the agent's own ``Read`` tool may open. ``Read`` opens the PDFs,
+images and text files; the Office files are stored for a plugin, which the agent
+hands one to with ``share_inbound_file`` (``cannot_open_note``). Arrival runs no
+agent turn: Casa stores the file and acknowledges it; the agent uses it later,
+when asked.
 
 Layout, per role::
 
@@ -51,7 +54,9 @@ from pathlib import Path
 from typing import Awaitable, Callable
 
 import atomic_io
-from media_policies import _accepts_pdf, _accepts_photo, _accepts_text
+from media_policies import (
+    _accepts_office, _accepts_pdf, _accepts_photo, _accepts_text,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -95,7 +100,27 @@ INBOUND_POLICIES: dict[str, Callable[[bytes], bool]] = {
     ".txt": _accepts_text,
     ".md": _accepts_text,
     ".csv": _accepts_text,
+    # Word, Excel and PowerPoint files. ``Read`` cannot open them: they are
+    # stored for a plugin, which the agent hands one to with
+    # ``share_inbound_file``. The predicate is the outbound ``office`` kind's.
+    ".docx": _accepts_office,
+    ".xlsx": _accepts_office,
+    ".pptx": _accepts_office,
 }
+
+#: The suffixes the agent's ``Read`` tool can open. Every other stored kind
+#: gets ``cannot_open_note`` wherever Casa tells the agent about the file.
+READABLE_EXTS = frozenset({".pdf", ".png", ".jpg", ".jpeg", ".txt", ".md", ".csv"})
+
+
+def cannot_open_note(ext: str) -> str:
+    """The sentence that tells the agent ``Read`` cannot open a stored file of
+    this suffix, or ``""`` for a suffix it can open. What she does with such a
+    file is hers to judge; this only states the fact."""
+    if ext in READABLE_EXTS:
+        return ""
+    return ("You cannot open this kind with Read; to use it, pass it to a "
+            "plugin tool with share_inbound_file.")
 
 #: The only names ``ready/`` may hold. Anything else is not Casa's and is removed.
 _NAME_RE = re.compile(r"^(\d{13})-([0-9a-f]{16})(\.[a-z]{2,4})$")

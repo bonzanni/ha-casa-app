@@ -8086,11 +8086,14 @@ def _inbound_kind(ext: str) -> str:
     "list_inbound_files",
     "List the files the operator has sent you in Telegram, newest first: the "
     "name they gave it, its kind, size, age, and the path to open it with the "
-    "Read tool. Listing a file is not reading it — open it before saying "
+    "Read tool or, for a kind Read cannot open (its entry says so), to pass to "
+    "share_inbound_file. Listing a file is not reading it — open it before saying "
     f"anything about its contents. Files are kept for {_inbox_days()} days.",
     {},
 )
 async def list_inbound_files(args: dict) -> dict:
+    import agent_inbox
+
     _origin = _snapshot_origin()   # #1038: the entry snapshot, like every emitter
     inbox = _inbox_for_executing_agent()
     if inbox is None:
@@ -8111,14 +8114,16 @@ async def list_inbound_files(args: dict) -> dict:
             files=tuple((f.path, f.display_name) for f in files)))
     now = time.time()
     lines = ["Files the operator sent you, newest first. Listing a file is not "
-             "reading it: open one with the Read tool before describing it."]
+             "reading it: before describing one, open it with the Read tool, or "
+             "do what its entry says when Read cannot open it."]
     for i, f in enumerate(files, 1):
         shown = f'"{f.display_name}"' if f.display_name != f.name else f"a {_inbound_kind(f.ext)}"
         size = (f"{f.size / (1024 * 1024):.1f} MB" if f.size >= 1024 * 1024
                 else f"{max(1, f.size // 1024)} KB")
+        note = agent_inbox.cannot_open_note(f.ext)
         lines.append(f"{i}. {shown} — {f.ext.lstrip('.').upper()}, {size}, "
                      f"received {_age_words(now - f.published_at)}\n"
-                     f"   path: {f.path}")
+                     f"   path: {f.path}" + (f" — {note}" if note else ""))
     return _text_result("\n".join(lines))
 
 

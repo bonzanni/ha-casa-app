@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-09-22
+last_reviewed: 2026-12-11
 ---
 
 # Inbound files
@@ -28,15 +28,19 @@ reaction did not go through, gets a line instead, and files sent together share 
 later, in an ordinary text turn, when the operator asks: it calls `list_inbound_files` to find
 the path, then opens it with the `Read` tool it already has. A caption on the file is that
 asking, sent with the file: the stored file's caption becomes one ordinary turn (below). A read puts the file into the model request (a PDF becomes a document block),
-which is why the size cap is set by the request, not by Telegram's download limit.
+which is why the size cap is set by the request, not by Telegram's download limit. A Word,
+Excel or PowerPoint file is stored the same way for a plugin: `Read` cannot open it, so its
+`list_inbound_files` entry, a caption turn's note and a task's file line tell the agent so and
+point her to `share_inbound_file` (`agent_inbox.py::cannot_open_note`).
 
 **Only the operator's direct chat, only a closed set of kinds.** A file is downloaded only
 from the operator in the direct chat. An update from any other chat is
 logged and dropped, exactly as a text message from it is; a sender who is not the operator
 in the configured chat is refused. In the direct chat a document is accepted when its final filename suffix is one of `.pdf`, `.png`,
-`.jpg`, `.jpeg`, `.txt`, `.md` or `.csv`, and a photo is accepted as its largest size. Each
+`.jpg`, `.jpeg`, `.txt`, `.md`, `.csv`, `.docx`, `.xlsx` or `.pptx`, and a photo is accepted as its largest size. Each
 extension maps to a content predicate borrowed from the outbound media policies — PDF magic,
-PNG/JPEG signature, decodable text — and bytes that fail it are refused as a mismatch. The
+PNG/JPEG signature, decodable text, a zip signature carrying an Office package's
+content-types item name — and bytes that fail it are refused as a mismatch. The
 text predicate checks encoding, never structure, so a malformed `.csv` is stored as the text
 file it is. Every other kind — voice, video, sticker, contact, a chat notice such as a pin,
 anything Telegram adds later — gets a refusal naming what does work.
@@ -134,7 +138,8 @@ caption's turn has taken its files, a later caption starts a turn of its own. On
 "Got a.pdf — 1 KB. Ask me any time and I'll read it. I'll keep it 7 days.";
 several read "Got 3 files: a.pdf (34 KB), b.pdf (37 KB), c.pdf (12 KB). Ask me any time and
 I'll read them. I'll keep them 7 days.", followed by one line per file that was refused or
-failed, prefixed with its name. Files a dispatched caption turn covers are her reply's and
+failed, prefixed with its name. Either drops the "Ask me any time" sentence when a file it
+lists is one `Read` cannot open. Files a dispatched caption turn covers are her reply's and
 leave the message — so a captioned album with nothing refused draws her reply alone, and a
 message whose every file a turn later took over is deleted. A file whose turn was not
 dispatched stays in the message as an uncaptioned one. An edit that fails sends the whole
@@ -248,7 +253,7 @@ uncertainty reply is sent (INV-INBOX-005, INV-FILE-006). Sending the file again 
 name.
 
 **The folder is full.** The refusal says the oldest files go after seven days and offers to
-read one already held (INV-INBOX-004).
+talk about one already held (INV-INBOX-004).
 
 **The sweep finds something Casa did not write.** It removes it and logs at WARN; one
 failing inbox never stops the sweep of another.
@@ -257,8 +262,10 @@ failing inbox never stops the sweep of another.
 
 **A new accepted kind** is one row in `agent_inbox.py::INBOUND_POLICIES`: an extension and a
 content predicate that is total over bytes. The refusal wording in the channel names the
-accepted kinds and must change with it. Accepting a kind the agent's `Read` cannot open is
-storing a file for a consumer that does not exist.
+accepted kinds and must change with it. A kind the agent's `Read` cannot open needs a
+consumer, which today is a plugin reached through `share_inbound_file`; leaving it out of
+`agent_inbox.py::READABLE_EXTS` is what makes Casa tell the agent so and drop the read
+promise from the operator's line.
 
 **Another role receiving files** is a second `wire` call for that role, and with it a second
 standing read grant — decide it as a grant, not as plumbing.

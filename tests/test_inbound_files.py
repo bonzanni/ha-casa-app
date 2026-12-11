@@ -18,6 +18,7 @@ import pytest
 import agent_inbox as ai
 from config import HooksConfig
 from hooks import resolve_hooks
+from test_agent_inbox import OFFICE
 from two_endpoints import CASA_BOT
 
 PDF = b"%PDF-1.4\n" + b"x" * 64
@@ -197,8 +198,8 @@ async def test_the_largest_photo_size_is_the_one_fetched(wired, fake_telegram_bo
 
 
 @pytest.mark.parametrize("attach,expect", [
-    ({"document": _doc("archive.zip")}, "I can't open a .zip"),
-    ({"document": _doc("noext")}, "I can't open a file like that"),
+    ({"document": _doc("archive.zip")}, "I can't take a .zip"),
+    ({"document": _doc("noext")}, "I can't take a file like that"),
     ({"sticker": NS(file_id="s")}, "I can't read a sticker"),
     ({"voice": NS(file_id="v")}, "I can't read a voice message"),
     ({"web_app_data": NS(data="payload")}, "I can't read a Web App result"),
@@ -217,7 +218,8 @@ async def test_a_pin_is_answered_not_silent(fake_telegram_bot, wired):
     ch = _channel(fake_telegram_bot)
     await ch._on_non_text_message(_update(_msg(pinned_message=_msg(document=_doc()))))
     assert _replies(fake_telegram_bot) == [
-        "I can't do anything with that — I only take PDFs, images, and text or CSV files."]
+        "I can't do anything with that — I only take PDFs, images, text or CSV "
+        "files, and Word, Excel or PowerPoint files."]
 
 
 async def test_a_non_operator_is_refused_and_nothing_is_fetched(fake_telegram_bot, wired, monkeypatch):
@@ -292,6 +294,59 @@ def test_every_outcome_has_its_own_honest_line():
     assert f"{ai.MAX_BYTES // (1024 * 1024)} MB" in lines[ai.Outcome.FULL]
 
 
+def test_a_stored_office_file_is_not_promised_a_read():
+    """Read cannot open a Word file, so its stored line promises no read; a
+    PDF's line is unchanged."""
+    from channels.telegram import _InboundClass, _inbound_reply
+    days = ai.RETENTION_S // 86400
+    stored = ai.Receipt(ai.Outcome.STORED, name="n", size=34 * 1024)
+    docx = _inbound_reply(stored, _InboundClass(True, display_name="x.docx", ext=".docx"))
+    pdf = _inbound_reply(stored, _InboundClass(True, display_name="x.pdf", ext=".pdf"))
+    assert docx == f"Got x.docx — 34 KB. I'll keep it {days} days."
+    assert pdf == (f"Got x.pdf — 34 KB. Ask me any time and I'll read it. "
+                   f"I'll keep it {days} days.")
+
+
+async def test_an_office_mismatch_does_not_say_what_the_file_is(
+        wired, fake_telegram_bot, monkeypatch):
+    """An old-format or password-protected Word file is not a zip at all, so it
+    fails the check while being a Word file to its owner: the line says the
+    check failed, not that the file is something else. A PDF's line is as it
+    was."""
+    compound = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 504
+
+    async def fetch(bot, file_id, cap):
+        return compound
+    monkeypatch.setattr(ai, "fetch_telegram_file", fetch)
+    pdf_bot = type(fake_telegram_bot)()         # its own chat: one line each
+    await _channel(fake_telegram_bot)._on_non_text_message(
+        _update(_msg(document=_doc("notes.docx"))))
+    await _channel(pdf_bot)._on_non_text_message(
+        _update(_msg(document=_doc("notes.pdf"))))
+    assert _replies(fake_telegram_bot) == [
+        "I couldn't confirm notes.docx is a Word file, so I've left it. "
+        "A password-protected file fails this check."]
+    assert _replies(pdf_bot) == [
+        "That's named notes.pdf but the contents aren't a PDF, so I've left it."]
+    assert wired.list_files() == []
+
+
+async def test_a_full_inbox_of_office_files_does_not_offer_a_read(
+        wired, fake_telegram_bot, monkeypatch):
+    for n in range(ai.MAX_FILES):
+        assert (await wired.publish(OFFICE, ".docx", f"{n}.docx")).outcome is ai.Outcome.STORED
+
+    async def fetch(bot, file_id, cap):
+        return OFFICE
+    monkeypatch.setattr(ai, "fetch_telegram_file", fetch)
+    ch = _channel(fake_telegram_bot)
+    await ch._on_non_text_message(_update(_msg(document=_doc("one-more.docx"))))
+    [reply] = _replies(fake_telegram_bot)
+    assert reply.startswith("I've no room for another file")
+    assert reply.endswith("try again then, or ask me about one I have.")
+    assert len(wired.list_files()) == ai.MAX_FILES
+
+
 async def test_flood_control_is_honoured_once(fake_telegram_bot, wired):
     """Telegram's RetryAfter is an instruction to try again after a stated wait.
     The refusal is delivered on the second attempt rather than lost."""
@@ -308,7 +363,7 @@ async def test_flood_control_is_honoured_once(fake_telegram_bot, wired):
     ch = _channel(fake_telegram_bot)
     await ch._on_non_text_message(_update(_msg(document=_doc("archive.zip"))))
     assert len(calls) == 2
-    assert _replies(fake_telegram_bot)[0].startswith("I can't open a .zip")
+    assert _replies(fake_telegram_bot)[0].startswith("I can't take a .zip")
 
 
 async def test_flood_control_twice_gives_up_without_hanging(fake_telegram_bot, wired):
@@ -501,3 +556,34 @@ async def test_a_file_received_seconds_ago_reads_just_now(wired, monkeypatch, ag
 
     monkeypatch.setattr(wired, "list_files", aged)
     assert words in await _call_list("assistant")
+
+
+_CANNOT_OPEN = ("You cannot open this kind with Read; to use it, pass it to a "
+                "plugin tool with share_inbound_file.")
+
+
+async def test_the_listing_says_which_files_read_cannot_open(wired):
+    pdf = await wired.publish(PDF, ".pdf", "statement-q3.pdf")
+    docx = await wired.publish(OFFICE, ".docx", "notes.docx")
+    text = await _call_list("assistant")
+    pdf_path = os.path.join(wired.ready_dir, pdf.name)
+    docx_path = os.path.join(wired.ready_dir, docx.name)
+    assert pdf_path in text and docx_path in text
+    assert text.count(_CANNOT_OPEN) == 1
+    [docx_entry] = [e for e in text.split("\n") if docx_path in e]
+    [pdf_entry] = [e for e in text.split("\n") if pdf_path in e]
+    assert _CANNOT_OPEN in docx_entry and _CANNOT_OPEN not in pdf_entry
+
+
+async def test_a_listing_of_office_files_only_reads_true_as_a_whole(wired):
+    await wired.publish(OFFICE, ".docx", "a.docx")
+    await wired.publish(OFFICE, ".docx", "b.docx")
+    first, second = wired.list_files()
+    assert await _call_list("assistant") == (
+        "Files the operator sent you, newest first. Listing a file is not reading "
+        "it: before describing one, open it with the Read tool, or do what its "
+        "entry says when Read cannot open it.\n"
+        f'1. "{first.display_name}" — DOCX, 1 KB, received just now\n'
+        f"   path: {first.path} — {_CANNOT_OPEN}\n"
+        f'2. "{second.display_name}" — DOCX, 1 KB, received just now\n'
+        f"   path: {second.path} — {_CANNOT_OPEN}")

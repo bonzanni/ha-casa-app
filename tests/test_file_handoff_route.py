@@ -71,7 +71,7 @@ async def test_an_unaddressed_file_takes_todays_path_byte_for_byte(routed, wired
     assert routed.notices == []
 
 
-@pytest.mark.parametrize("name", ["statement-q3.pdf", "notes.docx"])
+@pytest.mark.parametrize("name", ["statement-q3.pdf", "notes.pages"])
 async def test_a_file_replying_to_a_specialists_post_is_ellens_byte_for_byte(routed, wired, name):
     """The same outcome as an unaddressed file: Ellen's inbox and her
     acknowledgement (or her refusal of a kind she cannot take), never the
@@ -85,6 +85,31 @@ async def test_a_file_replying_to_a_specialists_post_is_ellens_byte_for_byte(rou
     assert routed.bot.reactions == plain_bot.reactions
     assert ai.get_inbox(FIN).list_files() == [] and routed.notices == []
     assert routed.ch._turn_tasks == set()
+
+
+async def test_a_word_file_is_stored_on_either_route(routed, wired, monkeypatch):
+    """A Word file is kept in Ellen's inbox whether it replies to a specialist's
+    post or arrives on its own: stored under its own suffix, byte for byte, with
+    one acknowledgement, and never in the specialist's folder."""
+    from test_agent_inbox import OFFICE
+
+    async def fetch(bot, file_id, cap):
+        return OFFICE
+    monkeypatch.setattr(ai, "fetch_telegram_file", fetch)
+    seen: set[str] = set()
+    for n, msg in enumerate((_reply_msg(name="notes.docx"), _plain_msg(name="notes.docx")),
+                            start=1):
+        await routed.ch._on_non_text_message(_update(msg))
+        await _settle(routed.ch)
+        files = wired.list_files()
+        assert len(files) == n
+        [added] = [f for f in files if f.name not in seen]     # the one this send stored
+        seen.add(added.name)
+        assert added.name.endswith(".docx") and added.display_name == "notes.docx"
+        with open(added.path, "rb") as fh:
+            assert fh.read() == OFFICE
+        assert len(routed.bot.reactions) == n and _replies(routed.bot) == []
+        assert ai.get_inbox(FIN).list_files() == [] and routed.notices == []
 
 
 async def test_an_armed_file_for_a_card_of_no_task_is_ellens_and_spends_the_arming(routed, wired):

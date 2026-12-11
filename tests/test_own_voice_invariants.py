@@ -718,6 +718,28 @@ async def test_a_file_sent_to_a_live_delegations_post_reaches_it_and_its_build_r
     assert agent_inbox.task_file_granted(did, path)
     assert await _reads(Held.built.captured_options, path)
     assert _queued(world.bus, "finance") == []
+    # The whole line: Read opens a PDF, so nothing follows it.
+    assert line == f"[casa file] receipt.pdf at {path} — sent as a reply to your post"
+    Held.release.set()
+    await call
+    await _settled()
+
+
+async def test_a_word_file_sent_to_a_live_task_is_named_as_one_read_cannot_open(
+        world, monkeypatch, downloads):
+    from test_agent_inbox import OFFICE
+
+    async def fetch(bot, file_id, cap, **_kw):
+        return OFFICE
+    monkeypatch.setattr(agent_inbox, "fetch_telegram_file", fetch)
+    call, did = await _live_delegation(world, monkeypatch)
+    await _handle(world.alex, _file("notes.docx", reply_to=500))
+    first, note = Held.built.writes[-1].split("\n")
+    assert first.startswith("[casa file] notes.docx at ")
+    path = first.split(" at ", 1)[1].split(" — ", 1)[0]
+    assert path.endswith(".docx") and agent_inbox.task_file_granted(did, path)
+    assert note == ("You cannot open this kind with Read; to use it, pass it to a "
+                    "plugin tool with share_inbound_file.")
     Held.release.set()
     await call
     await _settled()
