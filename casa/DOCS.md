@@ -779,8 +779,9 @@ for example to file it — clears it for the rest of the turn. With several file
 none opened, the line counts them: *(Ellen hasn't opened any of the 3
 files Ellen listed.)* A file you send with a caption is that turn's own file, and the line
 names only it; a captioned album makes every
-kept file of the album the turn's own, and the line counts those. The line never holds back or changes her own words — it
-is added, nothing is taken away. A reply about a file she neither listed nor tried to open carries no line;
+kept file of the album the turn's own, and the line counts those. In every case the line leaves out
+Word, Excel and PowerPoint files (v0.396.1), which she cannot open: they are neither named nor counted. The line never holds back or changes her own words — it
+is added, nothing is taken away. A file that did not come with that turn's message and that she neither listed nor tried to open adds no line;
 that case is still down to her instructions.
 
 ## Voice pipeline

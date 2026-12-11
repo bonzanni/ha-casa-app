@@ -430,18 +430,20 @@ def test_share_is_granted_to_the_assistant_only():
 
 async def test_an_office_file_is_shared_under_the_operators_name(inbox, handoff):
     """A Word file Read cannot open reaches a plugin under the operator's name,
-    and handing it off clears the turn's "hasn't opened" line."""
+    and handing it off clears the turn's "hasn't opened" line — which names
+    only the listed file Read can open."""
     import tools
     import output_boundary as ob
     from test_agent_inbox import OFFICE
+    await inbox.publish(PDF, ".pdf", "a.pdf")
     await inbox.publish(OFFICE, ".docx", "notes.docx")
-    [f] = inbox.list_files()
+    [f] = [f for f in inbox.list_files() if f.path.endswith(".docx")]
     scope = ob.TurnScope(id="t1", cid="c", role="assistant", display_name="Alex",
                          channel="telegram", message_type="channel_in")
     origin = {"role": "assistant", "turn_scope": scope}
     await _call(tools.list_inbound_files, {}, origin)
     assert scope.admit(ob.IntentKind.FINAL_REPLY, "x").annotations == (
-        "(Alex hasn't opened “notes.docx”.)",)
+        "(Alex hasn't opened “a.pdf”.)",)
     text = await _call(tools.share_inbound_file, {"path": f.path}, origin)
     shared = next(line for line in text.splitlines() if line.startswith(handoff))
     assert shared.endswith("notes.docx")

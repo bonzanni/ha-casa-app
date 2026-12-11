@@ -37,8 +37,8 @@ state it: the writer inspects `text` only for emptiness, and deciding whether pr
 operator-facing is a heuristic with false positives, so the surface a model reads *before*
 calling is the only place the guarantee can be made.
 
-**A reminder set without opening the file it is about carries that fact to the turn that
-sends it.** When the setting turn had listed inbound files and neither opened nor shared any, `set_reminder`
+**The unopened-file disclosure travels with a reminder to the turn that
+sends it.** When the setting turn's file obligation is undischarged and holds a file `Read` can open, `set_reminder`
 resolves the disclosure at creation into the entry's `output_note` — `(<persona> wrote
 this without opening “<file>”.)` — beside the unchanged prompt, and reports it in its result.
 Every route that builds the entry's `TriggerSpec` — the boot loader, the immediate

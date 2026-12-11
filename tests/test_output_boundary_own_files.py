@@ -272,3 +272,53 @@ async def test_a_document_without_a_display_name_is_not_listed_as_a_photo(inbox)
     text = await _call(tools.list_inbound_files, {}, _scope())
     assert "a photo" not in text
     assert "1. a file — PDF" in text
+
+
+# --- a file Read cannot open is never named or counted ------------------------------------------
+# No read can clear the line for a Word, Excel or PowerPoint file, so the line
+# leaves it out; the obligation itself is armed as before.
+
+@pytest.mark.parametrize("ext", [".docx", ".xlsx", ".pptx"])
+async def test_a_listing_of_only_a_file_read_cannot_open_carries_no_line(inbox, ext):
+    from test_agent_inbox import OFFICE
+    await inbox.publish(OFFICE, ext, "notes" + ext)
+    s = _scope()
+    await _call(tools.list_inbound_files, {}, s)
+    a = s.admit(K.FINAL_REPLY, "I can't open Word files.")
+    assert a.annotations == () and str(a) == "I can't open Word files."
+    stored = s.admit(K.STORED, "later")
+    assert stored.annotations == () and stored.note == ""
+
+
+async def test_an_own_unreadable_file_carries_no_line_and_a_listing_does_not_widen_it(inbox):
+    from types import SimpleNamespace as NS
+    from test_agent_inbox import OFFICE
+    own = await inbox.publish(OFFICE, ".xlsx", "budget.xlsx")
+    await inbox.publish(PDF, ".pdf", "invoice.pdf")
+    path = os.path.join(inbox.ready_dir, own.name)
+    msg = NS(id="m", channel="telegram", type=NS(value="channel_in"),
+             context={"cid": "c", "_received_file": {
+                 "files": [{"path": path, "name": "budget.xlsx"}], "note": "n"}})
+    s = ob.TurnScope.mint(msg, NS(role="assistant", character=NS(name="Alex")))
+    assert s.admit(K.FINAL_REPLY, "x").annotations == ()
+    await _call(tools.list_inbound_files, {}, s)            # shows invoice.pdf too
+    assert set(s._read_before_describe().sources.values()) == {"own"}
+    assert s.admit(K.FINAL_REPLY, "x").annotations == ()
+    assert s.admit(K.STORED, "x").note == ""
+
+
+async def test_a_listing_of_readable_and_unreadable_files_names_only_the_readable(inbox):
+    from test_agent_inbox import OFFICE
+    await inbox.publish(PDF, ".pdf", "a.pdf")
+    await inbox.publish(OFFICE, ".docx", "notes.docx")
+    s = _scope()
+    await _call(tools.list_inbound_files, {}, s)
+    assert s.admit(K.FINAL_REPLY, "x").annotations == ("(Alex hasn't opened “a.pdf”.)",)
+    assert s.admit(K.STORED, "x").note == "(Alex wrote this without opening “a.pdf”.)"
+    await inbox.publish(PDF, ".pdf", "b.pdf")
+    s = _scope()
+    await _call(tools.list_inbound_files, {}, s)
+    assert s.admit(K.FINAL_REPLY, "x").annotations == (
+        "(Alex hasn't opened any of the 2 files Alex listed.)",)
+    assert s.admit(K.STORED, "x").note == (
+        "(Alex wrote this without opening any of the 2 files Alex listed.)")

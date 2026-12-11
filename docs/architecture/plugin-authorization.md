@@ -94,8 +94,8 @@ and registration measures the challenge text Casa renders from them
 is written from the model's own tool arguments, so it is model text: `register_challenge`
 resolves the scope before it creates the poster — the running turn's
 (`output_boundary.resolve_scope`) — the poster admits the card under it, and posts it
-as Casa's own text when neither is bound, so a challenge raised by a turn that listed an
-inbound file and neither opened nor shared one carries the same Casa line as the turn's other
+as Casa's own text when neither is bound, so a challenge raised by a turn that owes the
+unopened-file line carries the same Casa line as the turn's other
 output ([`output-boundary.md`](output-boundary.md)). A challenge whose request settles while
 its card is being written posts nothing (INV-PLUG-060).
 
