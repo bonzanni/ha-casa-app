@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-12
+last_reviewed: 2026-12-11
 ---
 
 # Plugin authorization
@@ -86,8 +86,11 @@ What the operator reads is an approval card, not the request itself
 ([`approval-cards.md`](approval-cards.md)): a separate model writes it from the call's facts —
 the requesting agent, the plugin, the tool as declared, the tool's own description and input
 schema when listed, the plugin's declared summary, and the arguments — and, when it cannot
-(a timeout, an error, an unusable reply), Casa posts a fallback with one labelled line per argument
-(for a call with no arguments, the plugin's own description of the tool). The canonical
+(a timeout, an error, an unusable reply), Casa posts a fallback naming the tool, with the
+plugin's own description of it and one labelled line per argument (INV-PLUG-063). While the
+tool's input schema is listed, no card shows an argument the tool does not declare, since the
+hook refuses such a call first; when the call could not be checked, the card says so in a line
+of Casa's own (INV-PLUG-064). The canonical
 arguments and the full tool id are not on the card; the grant binds exactly them all the same,
 and registration measures the challenge text Casa renders from them
 (`render_challenge_message`), refusing an oversized one before anything is posted. The card
@@ -98,6 +101,43 @@ as Casa's own text when neither is bound, so a challenge raised by a turn that o
 unopened-file line carries the same Casa line as the turn's other
 output ([`output-boundary.md`](output-boundary.md)). A challenge whose request settles while
 its card is being written posts nothing (INV-PLUG-060).
+
+**INV-PLUG-064**: A protected tool call is checked against the tool's listed input schema before any grant is consumed or any challenge raised; a call carrying an argument name, at any depth, that the schema does not declare at that level is denied, naming it, unless the schema explicitly accepts other names there; and when the schema cannot be had within the wait, or any part of the call is outside what the check models, the call's card carries a line of Casa's own saying its details were not checked.
+
+A tool's MCP server drops an argument its schema does not declare (pydantic ignores unknown
+fields) and the call still succeeds, so a card could otherwise show a detail the tool never
+receives. Enforced in the authorization hook, after the arguments are canonicalized and
+before the grant key is formed: `tool_descriptions.described` gives the schema, waiting up
+to ten seconds for a listing in flight or starting one that is due
+([`approval-cards.md`](approval-cards.md)), and `authz_grants._undeclared_args` walks the
+whole call against it. The walk is a positive rule: it answers "checked" only for what it
+fully models — local `$ref`s (into `$defs` or `definitions`), objects and arrays whose
+declared `type` matches the value, scalars of the declared type, `anyOf`/`oneOf` of one
+branch plus `null`, and unions of bare scalar types for a scalar value — and an object level
+with `properties` and no `additionalProperties` counts as closed, as `false` does;
+`additionalProperties: true` lets any name through, and a schema there checks the values.
+Anything else — a union of object branches, a discriminator, `patternProperties`,
+`prefixItems`, conditionals, an untyped or multi-typed node, a value whose JSON type differs
+from the declared one (an object sent as JSON text), a string whose text is JSON null, an
+array or an object anywhere but under a bare `{"type": "string"}` (a server may decode it),
+past 20 levels or 10,000 nodes — is "not checked". A name found undeclared at a modelled
+level is refused even when another part is not checked. The deny is an instruction
+(`_deny_undeclared`): the tool, the names it does not take, its top-level arguments, and that
+nothing was asked or approved. `ChallengeCoordinator._tool_card_request` runs the same check
+and sets the card's note whenever the answer is not "checked"; the cache only gains entries,
+so a card without the note was made with a schema the check at consumption also has. A grant
+approved on a card raised before the schema was listed is never consumed by a call the
+listing then shows undeclared — it expires at its TTL; one whose schema is still missing at
+the retry is consumed, as the operator approved a card that said it was not checked.
+
+What it does not cover: values. "Checked" is about names: the card shows the values as the
+agent sent them, and a value the tool's own validation converts on the way in (keys of an
+integer-keyed map that collapse to one, text decoded for a parameter the schema lists as a
+plain string, the branch a scalar union picks, a set de-duplicating its items) is shown as
+sent; none of Gmail's or Google Calendar's protected tools takes such a type. Nor required
+arguments, `enum`, bounds or patterns (a call that fails at the tool is not a consent
+problem); nor a server that drops or rewrites a value its schema declares, beyond the JSON
+text decode above — the listed schema is the only description Casa has.
 
 **INV-PLUG-061**: A protected call's approval card raised on a Telegram turn whose reply goes to the chat the card is posted in is held until that reply has been sent, the turn has otherwise ended or the request has settled, for at most 20 seconds from the call; when the hold ends Casa tries to post it as soon as it is written, if the request is still open; when a card held this way is never shown and its request was not answered, Casa tries once to send one line of its own to that chat, except when the request was cancelled because Casa is stopping.
 
@@ -203,6 +243,14 @@ compiled bundle a resident is served never carried one.
 reuses an approval challenge to the operator. The retry must present identical canonical
 arguments — a changed argument is a different grant.
 
+**A protected call names an argument the tool does not declare.** At any depth, it is denied
+before any grant is consumed or any card raised, naming the arguments and the tool's
+top-level ones; the model calls again with the declared names (INV-PLUG-064).
+
+**The tool's input schema cannot be had.** The hook waits up to ten seconds for its listing;
+then the call is challenged as before, and its card says the details were not checked.
+Approval works as usual.
+
 **A card held for the turn's reply cannot be shown.** When the request was not answered and
 was not cancelled because Casa is stopping, Casa tries once to send one line asking the operator to ask again (a
 line that cannot be sent is logged and not retried); no grant exists for that request and
@@ -235,6 +283,7 @@ retires a waiting scheduled question only once its own keyboard is on screen
 - `casa/rootfs/opt/casa/authz_grants.py::ChallengeCoordinator._card_not_shown`
 - `casa/rootfs/opt/casa/authz_grants.py::note_delegation_awaiting_approval`
 - `casa/rootfs/opt/casa/authz_grants.py::_note_approval`
+- `casa/rootfs/opt/casa/authz_grants.py::make_resident_authz_hook`
 - `casa/rootfs/opt/casa/specialist_limits.py::SpecialistLimiter.wait_until_free`
 - `casa/rootfs/opt/casa/tools.py::wait_for_delegation_slot`
 

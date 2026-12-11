@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-12
+last_reviewed: 2026-12-11
 ---
 
 # Approval cards
@@ -112,33 +112,51 @@ call, the resident the decision goes back to. No such line names the tool or its
 
 **Every failure ends in Casa's own card.** A timeout, a backend error, a refusal and two
 invalid replies all return the request's fallback, and `write_card` never raises. A tool
-call's fallback is `tool_fallback`: `🔐 Allow {who} to use {plugin}?` and one labelled line
-per argument leaf in canonical order (nested keys joined with `›`), each value's unsafe code
-points escaped and a value over 160 units cut to its first 120 with its length named, at most
-twelve lines and 2,600 units, then `…and N more`. A call with no arguments at all shows,
-instead of an empty `{}` line, the plugin's own one-line description of the tool: its declared
-summary (interpolated when that works, else as written), else the first sentence of the
-tool's listed description — one literal line, unsafe code points escaped, at most 400 units
-and always inside the 2,600. A consent's fallback is `text_fallback` of the consent text Casa already renders: its
+call's fallback is `tool_fallback`: the title `🔐 Allow {who} to use {tool} ({plugin})?`,
+naming the tool as the plugin declares it (unsafe code points escaped, cut to 64 units with
+`…`), then the plugin's own one-line description of the tool whenever there is one — its
+declared summary (interpolated when that works, else as written), else the first sentence of
+the tool's listed description; one literal line, unsafe code points escaped, at most 400
+units — and then one labelled line per argument leaf (nested keys joined with `›`). The
+top-level arguments come in the order the tool's listed input schema declares them, names it
+does not list after them, sorted; nested keys are sorted. A list of plain values is one line
+in JSON form, its items quoted, so `["red, blue"]` and `["red", "blue"]` never read alike; a
+string whose text is itself JSON is shown in quotes (`"null"`, `"10"`), so it never reads as
+the value it spells; any other string is shown as it is. Each value's unsafe code points are
+escaped as `\uXXXX`, a run of backslashes that would run into such an escape is doubled (so
+a literal `\u000a` in a value never reads as an escaped line break), and a value over 160
+units is cut to its first 120 with its length named. At most twelve lines and 2,600 units,
+then `…and N more`. A call with no arguments and no description shows `{}`. All of this is
+display: the grant binds the canonical arguments whatever order or form the card shows
+(INV-PLUG-063). Any card, model-written or fallback, may end with one line Casa adds itself
+(`CardRequest.note`, appended by `write_card` after the reply is parsed, so the model never
+sees it and a cached reply is reused with or without it): for a tool call whose details could
+not be checked against the tool's listed input schema, `⚠️ Casa could not check these details
+against the tool's own list of arguments, so it may ignore some of them.`
+([`plugin-authorization.md`](plugin-authorization.md), INV-PLUG-064). A consent's fallback is `text_fallback` of the consent text Casa already renders: its
 first line bold, the rest kept literally. An install's or update's consent text over the
 3,900-unit challenge limit is first cut by `approval_card.fit_lines`
 (`specialist_install_consent.install_consent_text`): its first line (itself cut with `…` when
 it alone is too long) and as many following whole lines as fit, then `…and N more lines`; a
 text within the limit is unchanged.
 
-**Protected tools describe themselves ahead of time** (`tool_descriptions`). The plugin's
-server is never started on the approval path. When an options build resolves a role's
-plugins — a resident's, a specialist's, a delegated capture's — it calls
-`schedule_fill`, which hands the work to Casa's main loop (bound once at boot) from whatever
-thread it runs on. For each resolved plugin that declares protected tools and has one stdio
-server (`plugin_continuations.sweep_server`), a background task starts that server, runs
+**Protected tools describe themselves ahead of time** (`tool_descriptions`). When an options
+build resolves a role's plugins — a resident's, a specialist's, a delegated capture's — it
+calls `schedule_fill`, which hands the work to Casa's main loop (bound once at boot) from
+whatever thread it runs on. For each resolved plugin that declares protected tools and has one
+stdio server (`plugin_continuations.sweep_server`), a background task starts that server, runs
 `initialize` and `list_tools` and nothing else (`plugin_continuations.list_plugin_tools`,
 a 20 second budget for the listing; a server that does not answer is stopped afterwards, which
 can take up to about four seconds more: two after its stdin is closed, two more after it is
 terminated, before it is killed), and keeps the protected tools' descriptions and input schemas in memory under
 the artifact id and the declared tool name, so a replacement artifact never reads another's
 entry. Each artifact is listed once per process; a failed listing is tried again after five
-minutes, at most three times. A miss is normal and logged: the card goes without.
+minutes, at most three times. A miss is normal and logged. The approval path reads the cache
+twice: the authorization hook through `described`, which on a miss waits up to ten seconds
+(`WAIT_S`) for the artifact's listing in flight, or starts one that is due again after a
+failure — the same listing, cooldown and attempt cap, never a tool call — and the card request
+through `get`, which never waits. The wait is shielded: a hook that stops waiting leaves the
+listing running, so the next call finds it cached.
 
 ## Contracts & invariants
 
@@ -168,6 +186,22 @@ post failure.
 What it does not cover: a settlement during the send itself. That keyboard is posted and then
 retired by the finish hook installed on its message id, as for any keyboard.
 
+**INV-PLUG-063**: Casa's own card for a protected tool call names the tool being approved, as the plugin declares it, in its Casa-owned title, carries the plugin's description of the tool whenever one exists, lists the call's top-level arguments in the order the tool's listed input schema declares them (names it does not list after them, sorted), and shows a list of plain values with its items quoted and a string whose text is itself JSON in quotes, so two different tools, two lists that differ in their items' boundaries, and a `null` and a `"null"` never get the same card.
+
+Enforced by `approval_card.tool_fallback`, given the declared tool name, the plugin's summary
+and the schema's property order by `ChallengeCoordinator._tool_card_request`. The title is
+bold as a whole (INV-PLUG-059) and no argument renders into it, so an argument named `tool`
+(`Tool: get_message`) can never read as the tool being approved. The order and the quoting
+are display only: the grant key, the canonical JSON and the size measure are computed before
+and apart from the card.
+
+What it does not cover: names that collide once labelled (`to` and `To` both read `To`; a
+schema declaring both is the plugin's choice), nested order (nested keys stay sorted), a
+list or a value cut past 160 units (two that differ only past the cut read alike; its length
+is named), an empty string against a whitespace-only one, and what falls past twelve lines or
+2,600 units, which is counted, not named — declared order puts there what the plugin declared
+last.
+
 ## Failure behavior
 
 **The card model is slow, down, refuses or answers badly.** The fallback is posted when the
@@ -182,7 +216,9 @@ own budget and fall back when it runs out, so no request waits for its card past
 fifteen-second budget plus that shutdown (usually 15-20 seconds, at most about 25).
 
 **The tool's description was never listed.** The model is told the tool's name, the plugin's
-declared summary and the arguments; an info line names the missing description.
+declared summary and the arguments; an info line names the missing description. A call with
+arguments gets Casa's line saying its details were not checked; the fallback lists its
+arguments sorted.
 
 **The platform refuses the card's entities.** The same text is sent once without entities;
 any other send failure is the keyboard's ordinary delivery failure.
