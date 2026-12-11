@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.395.0] - 2026-12-11
+
+### Added
+
+- An agent or a plugin can now send you a Word, Excel or PowerPoint file (`.docx`, `.xlsx`, `.pptx`, up to 20 MB) in Telegram as the file itself. Casa first checks by its signature that the file is an Office-type file; a file encrypted with a password to open, or one in the older `.doc`/`.xls`/`.ppt` format, has another signature and is refused.
+
 ## [0.394.7] - 2026-12-11
 
 ### Changed

@@ -1526,7 +1526,8 @@ def _scheduled_operator_target(origin: dict) -> "tuple[int, int] | None":
     "send_media",
     "Deliver a media file from the plugin outbox to the user over the "
     "originating channel. Kinds: document (PDF only), photo, audio, voice, zip, "
-    "text (UTF-8 .txt/.md/.csv/.log/.json/.yaml/.yml/.sta/.940, max 5 MB). Pass the "
+    "text (UTF-8 .txt/.md/.csv/.log/.json/.yaml/.yml/.sta/.940, max 5 MB), "
+    "office (Word .docx, Excel .xlsx, PowerPoint .pptx). Pass the "
     "outbox path returned by a producer tool; the bytes never enter the model "
     "context — use this for any artifact you would otherwise paste.",
     {"type": "object",

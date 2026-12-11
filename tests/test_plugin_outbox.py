@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import errno
+import io
 import os
 import socket
 import stat
+import zipfile
 
 import pytest
 
@@ -362,6 +364,28 @@ def test_capture_zip_ok_and_truncated_stub_refused(outbox):
     assert ei.value.kind == "magic_mismatch"
     outbox.remove_claim(name)
 
+
+def _zip_of(*entries: tuple[str, bytes]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, data in entries:
+            zf.writestr(name, data)
+    return buf.getvalue()
+
+
+def test_capture_office_ok_and_plain_zip_refused(outbox):
+    """An Office package captures byte for byte; a plain zip named like one
+    has no content-types item and is refused on its content."""
+    package = _zip_of(("[Content_Types].xml", b"<Types/>"),
+                      ("xl/workbook.xml", b"<workbook/>"))
+    name = _claim_of(outbox, "report.xlsx", package)
+    assert outbox.capture(name, "office") == package
+
+    name = _claim_of(outbox, "fake.docx", _zip_of(("a.txt", b"hello")))
+    with pytest.raises(OutboxError) as ei:
+        outbox.capture(name, "office")
+    assert ei.value.kind == "magic_mismatch"
+    outbox.remove_claim(name)
 
 def test_capture_text_oversize_refused_at_its_own_lower_cap(outbox):
     """#565: `text` is capped at 5 MB while the other send_document kinds are

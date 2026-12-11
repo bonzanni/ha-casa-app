@@ -32,6 +32,7 @@ _DISPATCH_MATRIX = [
     ("document", "send_document"), ("photo", "send_photo"),
     ("audio", "send_audio"), ("voice", "send_voice"),
     ("zip", "send_document"), ("text", "send_document"),
+    ("office", "send_document"),
 ]
 
 
