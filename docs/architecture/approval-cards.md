@@ -115,13 +115,17 @@ invalid replies all return the request's fallback, and `write_card` never raises
 call's fallback is `tool_fallback`: the title `🔐 Allow {who} to use {tool} ({plugin})?`,
 naming the tool as the plugin declares it (unsafe code points escaped, cut to 64 units with
 `…`) and, when the plugin serves that name from more than one of its servers, the server too
-(`({plugin}, {server} server)`; the model is given the server among the facts), then the plugin's own one-line description of the tool whenever there is one — its
+(`({plugin}, {server} server)`; the model is given the server among the facts). That holds
+only when the declared spelling maps one to one to the runtime id being called; otherwise the
+title names the call by its full runtime id (`🔐 Allow {who} to use {runtime id}?`) and the
+card carries neither the plugin's summary nor what was listed under the declared spelling,
+which may belong to another tool. Then the plugin's own one-line description of the tool whenever there is one — its
 declared summary (interpolated when that works, else as written), else the first sentence of
 the tool's listed description; one literal line, unsafe code points escaped, at most 400
 units — and then one labelled line per argument leaf (nested keys joined with `›`). The
 top-level arguments come in the order the tool's listed input schema declares them, names it
-does not list after them, sorted; nested keys are sorted. A list of plain values is one line
-in JSON form, its items quoted, so `["red, blue"]` and `["red", "blue"]` never read alike; a
+does not list after them, sorted; nested keys are sorted. A list of plain values renders as
+JSON, with string items quoted, so `["red, blue"]` and `["red", "blue"]` never read alike; a
 string whose text is itself JSON is shown in quotes (`"null"`, `"10"`), so it never reads as
 the value it spells; any other string is shown as it is. Each value's unsafe code points are
 escaped as `\uXXXX`, a run of backslashes that would run into such an escape is doubled (so
@@ -187,12 +191,16 @@ post failure.
 What it does not cover: a settlement during the send itself. That keyboard is posted and then
 retired by the finish hook installed on its message id, as for any keyboard.
 
-**INV-PLUG-063**: Casa's own card for a protected tool call names the tool being approved, as the plugin declares it, in its Casa-owned title, carries the plugin's description of the tool whenever one exists, lists the call's top-level arguments in the order the tool's listed input schema declares them (names it does not list after them, sorted), and shows a list of plain values with its items quoted and a string whose text is itself JSON in quotes, so two different tools, two lists that differ in their items' boundaries, and a `null` and a `"null"` never get the same card.
+**INV-PLUG-063**: Casa's own card for a protected tool call names the tool being approved in its Casa-owned title — as the plugin declares it, with its server when the plugin serves the name from several, when that spelling maps one to one to the runtime id being called, and by the runtime id otherwise — carries the plugin's description of the tool whenever one exists and the name is the declared one, lists the call's top-level arguments in the order the tool's listed input schema declares them (names it does not list after them, sorted), and renders a list of plain values as JSON, with string items quoted, and a string whose text is itself JSON in quotes, so two different tools, two lists that differ in their items' boundaries, and a `null` and a `"null"` never get the same card.
 
 Enforced by `approval_card.tool_fallback`, given the declared tool name, the plugin's summary
 and the schema's property order by `ChallengeCoordinator._tool_card_request`. A protected name
 the plugin serves from several of its servers is several tools: `plugin_grants.protected_map`
-then records each entry's server, and the title names it. The title is
+then records each entry's server, and the title names it. The map marks an entry `exact:
+false` when its declared spelling is not the runtime id's own tool segment, or when two
+declared tools or two servers sanitize to one segment: the server can serve an undeclared tool
+under that id, so the card names the runtime id, and the hook checks no schema for it. The
+tool stays protected either way. The title is
 bold as a whole (INV-PLUG-059) and no argument renders into it, so an argument named `tool`
 (`Tool: get_message`) can never read as the tool being approved. The order and the quoting
 are display only: the grant key, the canonical JSON and the size measure are computed before

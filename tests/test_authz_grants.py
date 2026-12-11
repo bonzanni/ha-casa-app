@@ -1216,6 +1216,30 @@ class TestChallengeAtomicRegistration:
                          "🔐 Allow Ellen to use publish (p, live server)?"]
         assert [f["server"] for f in facts] == ["draft", "live"]
 
+    async def test_a_tool_whose_name_is_not_one_to_one_is_named_by_its_runtime_id(self):
+        """When the declared spelling does not map one to one to the runtime
+        id, the card names the call by that id, and shows neither the
+        plugin's summary nor a description or schema listed under the
+        declared spelling: they may belong to another tool."""
+        import approval_card
+        import tool_descriptions
+
+        full = "mcp__plugin_p_live__invoice_reset"
+        key = _key(tool_name=full)
+        tool_descriptions._cache[(key.artifact_id, "invoice.reset")] = {
+            "description": "Reset the draft invoice.",
+            "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}}}
+        req = ChallengeCoordinator._tool_card_request(
+            key, tool_name=full, canonical_json='{"id":"INV-1"}',
+            enforcement_role="assistant", summary="Reset {id}", display_name="Ellen",
+            plugin="p", declared_tool="invoice.reset", exact=False)
+        text = approval_card.render_card(req.fallback)[0]
+        assert text.split("\n")[0] == f"🔐 Allow Ellen to use {full}?"
+        assert "Reset" not in text and req.note == authz_grants.UNCHECKED_NOTE
+        assert req.facts["tool"] == full
+        assert req.facts["tool_description"] is None and req.facts["input_schema"] is None
+        assert req.facts["what_the_plugin_says_it_does"] is None
+
     async def test_the_fallback_follows_the_listed_schema_order(self, monkeypatch):
         """#1790: Casa's own card lists the top-level arguments in the order
         the tool's listed input schema declares them, not alphabetically."""
@@ -2304,6 +2328,26 @@ class TestUndeclaredArgs:
         ({"a": None}, _obj(a={"anyOf": [_INT, {"type": "null", "not": _INT}]})),
         ({"a": 3}, _obj(a={"anyOf": [_INT, {"type": "string", "not": _INT}]})),
         ({"a": True}, _obj(a={"anyOf": [_INT, _STR]})),
+        ({"a": 3}, _obj(a={"anyOf": _INT})),                           # not a list
+        ({"a": 3}, _obj(a={"anyOf": 3})),
+        ({"a": 3}, _obj(a={"anyOf": [_INT, {"type": "object"}]})),     # integer or object
+        ({"a": 3}, _obj(a={"anyOf": [_INT, _obj(x=_INT)]})),
+        # a $ref under a nested $id resolves against that resource, not the root
+        ({"a": {"count": 1}}, _defs(
+            {"Row": _obj(count=_INT)},
+            a={"$id": "https://example.com/inner", "$ref": "#/$defs/Row",
+               "$defs": {"Row": {"type": "object", "patternProperties": {"^c": _INT}}}})),
+        ({"a": {"count": 1}}, _defs(
+            {"Inner": {"$id": "https://example.com/inner", "$ref": "#/$defs/Row",
+                       "$defs": {"Row": {"type": "object",
+                                         "patternProperties": {"^c": _INT}}}},
+             "Row": _obj(count=_INT)},
+            a={"$ref": "#/$defs/Inner"})),
+        # a percent-encoded fragment names "field name", not "field%20name"
+        ({"a": {"count": 1}}, _defs(
+            {"field name": {"type": "object", "patternProperties": {"^c": _INT}},
+             "field%20name": _obj(count=_INT)},
+            a={"$ref": "#/$defs/field%20name"})),
     ])
     def test_not_checked_at_the_edges_of_what_is_modelled(self, args, schema):
         assert _undeclared_args(args, schema) is None
@@ -2338,9 +2382,27 @@ class TestUndeclaredArgs:
         ({"a": 3}, _obj(a={"oneOf": [_INT, _NULL]})),
         ({"a": 3}, _obj(a={"allOf": [_INT]})),
         ({"a": 3}, _obj(a={"anyOf": [_NUM, _STR]})),
+        ({}, {"type": "object"}),
+        ({"a": 1}, dict(_defs({"A": _INT}, a={"$ref": "#/$defs/A"}),
+                        **{"$id": "https://example.com/root"})),  # a root $id
     ])
     def test_checked_at_the_edges_of_what_is_modelled(self, args, schema):
         assert _undeclared_args(args, schema) == []
+
+    def test_the_refusal_escapes_and_bounds_what_it_names(self):
+        long = "x" * 70
+        paths = sorted(["bad\nname", long] + [f"u{i:02d}" for i in range(9)])
+        declared = {f"d{i:02d}": _INT for i in range(41)}
+        text = authz_grants._deny_undeclared("send", paths, _obj(**declared))
+        shown = text.split(" does not take ", 1)[1].split(", so it would", 1)[0]
+        assert shown.split(", ") == [
+            "bad\\u000aname", "u00", "u01", "u02", "u03", "u04", "u05", "u06", "u07",
+            "u08", "…"]
+        assert "\n" not in text
+        listed = text.split("arguments are: ", 1)[1].split(". Call it", 1)[0]
+        assert listed.split(", ") == [f"d{i:02d}" for i in range(40)] + ["…"]
+        lone = authz_grants._deny_undeclared("send", [long], _obj())
+        assert ("x" * 63 + "…, so it would") in lone and ("x" * 64) not in lone
 
     def test_a_single_all_of_branch_is_walked(self):
         schema = _defs({"X": _obj(x=_INT)}, a={"allOf": [{"$ref": "#/$defs/X"}]})

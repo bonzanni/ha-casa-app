@@ -113,7 +113,7 @@ to ten seconds for a listing in flight or starting one that is due
 ([`approval-cards.md`](approval-cards.md)), and `authz_grants._undeclared_args` walks the
 whole call against it. The walk is a positive rule: it answers "checked" only for what it
 fully models — local `$ref`s (into `$defs` or `definitions`) with nothing but annotations
-beside them, objects and arrays whose
+beside them, no percent-encoded fragment and no nested `$id` resource on the way, objects and arrays whose
 declared `type` matches the value, scalars of the declared type, `anyOf`/`oneOf` of one
 branch plus `null`, and unions of bare scalar types for a scalar value — and an object level
 with `properties` and no `additionalProperties` counts as closed, as `false` does;
@@ -245,7 +245,7 @@ compiled bundle a resident is served never carried one.
 reuses an approval challenge to the operator. The retry must present identical canonical
 arguments — a changed argument is a different grant.
 
-**A protected call names an argument the tool does not declare.** At any depth, it is denied
+**A protected call names an argument the tool does not declare.** At a level Casa can check, it is denied
 before any grant is consumed or any card raised, naming the arguments and the tool's
 top-level ones; the model calls again with the declared names (INV-PLUG-064).
 

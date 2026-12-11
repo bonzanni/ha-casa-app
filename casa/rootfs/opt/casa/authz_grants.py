@@ -556,12 +556,16 @@ class _ArgCheck:
     def resolve(self, node: object) -> object:
         """*node* with local ``$ref``s followed (siblings that are only
         annotations, as pydantic writes them, are dropped); None for a
-        remote, broken or cyclic one, or one beside any other keyword."""
+        remote, broken or cyclic one, one beside any other keyword, one with
+        a percent-encoded fragment, and any node below the root that opens a
+        resource of its own (``$id``), where references mean something else."""
         for _ in range(_CHECK_REF_HOPS_MAX):
+            if isinstance(node, dict) and "$id" in node and node is not self.root:
+                return None
             if not isinstance(node, dict) or "$ref" not in node:
                 return node
             ref = node["$ref"]
-            if (not isinstance(ref, str) or not ref.startswith("#")
+            if (not isinstance(ref, str) or not ref.startswith("#") or "%" in ref
                     or set(node) - _CHECK_ANNOTATIONS - {"$ref"}):
                 return None
             node = self.root
@@ -1174,6 +1178,7 @@ class ChallengeCoordinator:
         enforcement_role: str, channel: Any, grants: "GrantStore",
         summary: "str | None" = None, display_name: "str | None" = None,
         plugin: str = "", declared_tool: str = "", server: str = "",
+        exact: bool = True,
     ) -> ChallengeHandle:
         existing = self._entries.get(key)
         if existing is not None:
@@ -1194,7 +1199,7 @@ class ChallengeCoordinator:
             key, tool_name=tool_name, canonical_json=canonical_json,
             enforcement_role=enforcement_role, summary=summary,
             display_name=display_name, plugin=plugin, declared_tool=declared_tool,
-            server=server,
+            server=server, exact=exact,
         )
 
         def _on_commit_sync(idx: int, meta: dict, _key: GrantKey = key) -> None:
@@ -1241,7 +1246,7 @@ class ChallengeCoordinator:
         key: GrantKey, *, tool_name: str, canonical_json: str,
         enforcement_role: str, summary: "str | None",
         display_name: "str | None", plugin: str, declared_tool: str,
-        server: str = "",
+        server: str = "", exact: bool = True,
     ) -> "approval_card.CardRequest":
         """The approval card asked for a protected tool call: the facts the
         model writes it from, and the card Casa writes itself from the
@@ -1254,6 +1259,12 @@ class ChallengeCoordinator:
         more than one of its servers, *server* names the one this call runs
         on, so the cards of two different tools never read alike.
 
+        When the declared spelling does not map one to one to the runtime id
+        (*exact* false: ``plugin_grants.protected_map``), the tool that runs
+        may be another one: the card names the call by its runtime id, and
+        carries neither the plugin's summary nor what was listed under the
+        declared spelling.
+
         #1791: when the arguments cannot be checked against the tool's listed
         schema, the card carries Casa's own line saying so (``note``). The
         hook has already refused any undeclared name it could see."""
@@ -1263,7 +1274,9 @@ class ChallengeCoordinator:
         who = _resolve_display_name(display_name, enforcement_role)
         short = declared_tool or short_tool_name(tool_name)
         args = json.loads(canonical_json)
-        described = tool_descriptions.get(key.artifact_id, short)
+        if not exact:
+            short, summary, server = tool_name, None, ""
+        described = tool_descriptions.get(key.artifact_id, short) if exact else {}
         if described is None:
             logger.info(
                 "approval card: no tool description cached for %s (artifact %s)",
@@ -1282,11 +1295,15 @@ class ChallengeCoordinator:
         if server:
             facts["server"] = server
             label = f"{plugin}, {escape_unsafe_text(server)} server"
+        if not exact:
+            label, short_shown = tool_name, ""   # the runtime id, never cut
+        else:
+            short_shown = short
         return approval_card.CardRequest(
             kind="authz", who=who,
             facts=facts,
             fallback=approval_card.tool_fallback(
-                who=who, plugin=label, args=args, tool=short,
+                who=who, plugin=label, args=args, tool=short_shown,
                 summary=_fallback_summary(summary, canonical_json,
                                           described.get("description")),
                 order=_schema_order(described.get("inputSchema"))),
@@ -2097,12 +2114,15 @@ def make_resident_authz_hook(
                 # #1791: a name the tool's listed schema does not declare, at
                 # any depth, would never reach the tool, so the call is refused
                 # before any grant is consumed or any card raised. A call that
-                # cannot be checked goes on; its card says so.
+                # cannot be checked goes on; its card says so. A name that does
+                # not map one to one to the runtime id has no schema Casa can
+                # trust to be this tool's: not checked.
                 entry = protected[tool_name]
+                exact = entry.get("exact", True)
                 short = entry.get("tool") or short_tool_name(tool_name)
                 import tool_descriptions
                 described = await tool_descriptions.described(
-                    entry["artifact_id"], short)
+                    entry["artifact_id"], short) if exact else None
                 schema = (described or {}).get("inputSchema")
                 unknown = _undeclared_args(tool_input, schema)
                 if unknown:
@@ -2133,6 +2153,7 @@ def make_resident_authz_hook(
                     plugin=protected[tool_name].get("plugin", ""),
                     declared_tool=protected[tool_name].get("tool", ""),
                     server=protected[tool_name].get("server", ""),
+                    exact=exact,
                 )
                 if handle.refused == "args_too_large":
                     return _deny(_DENY_UNRENDERABLE)

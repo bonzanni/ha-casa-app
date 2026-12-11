@@ -782,6 +782,56 @@ class TestUndeclaredArguments:
             assert channel.posts[0][2].startswith(
                 f"🔐 Allow Ellen to use publish (p, {server} server)?")
 
+    @pytest.mark.parametrize("servers, tool, calls", [
+        ({"reports.v1": {"command": "x"}, "reports_v1": {"command": "y"}}, "count",
+         ["mcp__plugin_p_reports_v1__count"]),
+        ({"draft": {"command": "x"}, "live": {"command": "y"}}, "invoice.reset",
+         ["mcp__plugin_p_draft__invoice_reset", "mcp__plugin_p_live__invoice_reset"]),
+    ])
+    async def test_a_name_that_is_not_one_to_one_is_carded_by_its_runtime_id(
+            self, monkeypatch, tmp_path, servers, tool, calls):
+        """Two servers that sanitize to one segment, or a declared spelling the
+        runtime id does not carry: the card names the runtime id that runs,
+        without the plugin's summary, and the call stays protected."""
+        from plugin_grants import protected_map
+        from plugin_registry import ResolutionResult, ResolvedPlugin
+        (tmp_path / ".mcp.json").write_text(json.dumps({"mcpServers": servers}))
+        rp = ResolvedPlugin(name="p", artifact_id=ARTIFACT, path=str(tmp_path),
+                            version="1.0.0", manifest={"casa": {"protectedTools": [
+                                {"name": tool, "summary": "Reset the books"}]}})
+        protected = protected_map(ResolutionResult(registry_valid=True, plugins=[rp]))
+        for full in calls:
+            coord, channel, _hook = self._env(monkeypatch)
+            hook = _mk_hook(protected=protected, deps=AuthzDeps(
+                channel=channel, grants=GrantStore(), challenges=coord,
+                display_name="Ellen"))
+            with _OriginCtx(_origin()):
+                out = await _call(hook, tool_name=full, tool_input={"id": "1"})
+                await _settle()
+            assert _deny_reason(out) == _DENY_POSTED
+            text = channel.posts[0][2]
+            assert text.split("\n")[0] == f"🔐 Allow Ellen to use {full}?"
+            assert "Reset the books" not in text and _has_note(text)
+
+    async def test_an_ordinary_two_server_tool_keeps_its_friendly_title(
+            self, monkeypatch, tmp_path):
+        from plugin_grants import protected_map
+        from plugin_registry import ResolutionResult, ResolvedPlugin
+        (tmp_path / ".mcp.json").write_text(json.dumps({"mcpServers": {
+            "draft": {"command": "x"}, "live": {"command": "y"}}}))
+        rp = ResolvedPlugin(name="p", artifact_id=ARTIFACT, path=str(tmp_path),
+                            version="1.0.0", manifest={"casa": {"protectedTools": [
+                                "publish"]}})
+        protected = protected_map(ResolutionResult(registry_valid=True, plugins=[rp]))
+        coord, channel, _hook = self._env(monkeypatch)
+        hook = _mk_hook(protected=protected, deps=AuthzDeps(
+            channel=channel, grants=GrantStore(), challenges=coord, display_name="Ellen"))
+        with _OriginCtx(_origin()):
+            await _call(hook, tool_name="mcp__plugin_p_live__publish", tool_input={"id": "1"})
+            await _settle()
+        assert channel.posts[0][2].split("\n")[0] == (
+            "🔐 Allow Ellen to use publish (p, live server)?")
+
     async def test_a_listing_that_does_not_land_in_time_leaves_the_card_unchecked(
             self, monkeypatch):
         import tool_descriptions
