@@ -20,6 +20,7 @@ Obligations are a closed, Casa-owned set; the model can never add one.
   #1218: a hand-off acts on the file). Remedy: a Casa line at the head of every
   emission, or — for a payload STORED for a later turn to send — a resolved
   note carried beside the payload; its count says how the files were armed.
+  It names and counts only files ``Read`` can open.
 * :class:`InheritedNote` — the resolved note of a payload authored by an
   earlier turn, re-registered on the turn that sends it, so that turn's model
   cannot paraphrase it away. Never discharged.
@@ -67,6 +68,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 import secrets
 from dataclasses import dataclass, field
@@ -751,7 +753,10 @@ class TurnScope:
         acted = self.evidence.read_ok | self.evidence.handed_off
         if any(_norm(p) in acted for p, _ in rbd.files):
             return ()
-        return rbd.files
+        # a file Read cannot open is never named or counted: no read clears it
+        from agent_inbox import READABLE_EXTS
+        return tuple(f for f in rbd.files
+                     if os.path.splitext(f[0])[1].lower() in READABLE_EXTS)
 
     # -- admission ----------------------------------------------------------
 

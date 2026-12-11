@@ -8107,7 +8107,8 @@ async def list_inbound_files(args: dict) -> dict:
     # tool that arms the disclosure — from the records it lists, never from
     # the rendered text. Discharged by a successful Read of any listed file,
     # or by handing one to a plugin (#1218). On a turn that received a file of
-    # its own, the scope keeps that file alone (``TurnScope.arm``).
+    # its own, the scope keeps that file alone (``TurnScope.arm``). The line
+    # names only listed files Read can open (``TurnScope._undischarged_files``).
     _scope = _current_scope(_origin)
     if _scope is not None:
         _scope.arm(ReadBeforeDescribe(

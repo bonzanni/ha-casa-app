@@ -117,3 +117,16 @@ async def test_a_role_without_an_inbox_records_nothing(scope):
                 "tool_input": {"file_path": "/data/agent-inbox/assistant/ready/x.pdf"},
                 "tool_response": {}}, "toolu_6", {})
     assert scope.obligations == []
+
+
+async def test_a_read_of_an_unlisted_inbox_file_read_cannot_open_arms_no_line(_inbox, scope):
+    """Read cannot open a Word file, so no read could clear a line naming it:
+    the attempt arms the obligation as before, and the line leaves it out."""
+    path = os.path.join(_inbox.ready_dir, "1758500000000-a1b2.docx")
+    with open(path, "wb") as f:
+        f.write(b"PK\x03\x04")
+    _, fail = _matchers()
+    await fail({"hook_event_name": "PostToolUseFailure", "tool_name": "Read",
+                "tool_input": {"file_path": path}, "error": "binary"}, "toolu_7", {})
+    assert [p for p, _ in scope._read_before_describe().files] == [path]
+    assert scope.admit(K.FINAL_REPLY, "I can't open Word files.").annotations == ()

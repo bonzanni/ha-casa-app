@@ -10,8 +10,8 @@ last_reviewed: 2026-11-13
 
 One place for what the operator sees from a turn: the scope every dispatched turn is minted
 with, the admission of model-authored text at the moment it is committed to the Telegram
-transport, the one obligation that admission enforces today — a turn that was shown inbound
-files and opened none says so at the head of everything it emits — and the note a payload
+transport, the one obligation that admission enforces today — a turn whose file
+obligation is undischarged and holds a file `Read` can open says so at the head of everything it emits — and the note a payload
 stored for a later turn carries to the turn that finally sends it. Whether a turn streams,
 whether its final reply is closing silence and where an untrusted webhook turn's output goes
 — properties of the scope (INV-OUT-006) — are
@@ -43,7 +43,7 @@ prepend that happens after admission — the plugin-health notice — re-wraps t
 **Admission happens when text is committed, against the evidence gathered so far.**
 `TurnScope.admit(kind, text)` applies the scope's obligations at that moment and returns
 what the operator will see plus `annotations`, the exact lines Casa added. It is not
-re-evaluated later: a `send_message` before a `Read` is annotated, and a `Read` afterwards
+re-evaluated later: a `send_message` committed while the line is owed is annotated, and a `Read` afterwards
 does not retract what was already sent, only what is committed next. Empty or whitespace
 text is never annotated. Inherited notes come first, then today's line, joined by blank
 lines above the model's text. For `IntentKind.STORED` the text is returned unchanged and
@@ -64,7 +64,10 @@ line at the head of every emission: `(<persona> hasn't opened “<file>”.)`, o
 unread, a count that says how they were armed: `…any of the N files you sent.)` for the
 turn's own files, `…any of the N files <persona> listed.)`,
 `…<persona> tried to open.)` or `…<persona> listed or tried to open.)` otherwise (#1218), naming
-the persona again rather than a pronoun Casa does not know (#1247). `InheritedNote` is the resolved note of a payload an earlier turn
+the persona again rather than a pronoun Casa does not know (#1247). The line names and
+counts only files whose suffix is in `agent_inbox.py::READABLE_EXTS`: a file `Read` cannot
+open is left out, so a turn whose unread files are all such files
+adds no line for them. `InheritedNote` is the resolved note of a payload an earlier turn
 authored — a reminder's `output_note`, a delegation brief's launch note —
 re-registered on the turn that sends it so that turn's model cannot paraphrase it away; it
 is never discharged. The model's words are never suppressed or withheld by any of this; the
@@ -158,7 +161,7 @@ recorded lists class as notices; and the voice channel, which has not adopted th
 catch an accidental bypass; they are not a sandbox against Casa deliberately fabricating an
 admission.
 
-**INV-OUT-002**: In a turn where inbound files were listed and none read or handed off, every model-text emission committed after the listing carries the disclosure line at its head — streamed cumulatives included; after a successful `Read` or hand-off of any armed file none does; a turn that received a file of its own owes that file alone; a turn with no file of its own is never told the person sent it files; and a silent turn stays silent.
+**INV-OUT-002**: In a turn whose file obligation is undischarged and holds a file `Read` can open, every model-text emission committed once the obligation is armed carries the disclosure line at its head, naming and counting only the armed files `Read` can open — streamed cumulatives included; after a successful `Read` or hand-off of any armed file none does; a turn that received a file of its own owes that file alone; a turn with no file of its own is never told the person sent it files; and a silent turn stays silent.
 
 The final reply passes through `scope.admit(FINAL_REPLY, …)` in `handle_message`, which
 judges closing silence itself before annotating; a classified-error reply is Casa's text and is never annotated; the
@@ -173,12 +176,12 @@ scheduled record and every settle edit derived from that body carry the same lin
 streamed reply's final send is the same `send_response` a turn that never streamed makes, so
 its first message carries the line as any reply's does.
 
-What it does not cover: a reply about a file the turn never listed and never tried to read,
-or a message sent before the turn's first listing, gets no line; the SDK transcript and
+What it does not cover: a file the turn never received as its own, never listed and never tried to read
+arms nothing, and a message sent before the obligation is armed gets no line; the SDK transcript and
 captured memory hold the model's text without the line; and the disclosure is a line, not a
 hold — nothing is withheld.
 
-**INV-OUT-003**: A payload stored under an undischarged obligation — a reminder's text, a delegation brief — is delivered with its resolved note by the turn that sends it, whatever that turn's model writes; a payload stored after the `Read` carries none; and an inherited note is never discharged.
+**INV-OUT-003**: A payload stored under an undischarged obligation that holds a file `Read` can open — a reminder's text, a delegation brief — is delivered with its resolved note by the turn that sends it, whatever that turn's model writes; a payload stored after a successful `Read` or a hand-off of an armed file gets no note from that turn; and an inherited note is never discharged.
 
 The note is data at every hop: `output_note` on the trigger entry (a key the trigger
 schema declares, ill-formed like any other field when malformed), on the `TriggerSpec` the one

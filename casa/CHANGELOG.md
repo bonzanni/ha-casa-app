@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.396.1] - 2026-12-11
+
+### Fixed
+
+- The "(Ellen hasn't opened …)" line no longer names or counts a Word, Excel or PowerPoint file you sent: the assistant cannot open those. A reminder saved under 0.396.0 keeps the note it was saved with.
+
 ## [0.396.0] - 2026-12-11
 
 ### Added

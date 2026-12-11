@@ -88,8 +88,7 @@ goes into the running task; its route is [`inbound-files.md`](inbound-files.md).
 
 **A brief is text stored for a later turn to narrate, and its disclosure resolves at
 launch.** Every `delegate_to_agent` launch — synchronous ones included, since a synchronous
-wait degrades to pending — resolves the launching turn's obligation against the brief now (`_launch_note`): when the launcher had listed inbound files
-and neither opened nor shared any, the record's origin carries the resolved note as the plain string
+wait degrades to pending — resolves the launching turn's obligation against the brief now (`_launch_note`): when the launcher's file obligation is undischarged and holds a file `Read` can open, the record's origin carries the resolved note as the plain string
 `_inherited_note`, which survives persistence where the live scope does not, and the pending
 result reports it as `casa_note` on either arm — async, or a synchronous wait that degraded. The
 child does not run under the parent's live scope: the launch binds the task's context to a

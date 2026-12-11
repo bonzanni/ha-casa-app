@@ -264,8 +264,8 @@ failing inbox never stops the sweep of another.
 content predicate that is total over bytes. The refusal wording in the channel names the
 accepted kinds and must change with it. A kind the agent's `Read` cannot open needs a
 consumer, which today is a plugin reached through `share_inbound_file`; leaving it out of
-`agent_inbox.py::READABLE_EXTS` is what makes Casa tell the agent so and drop the read
-promise from the operator's line.
+`agent_inbox.py::READABLE_EXTS` is what makes Casa tell the agent so, drop the read
+promise from the operator's line, and leave the file out of the "hasn't opened" line.
 
 **Another role receiving files** is a second `wire` call for that role, and with it a second
 standing read grant — decide it as a grant, not as plumbing.
