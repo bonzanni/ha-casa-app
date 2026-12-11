@@ -819,49 +819,95 @@ def collect(plugin_dir: Path | str, state_hash_hex: str) -> tuple[dict, Path]:
 
 
 def ack(plugin_dir: Path | str, state_hash_hex: str) -> bool:
-    """Acknowledge an attempt — the CONSUMER's receipt, and its one verb
-    under ``attempts/``.
+    """Acknowledge a flow — the CONSUMER's receipt, and its abort verb at any
+    point after mint, whether casa has recorded an attempt yet or not.
 
-    Ack = rename ``attempts/<h>.json`` → ``attempts/.ack-<h>`` — a rename,
-    not an unlink, so casa's staged-replace can never resurrect an acked
-    attempt; a pre-existing ``.ack-<h>`` is simply replaced (same flow, same
-    meaning). ENOENT — on the rename or the ``attempts/`` dir itself —
-    means ALREADY SETTLED (acked earlier, or the flow torn down): ``True``,
-    idempotently, with nothing to witness.
+    1. **Receipt token first, durable.** Rename ``attempts/<h>.json`` →
+       ``attempts/.ack-<h>`` — a rename, not an unlink, so casa's
+       staged-replace can never resurrect an acked attempt; a pre-existing
+       ``.ack-<h>`` is simply replaced (same flow, same meaning). With no
+       attempt yet (ENOENT), the token is created empty instead. The
+       directory is then fsynced STRICTLY, on the ENOENT arm too: a first
+       call whose rename succeeded and whose fsync failed leaves the source
+       absent, and the retry must witness it. From the moment the token
+       exists no claim of the state succeeds (:meth:`CallbackSpool.claim`
+       refuses it), and the next attempts pass tears every artifact of the
+       state down. A missing ``attempts/`` (a torn-down or pre-upgrade plugin
+       dir) skips this step.
+    2. **Kill the link now.** ``pending/<h>.json`` is unlinked and
+       ``pending/`` fsynced strictly, so a redirect that arrives later loses
+       at once rather than at the next pass.
+    3. **Honest answer.** ``True`` only when ``.claims/<h>``, the claim temp,
+       ``results/<h>.json`` and ``pending/<h>.json`` are each a CONFIRMED
+       absence (a missing directory counts as absent): nothing of the state
+       can be claimed or collected any more, the link is dead. ``False`` when
+       a redirect already arrived — a claim in progress, a result staged or
+       published and not collected — or when absence could not be proven.
+       The token stands either way, so casa tears the flow down on its next
+       pass; until then a published result can still be collected. Ack again
+       later: it returns True once the teardown has run. The consumer's own
+       ``results/.collect-<h>-*`` hold is not probed: the spool cannot recall
+       it, and the token retires it on the next pass.
 
-    The attempts directory is then fsynced STRICTLY: the ack witness must be
-    crash-durable (spec §7), because the consumer treats the flow as settled
-    from this point — only after its own commit point, the exchange result
-    durably in its own store. ``FsyncFailed`` PROPAGATES: an unwitnessed ack
-    must not be treated as settled (the rename may have happened; re-acking
-    re-witnesses). ``True`` only on witness durable.
+    ``FsyncFailed`` PROPAGATES from either step: an unwitnessed ack is not
+    settled (the rename or unlink may have happened; re-acking re-witnesses).
 
-    The fsync runs on the ENOENT arm too, and that is the point of re-acking
-    after a failure: a first call whose rename SUCCEEDED and whose fsync then
-    failed leaves the source absent, so the retry finds ENOENT — returning
-    True there without an fsync would report an unwitnessed rename as
-    settled, and a power loss would roll it back under a consumer that has
-    already moved on. The only unwitnessable case is the directory itself
-    being gone, which is the teardown having completed.
+    The answer relies on casa's one spool owner (casa-core), whose claim,
+    publish and passes are serialized by the spool lock: a publish runs only
+    from a live claim and keeps it until its last step, so once the claim is
+    seen absent after the token exists, nothing can follow.
     """
     if not _is_hash(state_hash_hex):
         raise ValueError("malformed state hash")
-    attempts = Path(plugin_dir) / ATTEMPTS_DIR
+    root = Path(plugin_dir)
+    pending = f"{state_hash_hex}.json"
+    token = f"{ACK_PREFIX}{state_hash_hex}"
     try:
-        dir_fd = os.open(attempts, _DIR_FLAGS)
+        dir_fd = os.open(root / ATTEMPTS_DIR, _DIR_FLAGS)
     except FileNotFoundError:
-        return True                          # flow torn down — settled
-    try:
+        dir_fd = None                        # torn down, or before the first pass
+    if dir_fd is not None:
         try:
-            os.rename(f"{state_hash_hex}.json",
-                      f"{ACK_PREFIX}{state_hash_hex}",
-                      src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
-        except FileNotFoundError:
-            pass                 # already acked / settled — still witness it
-        _fsync_strict(dir_fd, ATTEMPTS_DIR)
+            try:
+                os.rename(pending, token, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+            except FileNotFoundError:
+                try:
+                    _write_new_file(token, dir_fd, b"")
+                except FileExistsError:
+                    pass         # already acked — still witness it
+            _fsync_strict(dir_fd, ATTEMPTS_DIR)
+        finally:
+            os.close(dir_fd)
+    try:
+        dir_fd = os.open(root / PENDING_DIR, _DIR_FLAGS)
+    except OSError:
+        dir_fd = None            # absent, or unknowable: the probe below decides
+    if dir_fd is not None:
+        try:
+            os.unlink(pending, dir_fd=dir_fd)
+        except OSError:
+            pass                 # gone already, or not removable: the probe decides
+        else:
+            _fsync_strict(dir_fd, PENDING_DIR)
+        finally:
+            os.close(dir_fd)
+    return all(_confirmed_absent(root / sub, name) for sub, name in (
+        (CLAIMS_DIR, state_hash_hex), (CLAIMS_DIR, f"{TEMP_PREFIX}{state_hash_hex}"),
+        (RESULTS_DIR, pending), (PENDING_DIR, pending)))
+
+
+def _confirmed_absent(directory: Path, name: str) -> bool:
+    """True only on a confirmed ENOENT of *name* (or of *directory* itself)."""
+    try:
+        dir_fd = os.open(directory, _DIR_FLAGS)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    try:
+        return _marker_lstat(name, dir_fd) is None
     finally:
         os.close(dir_fd)
-    return True
 
 
 # ---------------------------------------------------------------------------
@@ -1261,8 +1307,9 @@ class CallbackSpool:
     def claim(self, plugin: str, state_hash_hex: str, *, now: float) -> Claim | None:
         """Consume ``pending/<hash>.json`` exactly once.
 
-        Every refusal returns ``None`` — replay, expired, never-minted and
-        unknown-plugin all lose identically, because the caller renders one
+        Every refusal returns ``None`` — replay, expired, never-minted,
+        aborted (the consumer's ``attempts/.ack-<hash>`` token exists, or
+        cannot be ruled out) and unknown-plugin all lose identically, because the caller renders one
         neutral response for all of them (INV-CB-005) and a differentiated
         outcome would be an enumeration oracle.
 
@@ -1287,6 +1334,8 @@ class CallbackSpool:
                 dir_token = _read_dir_token(pfd)
                 if dir_token is None:
                     return None      # identity unprovable — refuse
+                if not self._ack_token_absent(pfd, state_hash_hex):
+                    return None      # the consumer aborted the flow (#1789)
                 try:
                     pend = _open_dir(PENDING_DIR, pfd)
                 except OSError:
@@ -1304,6 +1353,23 @@ class CallbackSpool:
                     os.close(claims)
             finally:
                 os.close(pfd)
+
+    @staticmethod
+    def _ack_token_absent(pfd: int, h: str) -> bool:
+        """True only when the consumer's ``attempts/.ack-<h>`` is a confirmed
+        absence (a missing ``attempts/`` included). A token of any type, or
+        presence that cannot be established, refuses the claim: the
+        consumer's abort holds even for a pending recovery restored."""
+        try:
+            afd = _open_dir(ATTEMPTS_DIR, pfd)
+        except FileNotFoundError:
+            return True
+        except OSError:
+            return False
+        try:
+            return _marker_lstat(f"{ACK_PREFIX}{h}", afd) is None
+        finally:
+            os.close(afd)
 
     def _claim_locked(self, plugin: str, h: str, now: float, pend: int,
                       claims: int, dir_st, dir_token: str) -> Claim | None:

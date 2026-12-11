@@ -2169,8 +2169,11 @@ def test_ack_is_idempotent_on_enoent(spool):
     assert cs.ack(_pdir(spool), h) is True
 
     assert (_attempts(spool) / f".ack-{h}").exists(), "token still there"
-    # a never-written attempt is equally "already settled"
-    assert cs.ack(_pdir(spool), state_hash("never-attempted")) is True
+    # a never-written attempt is equally "already settled", and still leaves
+    # a token: it refuses any later claim of the state (#1789)
+    never = state_hash("never-attempted")
+    assert cs.ack(_pdir(spool), never) is True
+    assert (_attempts(spool) / f".ack-{never}").exists()
 
 
 def test_ack_fsync_failure_propagates(spool, monkeypatch):
@@ -3409,7 +3412,9 @@ def test_ack_consumption_tears_down_every_artifact_with_the_token_last(
     h, _claim = _publish(spool, "acked-flow")
     hold = _results(spool) / f".collect-{h}-{'c' * 32}"
     hold.write_text('{"code": "x"}')
-    assert cs.ack(_pdir(spool), h) is True
+    # The result is still published, uncollected: ack reports the flow
+    # as live (#1789), and its token drives the same teardown.
+    assert cs.ack(_pdir(spool), h) is False
     seq: list[tuple[str, str]] = []
     _unlink_spy(monkeypatch, seq)
 
@@ -3439,7 +3444,9 @@ def test_a_premature_ack_leaves_no_orphan_to_re_materialize(spool):
     and a second pass has nothing to rebuild."""
     now = time.time()
     h, _claim = _publish(spool, "premature-ack")
-    assert cs.ack(_pdir(spool), h) is True
+    # The result is still published, uncollected: ack reports the flow
+    # as live (#1789), and its token drives the same teardown.
+    assert cs.ack(_pdir(spool), h) is False
 
     first = spool.attempts_pass(now=now, boot=True)
 
@@ -3481,7 +3488,9 @@ def test_a_teardown_fsync_failure_keeps_the_token_until_it_completes(
     now = time.time()
     h, _claim = _publish(spool, "undurable-teardown")
     (_results(spool) / f".collect-{h}-{'d' * 32}").write_text("{}")
-    assert cs.ack(_pdir(spool), h) is True
+    # The result is still published, uncollected: ack reports the flow
+    # as live (#1789), and its token drives the same teardown.
+    assert cs.ack(_pdir(spool), h) is False
     real = cs._fsync_strict
 
     def boom(fd, what):
@@ -3530,7 +3539,9 @@ def test_a_teardown_pass_that_changed_nothing_still_proves_its_dirs_durable(
     that consumes the token is the one that proved the directories durable."""
     now = time.time()
     h, _claim = _publish(spool, "unproven-earlier-pass")
-    assert cs.ack(_pdir(spool), h) is True
+    # The result is still published, uncollected: ack reports the flow
+    # as live (#1789), and its token drives the same teardown.
+    assert cs.ack(_pdir(spool), h) is False
     real = cs._fsync_strict
 
     def only_results(fd, what):
@@ -3564,7 +3575,9 @@ def test_an_unknown_probe_keeps_the_ack_token(spool, monkeypatch):
     so the token stays and the next pass re-proves it."""
     now = time.time()
     h, _claim = _publish(spool, "unknowable-teardown")
-    assert cs.ack(_pdir(spool), h) is True
+    # The result is still published, uncollected: ack reports the flow
+    # as live (#1789), and its token drives the same teardown.
+    assert cs.ack(_pdir(spool), h) is False
     real = cs._marker_lstat
 
     def flaky(name, dir_fd):
@@ -3598,7 +3611,9 @@ def test_a_collector_racing_the_teardown_is_caught_by_the_enumeration(
     nothing stranded."""
     now = time.time()
     h, _claim = _publish(spool, "raced-teardown")
-    assert cs.ack(_pdir(spool), h) is True
+    # The result is still published, uncollected: ack reports the flow
+    # as live (#1789), and its token drives the same teardown.
+    assert cs.ack(_pdir(spool), h) is False
     raced = _results(spool) / f".collect-{h}-{'e' * 32}"
     seq: list[tuple[str, str]] = []
     fired: list[bool] = []
@@ -3629,7 +3644,9 @@ def test_a_periodic_pass_defers_an_in_flight_ack_a_boot_pass_consumes_it(
     kills even the result the racing publisher managed to publish."""
     now = time.time()
     h, _claim = _publish(spool, "in-flight-ack")
-    assert cs.ack(_pdir(spool), h) is True
+    # The result is still published, uncollected: ack reports the flow
+    # as live (#1789), and its token drives the same teardown.
+    assert cs.ack(_pdir(spool), h) is False
     spool._in_flight.add(cs.in_flight_key(PLUGIN, h))
 
     periodic = spool.attempts_pass(now=now, boot=False)
@@ -3652,7 +3669,9 @@ def test_an_attempt_resurrected_by_a_replace_dies_with_the_token(spool):
     replace and the teardown removes the resurrected record with it."""
     now = time.time()
     h, claim = _publish(spool, "resurrected")
-    assert cs.ack(_pdir(spool), h) is True
+    # The result is still published, uncollected: ack reports the flow
+    # as live (#1789), and its token drives the same teardown.
+    assert cs.ack(_pdir(spool), h) is False
     resurrected = ca.new_attempt(state_hash=h, minted_ts=claim.mtime,
                                  status="result_ready", now=now)
     assert spool.write_attempt(PLUGIN, h, resurrected) is True
@@ -3758,7 +3777,9 @@ def test_an_acked_attempt_is_settled_and_needs_no_record(spool):
     h, _claim = _publish(spool, "acked-1")
     hold = _results(spool) / f".collect-{h}-{'f' * 32}"
     hold.write_text('{"code": "x"}')
-    assert cs.ack(_pdir(spool), h) is True
+    # The result is still published, uncollected: ack reports the flow
+    # as live (#1789), and its token drives the same teardown.
+    assert cs.ack(_pdir(spool), h) is False
     assert (_results(spool) / f"{h}.json").exists(), \
         "the teardown has NOT run yet — the artifacts are still there"
 
@@ -4152,3 +4173,265 @@ def test_prune_removal_records_uses_the_noted_clock_and_a_hard_bound(
 
     assert count == (1 if pruned else 0)
     assert (_removals(spool) / fname).exists() is not pruned
+
+
+# ---------------------------------------------------------------------------
+# #1789: ack is the abort verb at any point after mint. Its token refuses
+# every later claim of the state, it kills the link at once, and it answers
+# True only when nothing of the state can be claimed or collected any more.
+# ---------------------------------------------------------------------------
+
+
+def _token(spool, h, plugin=PLUGIN) -> Path:
+    return _attempts(spool, plugin) / f".ack-{h}"
+
+
+def _minted(spool, state):
+    mint(_pdir(spool), state)
+    return state_hash(state)
+
+
+def test_an_ack_before_any_pass_kills_the_link_at_once(spool):
+    """Pins INV-CB-012."""
+    h = _minted(spool, "abort-early")
+    assert cs.ack(_pdir(spool), h) is True
+    assert not (_pending(spool) / f"{h}.json").exists()
+    assert _token(spool, h).exists()
+    assert spool.claim(PLUGIN, h, now=time.time()) is None
+
+
+def test_an_ack_after_the_pass_kills_the_link_before_the_next_pass(spool):
+    """Pins INV-CB-012."""
+    h = _minted(spool, "abort-after-pass")
+    spool.attempts_pass(now=time.time(), boot=False)
+    assert cs.ack(_pdir(spool), h) is True
+    assert spool.claim(PLUGIN, h, now=time.time()) is None
+
+
+def test_an_ack_after_a_claim_reports_the_flow_as_live(spool):
+    """Pins INV-CB-012: a redirect that already arrived is reported, and the
+    token tears the flow down on the next pass."""
+    h, claim = _claimed(spool, "abort-claimed")
+    assert claim is not None
+    assert cs.ack(_pdir(spool), h) is False
+    assert _token(spool, h).exists()
+    assert spool.publish_result(claim, _record(h)) is cs.PublishOutcome.PUBLISHED
+    spool.attempts_pass(now=time.time(), boot=False)
+    assert not (_results(spool) / f"{h}.json").exists()
+    with pytest.raises(FileNotFoundError):
+        cs.collect(_pdir(spool), h)
+    assert cs.ack(_pdir(spool), h) is True
+
+
+def test_an_ack_with_an_uncollected_result_reports_false_until_the_teardown(spool):
+    """Pins INV-CB-012."""
+    h, _claim = _publish(spool, "abort-published")
+    assert cs.ack(_pdir(spool), h) is False
+    spool.attempts_pass(now=time.time(), boot=False)
+    assert cs.ack(_pdir(spool), h) is True
+
+
+def _ack_elsewhere(plugin_dir, h) -> bool:
+    """A consumer's ack, from its own interpreter (plugins import the module)."""
+    import subprocess
+    import sys
+    code = ("import json, sys, callback_spool as cs; "
+            "print(json.dumps(cs.ack(sys.argv[1], sys.argv[2])))")
+    env = dict(os.environ, PYTHONPATH=str(Path(cs.__file__).parent))
+    done = subprocess.run([sys.executable, "-c", code, str(plugin_dir), h], env=env,
+                          capture_output=True, text=True, timeout=30, check=True)
+    return json.loads(done.stdout)
+
+
+def test_a_pass_cannot_tear_down_a_claim_while_its_publish_runs(spool, monkeypatch):
+    """Pins INV-CB-012 with Casa's one spool owner: a publisher paused after
+    its claim probe holds the spool lock, so a pass waits for it, and an ack
+    from a consumer's process sees the claim and answers False."""
+    import threading
+
+    reached, release = threading.Event(), threading.Event()
+    real = cs._read_envelope_at
+
+    def paused(name, dir_fd):
+        if threading.current_thread().name == "publisher":
+            reached.set()
+            release.wait(10)
+        return real(name, dir_fd)
+
+    monkeypatch.setattr(cs, "_read_envelope_at", paused)
+    h, claim = _claimed(spool, "abort-mid-publish")
+    published: list = []
+    publisher = threading.Thread(
+        target=lambda: published.append(spool.publish_result(claim, _record(h))),
+        name="publisher")
+    publisher.start()
+    assert reached.wait(10)
+
+    assert _ack_elsewhere(_pdir(spool), h) is False
+
+    sweeper = threading.Thread(
+        target=lambda: spool.attempts_pass(now=time.time(), boot=False))
+    sweeper.start()
+    sweeper.join(0.5)
+    assert sweeper.is_alive(), "the pass waits on the spool lock"
+    release.set()
+    publisher.join(10)
+    sweeper.join(10)
+    assert published == [cs.PublishOutcome.PUBLISHED] and not sweeper.is_alive()
+    assert not _token(spool, h).exists()
+    assert not (_results(spool) / f"{h}.json").exists()
+    assert cs.ack(_pdir(spool), h) is True
+    with pytest.raises(FileNotFoundError):
+        cs.collect(_pdir(spool), h)
+
+
+def test_a_pass_defers_an_acked_flow_whose_claim_is_in_flight(spool):
+    """Pins INV-CB-012: between claim() and publish_result() a periodic pass
+    leaves the token alone; the next pass tears the published result down."""
+    h, claim = _claimed(spool, "abort-in-flight")
+    assert cs.ack(_pdir(spool), h) is False
+    spool.attempts_pass(now=time.time(), boot=False)
+    assert _token(spool, h).exists(), "the in-flight flow keeps its token"
+    assert spool.publish_result(claim, _record(h)) is cs.PublishOutcome.PUBLISHED
+    report = spool.attempts_pass(now=time.time(), boot=False)
+    assert report.acks_consumed == 1 and not _token(spool, h).exists()
+    assert cs.ack(_pdir(spool), h) is True
+    with pytest.raises(FileNotFoundError):
+        cs.collect(_pdir(spool), h)
+
+
+def test_a_state_restored_after_ack_is_never_claimed_again(spool, monkeypatch):
+    """Pins INV-CB-012: recovery restores a claim left behind by an
+    unrecorded publish while ack probes, and a retried redirect tries to
+    claim it again behind ack's claim probe. The token refuses that claim, and
+    ack reports the restored pending."""
+    h, claim = _claimed(spool, "abort-restored")
+    real_write = spool.write_attempt
+    calls = {"n": 0}
+
+    def fail_once(*a, **kw):
+        calls["n"] += 1
+        return False if calls["n"] == 1 else real_write(*a, **kw)
+
+    monkeypatch.setattr(spool, "write_attempt", fail_once)
+    assert spool.publish_result(claim, _record(h)) is cs.PublishOutcome.FAILED_UNRECORDED
+    monkeypatch.setattr(spool, "write_attempt", real_write)
+    assert (_claims(spool) / h).exists()
+
+    real_lstat = cs._marker_lstat
+    seen: dict = {"armed": True}
+
+    def racing(name, dir_fd):
+        if seen.get("armed"):
+            if name == h and "restored" not in seen:
+                seen["armed"] = False
+                seen["restored"] = spool.recovery_pass(now=time.time() + 120,
+                                                       boot=False).restored
+                seen["armed"] = True
+            elif "restored" in seen and "reclaim" not in seen:
+                seen["armed"] = False
+                seen["reclaim"] = spool.claim(PLUGIN, h, now=time.time())
+                seen["armed"] = True
+        return real_lstat(name, dir_fd)
+
+    monkeypatch.setattr(cs, "_marker_lstat", racing)
+    acked = cs.ack(_pdir(spool), h)
+    seen["armed"] = False
+    assert len(seen["restored"]) == 1
+    assert seen["reclaim"] is None
+    assert acked is False
+    monkeypatch.setattr(cs, "_marker_lstat", real_lstat)
+    spool.attempts_pass(now=time.time(), boot=False)
+    assert not (_pending(spool) / f"{h}.json").exists()
+    assert cs.ack(_pdir(spool), h) is True
+    with pytest.raises(FileNotFoundError):
+        cs.collect(_pdir(spool), h)
+
+
+def test_an_unknowable_token_refuses_the_claim(spool, monkeypatch):
+    """Pins INV-CB-012: a claim fails closed when the token's presence
+    cannot be established; only a missing attempts/ rules a token out."""
+    h = _minted(spool, "abort-unknowable")
+    real = cs._marker_lstat
+    monkeypatch.setattr(cs, "_marker_lstat", lambda name, dir_fd: (
+        cs._LSTAT_ERROR if name == f".ack-{h}" else real(name, dir_fd)))
+    assert spool.claim(PLUGIN, h, now=time.time()) is None
+    assert (_pending(spool) / f"{h}.json").exists()
+    _attempts(spool).rmdir()
+    assert spool.claim(PLUGIN, h, now=time.time()) is not None
+
+
+def test_a_live_token_refuses_the_claim_and_leaves_the_pending(spool):
+    h = _minted(spool, "abort-token-by-hand")
+    _token(spool, h).write_text("")
+    assert spool.claim(PLUGIN, h, now=time.time()) is None
+    assert (_pending(spool) / f"{h}.json").exists()
+    assert not (_claims(spool) / h).exists()
+
+
+def test_an_ack_after_collect_still_reports_settled(spool):
+    h, _claim = _publish(spool, "abort-collected")
+    _rec, held = cs.collect(_pdir(spool), h)
+    assert cs.ack(_pdir(spool), h) is True
+    assert held.exists(), "the consumer's hold is retired by the next pass"
+
+
+def test_a_token_without_an_attempt_is_consumed_by_the_next_pass(spool):
+    h = state_hash("never-minted")
+    assert cs.ack(_pdir(spool), h) is True
+    assert _token(spool, h).exists()
+    spool.attempts_pass(now=time.time(), boot=False)
+    assert not _token(spool, h).exists()
+    assert spool.list_attempts(PLUGIN) == []
+
+
+def test_an_unlink_witness_failure_propagates(spool, monkeypatch):
+    h = _minted(spool, "abort-unwitnessed")
+    real = cs._fsync_strict
+
+    def fail_pending(fd, what):
+        if what == cs.PENDING_DIR:
+            raise cs.FsyncFailed(errno.EIO, "injected")
+        return real(fd, what)
+
+    monkeypatch.setattr(cs, "_fsync_strict", fail_pending)
+    with pytest.raises(cs.FsyncFailed):
+        cs.ack(_pdir(spool), h)
+    assert _token(spool, h).exists()
+
+
+def _race_child(role, root, plugin_dir, hashes, out_path, barrier):
+    """fork child: claim every state, or ack every state."""
+    out = {}
+    s = CallbackSpool(root) if role == "claim" else None
+    barrier.wait()
+    for h in hashes:
+        if role == "claim":
+            out[h] = s.claim(PLUGIN, h, now=time.time()) is not None
+        else:
+            out[h] = cs.ack(plugin_dir, h)
+    if s is not None:
+        s.close()
+    Path(out_path).write_text(json.dumps(out))
+    os._exit(0)
+
+
+def test_ack_and_a_racing_claim_never_both_win(spool, tmp_path):
+    """Pins INV-CB-012 under real concurrency: over 200 fresh states, no state
+    is both claimed and acked as settled."""
+    hashes = [_minted(spool, f"race{i}") for i in range(200)]
+    ctx = multiprocessing.get_context("fork")
+    barrier = ctx.Barrier(2)
+    outs = {role: tmp_path / f"{role}.json" for role in ("claim", "ack")}
+    procs = [ctx.Process(target=_race_child,
+                         args=(role, str(spool.root), str(_pdir(spool)), hashes,
+                               str(outs[role]), barrier))
+             for role in ("claim", "ack")]
+    for p in procs:
+        p.start()
+    for p in procs:
+        p.join(60)
+        assert p.exitcode == 0
+    claimed = json.loads(outs["claim"].read_text())
+    acked = json.loads(outs["ack"].read_text())
+    assert not [h for h in hashes if claimed[h] and acked[h]]
