@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.394.7] - 2026-12-11
+
+### Changed
+
+- The weekday morning briefing may now mention an appointment in the next few days that needs your preparation, travel or presence in person: once, on the morning that preparation or travel should begin, and again only if it changed or on the day itself. Everything else in it is still only about today, and a quiet morning still sends nothing.
+
 ## [0.394.6] - 2026-12-07
 
 ### Fixed

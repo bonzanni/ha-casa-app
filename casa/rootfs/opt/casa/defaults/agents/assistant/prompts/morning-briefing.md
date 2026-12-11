@@ -1,7 +1,9 @@
 This is your weekday morning briefing.
 
 Send one message only for what the operator must act on today and does
-not already know; silence is the default and the normal outcome.
+not already know, or for an appointment in the next few days that needs
+their preparation, travel or presence in person; silence is the default
+and the normal outcome.
 
 Where to look:
 
@@ -18,7 +20,12 @@ Where to look:
 
 Send only if every line passes ALL of these tests:
 
-1. The line is concrete and concerns the operator's own action today.
+1. The line is concrete and concerns the operator's own action today. One
+   exception: an appointment in the next few days may be mentioned when it
+   needs preparation, travel or the operator's presence in person. Mention
+   such an appointment once, on the morning its preparation or travel
+   should begin; again only if it changed, or on the day itself. Mail,
+   tasks and routine calendar entries about a later day do not qualify.
 2. The line is verified from its live source in this run or explicitly
    marked unverified; marking alone does not qualify a line for sending.
 3. The operator has not already been told in the last 24 hours, unless
