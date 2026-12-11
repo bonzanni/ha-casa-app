@@ -2220,9 +2220,9 @@ def test_ack_retried_after_a_lost_witness_rewitnesses_the_rename(
 
     assert cs.ack(_pdir(spool), h) is True
 
-    # attempts/ (the failed first call), then attempts/ and pending/ on the
-    # retry: both ENOENT arms witness before True.
-    assert calls["n"] == 3, "the ENOENT arms fsync — True means witnessed"
+    # attempts/ (the failed first call), then attempts/, pending/ and results/
+    # on the retry: both ENOENT arms witness, and so does the result probe.
+    assert calls["n"] == 4, "the ENOENT arms fsync — True means witnessed"
 
 
 def test_strict_write_proves_the_plugin_parent_durable_on_every_call(
@@ -4231,6 +4231,72 @@ def test_an_ack_with_an_uncollected_result_reports_false_until_the_teardown(spoo
     assert cs.ack(_pdir(spool), h) is False
     spool.attempts_pass(now=time.time(), boot=False)
     assert cs.ack(_pdir(spool), h) is True
+
+
+def test_a_pickup_racing_the_ack_probe_is_made_durable_before_true(spool, monkeypatch):
+    """Pins INV-CB-012: the consumer's collect renames the result after ack's
+    last directory sync and before its result probe. The rename is not yet
+    durable, and a power loss would bring the result back, so ack must sync
+    results/ itself before it answers True; when that sync fails it raises."""
+    h, _claim = _publish(spool, "abort-raced")
+    real = cs._fsync_strict
+    synced: list = []
+
+    def collect_after_the_pending_sync(fd, what):
+        real(fd, what)
+        synced.append(what)
+        if what == cs.PENDING_DIR and not any(w == "collected" for w in synced):
+            cs.collect(_pdir(spool), h)
+            synced.append("collected")
+
+    monkeypatch.setattr(cs, "_fsync_strict", collect_after_the_pending_sync)
+    assert cs.ack(_pdir(spool), h) is True
+    assert cs.RESULTS_DIR in synced[synced.index("collected"):]
+
+    h2, _claim2 = _publish(spool, "abort-raced-unsynced")
+
+    def collect_then_fail_results(fd, what):
+        if what == cs.RESULTS_DIR:
+            raise cs.FsyncFailed(errno.EIO, "injected")
+        real(fd, what)
+        if what == cs.PENDING_DIR:
+            cs.collect(_pdir(spool), h2)
+
+    monkeypatch.setattr(cs, "_fsync_strict", collect_then_fail_results)
+    with pytest.raises(cs.FsyncFailed):
+        cs.ack(_pdir(spool), h2)
+
+
+def test_an_ack_that_cannot_unlink_or_open_pending_raises_and_a_retry_settles(
+        spool, monkeypatch):
+    """Pins INV-CB-012: only a missing pending/ skips the unlink and its sync.
+    Any other failure to open pending/ or to unlink the pending raises, and
+    the retry, once the fault clears, closes the link."""
+    h = _minted(spool, "abort-unlink-fault")
+    real_unlink, real_open = os.unlink, os.open
+
+    def denied(path, *a, **kw):
+        if str(path).endswith(f"{h}.json"):
+            raise PermissionError(errno.EACCES, "injected")
+        return real_unlink(path, *a, **kw)
+
+    monkeypatch.setattr(cs.os, "unlink", denied)
+    with pytest.raises(PermissionError):
+        cs.ack(_pdir(spool), h)
+    assert (_pending(spool) / f"{h}.json").exists()
+    monkeypatch.setattr(cs.os, "unlink", real_unlink)
+
+    def no_fds(path, *a, **kw):
+        if str(path).endswith(cs.PENDING_DIR):
+            raise OSError(errno.EMFILE, "injected")
+        return real_open(path, *a, **kw)
+
+    monkeypatch.setattr(cs.os, "open", no_fds)
+    with pytest.raises(OSError):
+        cs.ack(_pdir(spool), h)
+    monkeypatch.setattr(cs.os, "open", real_open)
+    assert cs.ack(_pdir(spool), h) is True
+    assert not (_pending(spool) / f"{h}.json").exists()
 
 
 def _ack_elsewhere(plugin_dir, h) -> bool:

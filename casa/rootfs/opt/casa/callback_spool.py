@@ -829,39 +829,33 @@ def ack(plugin_dir: Path | str, state_hash_hex: str) -> bool:
        attempt yet (ENOENT), the token is created empty instead. The
        directory is then fsynced STRICTLY, on the ENOENT arm too: a first
        call whose rename succeeded and whose fsync failed leaves the source
-       absent, and the retry must witness it. From the moment the token
-       exists no claim of the state succeeds (:meth:`CallbackSpool.claim`
-       refuses it), and the next attempts pass tears every artifact of the
-       state down. A missing ``attempts/`` (a torn-down or pre-upgrade plugin
-       dir) skips this step.
-    2. **Kill the link now.** ``pending/<h>.json`` is unlinked and
-       ``pending/`` fsynced strictly, also when the pending is already gone
-       (an earlier ack whose fsync failed), so a retry witnesses the unlink.
-       A redirect whose claim reads the token after step 1 loses at once
-       rather than at the next pass. A claim that read the token before it
-       existed can still take the pending until this unlink: then the claim
-       probe below sees it, or the result it published.
-    3. **Honest answer.** ``True`` only when ``.claims/<h>``, the claim temp,
-       ``results/<h>.json`` and ``pending/<h>.json`` are each a CONFIRMED
-       absence (a missing directory counts as absent): nothing of the state
-       can be claimed or collected any more, the link is dead. ``False`` when
-       a redirect already arrived — a claim in progress, a result staged or
-       published and not collected — or when absence could not be proven.
-       The token stands either way, so casa tears the flow down on its next
-       pass; until then a published result can still be collected. Ack again
-       later: it returns True once the teardown has run. The consumer's own
-       ``results/.collect-<h>-*`` hold is not probed: the spool cannot recall
-       it, and the token retires it on the next pass.
+       absent, and the retry must witness it. A claim that observes the
+       token is refused (:meth:`CallbackSpool.claim`); a claim already past
+       that check can still win. The next attempts pass that finds no live
+       claim tears every artifact of the state down. A missing
+       ``attempts/`` (a torn-down or pre-upgrade plugin dir) skips this step.
+    2. **Close the link.** ``pending/<h>.json`` is unlinked and ``pending/``
+       fsynced strictly, also when the pending is already gone, so a retry
+       witnesses an earlier unlink. Only a missing ``pending/`` skips this
+       step; any other failure to open it or to unlink raises.
+    3. **Answer from the probes.** ``.claims/<h>``, the claim temp,
+       ``results/<h>.json`` and ``pending/<h>.json`` are probed in that
+       order, each for a CONFIRMED absence (a missing directory counts as
+       absent); a confirmed absence of the result name is made durable by a
+       strict fsync of ``results/``. ``True``: the link is closed and nothing
+       of the state remains at the probes, durably. ``False``: closure could
+       not be confirmed; ack again later (a claim or a result still present
+       is one possible reason). The token stands either way. The consumer's
+       own ``results/.collect-<h>-*`` hold is not probed: the token retires
+       it on a later pass.
 
-    ``FsyncFailed`` PROPAGATES from either step: an unwitnessed ack is not
-    settled (the rename or unlink may have happened; re-acking re-witnesses).
+    ``FsyncFailed`` and any ``OSError`` other than a missing directory or
+    file PROPAGATE: the ack is not settled, ack again.
 
     The answer relies on casa's one spool owner (casa-core), whose claim,
     publish and passes are serialized by the spool lock: a publish runs only
     from a live claim and keeps it until its last step, so once the claim is
-    seen absent after the pending is unlinked, nothing can follow. ``True``
-    says the link is closed and no result remains to collect; it does not say
-    whether the link was ever opened.
+    seen absent after the pending is unlinked, nothing can follow.
     """
     if not _is_hash(state_hash_hex):
         raise ValueError("malformed state hash")
@@ -886,28 +880,28 @@ def ack(plugin_dir: Path | str, state_hash_hex: str) -> bool:
             os.close(dir_fd)
     try:
         dir_fd = os.open(root / PENDING_DIR, _DIR_FLAGS)
-    except OSError:
-        dir_fd = None            # absent, or unknowable: the probe below decides
+    except FileNotFoundError:
+        dir_fd = None            # no pending/: nothing to unlink
     if dir_fd is not None:
         try:
             try:
                 os.unlink(pending, dir_fd=dir_fd)
-                gone = True
             except FileNotFoundError:
-                gone = True      # unlinked by an earlier ack: witness it again
-            except OSError:
-                gone = False     # not removable: the probe decides
-            if gone:
-                _fsync_strict(dir_fd, PENDING_DIR)
+                pass             # unlinked by an earlier ack: witness it again
+            _fsync_strict(dir_fd, PENDING_DIR)
         finally:
             os.close(dir_fd)
-    return all(_confirmed_absent(root / sub, name) for sub, name in (
-        (CLAIMS_DIR, state_hash_hex), (CLAIMS_DIR, f"{TEMP_PREFIX}{state_hash_hex}"),
-        (RESULTS_DIR, pending), (PENDING_DIR, pending)))
+    return all(_confirmed_absent(root / sub, name, witness=sub == RESULTS_DIR)
+               for sub, name in (
+                   (CLAIMS_DIR, state_hash_hex),
+                   (CLAIMS_DIR, f"{TEMP_PREFIX}{state_hash_hex}"),
+                   (RESULTS_DIR, pending), (PENDING_DIR, pending)))
 
 
-def _confirmed_absent(directory: Path, name: str) -> bool:
-    """True only on a confirmed ENOENT of *name* (or of *directory* itself)."""
+def _confirmed_absent(directory: Path, name: str, *, witness: bool = False) -> bool:
+    """True only on a confirmed ENOENT of *name* (or of *directory* itself).
+    With *witness*, the directory is then fsynced strictly, so an absence a
+    consumer's unsynced rename caused cannot be undone by a power loss."""
     try:
         dir_fd = os.open(directory, _DIR_FLAGS)
     except FileNotFoundError:
@@ -915,7 +909,11 @@ def _confirmed_absent(directory: Path, name: str) -> bool:
     except OSError:
         return False
     try:
-        return _marker_lstat(name, dir_fd) is None
+        if _marker_lstat(name, dir_fd) is not None:
+            return False
+        if witness:
+            _fsync_strict(dir_fd, directory.name)
+        return True
     finally:
         os.close(dir_fd)
 
