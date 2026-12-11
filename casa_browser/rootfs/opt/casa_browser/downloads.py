@@ -26,8 +26,11 @@ archive: ``file_too_large``, never a truncated file), hashed, and renamed into p
 when complete; a cancelled or failed transfer leaves nothing behind, and ``cleanup_partials``
 removes what a crash left. A file is stored under its generated id; its ``safe_name`` is a
 sanitised base name whose extension follows the type the content itself shows (a login page
-served as ``invoice.pdf`` is ``text/html``), and a received name that observation masking
-would change anywhere becomes ``download``. Raw addresses, cookies and paths stay private.
+served as ``invoice.pdf`` is ``text/html``; a zip the site did not declare as a zip-based
+type, received as ``statement.xlsx``, gets the Excel type and ``.xlsx`` when its whole content
+carries the marks of a Word, Excel or PowerPoint file), and a received name that observation
+masking would change anywhere becomes ``download``. Raw addresses, cookies and paths stay
+private.
 
 Cookies: a hop carries the browser context's cookies for its address only when the hop's
 origin is the origin of the page the link was on or a registered origin of the active account
@@ -122,6 +125,16 @@ _ZIP_TYPES = {
     "application/vnd.oasis.opendocument.presentation": ".odp",
     "application/epub+zip": ".epub",
 }
+# Word, Excel and PowerPoint by the extension of the name the site gave: what a zip the site
+# did not declare as one of the zip-based types is typed as, when its whole content passes
+# Casa's ``office`` content test (``office_type``).
+_OFFICE_BY_EXT = {ext: mime for mime, ext in _ZIP_TYPES.items()
+                  if ext in (".docx", ".xlsx", ".pptx")}
+# Every Office Open XML package carries an item with this name, and a zip stores member names
+# uncompressed, so the name is in the bytes wherever the writer put the item in the archive
+# (the same test as Casa's ``office`` media kind).
+_OOXML_CONTENT_TYPES = b"[Content_Types].xml"
+_ZIP_LOCAL_HEADER_MIN = 30
 
 
 # The document set (design §3): a public link download of any other type is not kept until the
@@ -194,6 +207,35 @@ def safe_name(raw: str | None, mime: str) -> str:
     if not stem:
         return "download" + _extension(mime, "")
     return stem + _extension(mime, "." + ext if ext else "")
+
+
+def office_type(raw: str | None, path: Path) -> str | None:
+    """The Word, Excel or PowerPoint type for a stored zip whose received name, as the site
+    sent it, ends in ``.docx``, ``.xlsx`` or ``.pptx`` (the base name's final suffix, compared
+    case-insensitively before any character is removed: ``odd.x!lsx`` or ``odd.xlsx.`` does
+    not qualify) and whose content passes the same test as Casa's ``office`` media kind over
+    the whole file (it starts with a zip local header, is at least 30 bytes and holds
+    ``[Content_Types].xml`` anywhere). That test looks for the marks of such a file; it does
+    not show the document is valid. None otherwise, and the file stays a zip: the name alone
+    never decides, so a zip named ``statement.xlsx`` that fails the test is a zip. A name that
+    does not qualify returns before the file is opened. The file is read in chunks, with an
+    overlap so the item name is found across a chunk boundary."""
+    base = re.split(r"[/\\]", raw or "")[-1]
+    stem, dot, suffix = base.rpartition(".")
+    mime = _OFFICE_BY_EXT.get("." + suffix.lower()) if dot else None
+    if mime is None:
+        return None
+    keep = len(_OOXML_CONTENT_TYPES) - 1
+    with open(path, "rb") as f:
+        window = f.read(CHUNK)
+        if not window.startswith(b"PK\x03\x04") or len(window) < _ZIP_LOCAL_HEADER_MIN:
+            return None
+        while _OOXML_CONTENT_TYPES not in window:
+            chunk = f.read(CHUNK)
+            if not chunk:
+                return None
+            window = window[-keep:] + chunk
+    return mime
 
 
 def _name_from_url(url: str) -> str:
@@ -418,6 +460,8 @@ class Downloader:
                 out.flush()
                 os.fsync(out.fileno())
             mime = detect_mime(partial.head, declared)
+            if mime == "application/zip":    # a zip not declared as a zip-based type
+                mime = office_type(raw_name, partial.path) or mime
             record = FileRecord(file_id=file_id, run_id=run.run_id,
                                 requester_id=run.spec.requester_id,
                                 safe_name=safe_name(raw_name, mime), mime=mime,

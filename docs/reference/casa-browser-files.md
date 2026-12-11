@@ -159,7 +159,14 @@ another tab of the session is not kept.
   fixed list is kept on a zip, and a declared text type from a fixed list on content without a
   signature; everything else is `application/octet-stream` — so the type is always one of a
   fixed set of names, never a declared string echoed. So the measured `application/octet-stream` PDF is a PDF, and a
-  login page served as `invoice.pdf` is `text/html`.
+  login page served as `invoice.pdf` is `text/html`. A zip the site did not declare as one of the
+  zip-based types on that fixed list, whatever else it declared or if nothing, whose received name
+  (as sent, before any character is removed) ends in `.docx`, `.xlsx` or `.pptx`, is typed as that
+  Word, Excel or PowerPoint file when its whole content passes the content test of Casa's `office`
+  media kind (`office_type`: a zip local header, at least 30 bytes, and `[Content_Types].xml`
+  anywhere in the file). The test looks for the marks of such a file; it does not validate the
+  document. A zip that meets those two conditions (not declared as a zip-based type on the list,
+  such a name) and fails the test stays `application/zip`.
 - **Name:** `safe_name` keeps the base name of the `Content-Disposition` filename (RFC 6266,
   `filename*` decoded) or of the address's last segment, without directory parts, control or
   path characters or a leading dot, at most 80 characters, with the extension of the detected
