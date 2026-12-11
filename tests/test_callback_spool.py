@@ -2220,7 +2220,9 @@ def test_ack_retried_after_a_lost_witness_rewitnesses_the_rename(
 
     assert cs.ack(_pdir(spool), h) is True
 
-    assert calls["n"] == 2, "the ENOENT arm fsyncs — True means witnessed"
+    # attempts/ (the failed first call), then attempts/ and pending/ on the
+    # retry: both ENOENT arms witness before True.
+    assert calls["n"] == 3, "the ENOENT arms fsync — True means witnessed"
 
 
 def test_strict_write_proves_the_plugin_parent_durable_on_every_call(
@@ -4398,6 +4400,12 @@ def test_an_unlink_witness_failure_propagates(spool, monkeypatch):
     with pytest.raises(cs.FsyncFailed):
         cs.ack(_pdir(spool), h)
     assert _token(spool, h).exists()
+    # The retry finds the pending gone; it must still witness pending/ before
+    # it answers, so with the fault still there it raises again.
+    with pytest.raises(cs.FsyncFailed):
+        cs.ack(_pdir(spool), h)
+    monkeypatch.setattr(cs, "_fsync_strict", real)
+    assert cs.ack(_pdir(spool), h) is True
 
 
 def _race_child(role, root, plugin_dir, hashes, out_path, barrier):

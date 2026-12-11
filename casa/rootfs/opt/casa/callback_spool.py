@@ -835,8 +835,12 @@ def ack(plugin_dir: Path | str, state_hash_hex: str) -> bool:
        state down. A missing ``attempts/`` (a torn-down or pre-upgrade plugin
        dir) skips this step.
     2. **Kill the link now.** ``pending/<h>.json`` is unlinked and
-       ``pending/`` fsynced strictly, so a redirect that arrives later loses
-       at once rather than at the next pass.
+       ``pending/`` fsynced strictly, also when the pending is already gone
+       (an earlier ack whose fsync failed), so a retry witnesses the unlink.
+       A redirect whose claim reads the token after step 1 loses at once
+       rather than at the next pass. A claim that read the token before it
+       existed can still take the pending until this unlink: then the claim
+       probe below sees it, or the result it published.
     3. **Honest answer.** ``True`` only when ``.claims/<h>``, the claim temp,
        ``results/<h>.json`` and ``pending/<h>.json`` are each a CONFIRMED
        absence (a missing directory counts as absent): nothing of the state
@@ -855,7 +859,9 @@ def ack(plugin_dir: Path | str, state_hash_hex: str) -> bool:
     The answer relies on casa's one spool owner (casa-core), whose claim,
     publish and passes are serialized by the spool lock: a publish runs only
     from a live claim and keeps it until its last step, so once the claim is
-    seen absent after the token exists, nothing can follow.
+    seen absent after the pending is unlinked, nothing can follow. ``True``
+    says the link is closed and no result remains to collect; it does not say
+    whether the link was ever opened.
     """
     if not _is_hash(state_hash_hex):
         raise ValueError("malformed state hash")
@@ -884,11 +890,15 @@ def ack(plugin_dir: Path | str, state_hash_hex: str) -> bool:
         dir_fd = None            # absent, or unknowable: the probe below decides
     if dir_fd is not None:
         try:
-            os.unlink(pending, dir_fd=dir_fd)
-        except OSError:
-            pass                 # gone already, or not removable: the probe decides
-        else:
-            _fsync_strict(dir_fd, PENDING_DIR)
+            try:
+                os.unlink(pending, dir_fd=dir_fd)
+                gone = True
+            except FileNotFoundError:
+                gone = True      # unlinked by an earlier ack: witness it again
+            except OSError:
+                gone = False     # not removable: the probe decides
+            if gone:
+                _fsync_strict(dir_fd, PENDING_DIR)
         finally:
             os.close(dir_fd)
     return all(_confirmed_absent(root / sub, name) for sub, name in (
