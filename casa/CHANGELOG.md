@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.396.0] - 2026-12-11
+
+### Added
+
+- You can now send the assistant a Word, Excel or PowerPoint file in your direct chat (up to 8 MB). She cannot read these herself; she can pass one to a plugin that can use it, such as one that files it or attaches it to an email.
+
 ## [0.395.0] - 2026-12-11
 
 ### Added

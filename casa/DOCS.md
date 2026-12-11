@@ -728,10 +728,14 @@ load), the operation is unavailable and Casa tells you once, with the reason in 
 
 ### Sending files to the assistant (v0.325.0)
 
-Send the assistant a PDF, a photo, or a text or CSV file in your direct chat and she
-keeps it: Casa puts a 👍 on the file to say it is saved, and keeps it for seven days.
-Nothing is read on arrival. Ask about the file whenever you like ("what does that
-invoice say?") and she opens it then; if several files could match, she asks which.
+Send the assistant a PDF, a photo, a text or CSV file, or (since v0.396.0) a Word, Excel
+or PowerPoint file (`.docx`, `.xlsx`, `.pptx`) in your direct chat and she keeps it: Casa
+puts a 👍 on the file to say it is saved, and keeps it for seven days.
+Nothing is read on arrival. Ask about a PDF, a photo or a text file whenever you like
+("what does that invoice say?") and she opens it then; if several files could match, she
+asks which. She cannot read a Word, Excel or PowerPoint file herself: she can pass one to a
+plugin that can use it, such as one that files it or attaches it to an email, or tell you
+she cannot read it.
 
 **A caption is an instruction (v0.344.65).** Write a caption on the file — "add it to the
 invoices", "what's the total?" — and she acts on it straight away, exactly as if you had
@@ -748,7 +752,7 @@ Telegram does not take the 👍, Casa says what it saved in words, as before ("G
 
 Files can be up to 8 MB, and she holds up to 50 files and 200 MB in all. When that is
 full a new file is refused rather than an old one dropped — the oldest go after seven days.
-Anything else you send, such as a sticker, a voice message, a `.zip` or a `.docx`, gets
+Anything else you send, such as a sticker, a voice message, a `.zip` or a `.doc`, gets
 a short reply saying what she can take. Files work only in the direct chat, and only
 the assistant can read them — except a file you send to a
 specialist on purpose, which goes to that specialist instead (see *A file for a specialist*

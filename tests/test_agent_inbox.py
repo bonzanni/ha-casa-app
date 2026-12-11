@@ -7,9 +7,11 @@ did — and a mocked filesystem would pass while every one of them was broken.
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
 import os
 import time
+import zipfile
 
 import httpx
 import pytest
@@ -71,8 +73,8 @@ async def test_no_operator_byte_reaches_a_path(inbox, hostile):
     assert _ready(inbox) == [receipt.name]
 
 
-@pytest.mark.parametrize("name", ["x.zip", "x.docx", "x.exe", "noext", ".pdf",
-                                  "", None, "x.pdf.", "x.PdFx"])
+@pytest.mark.parametrize("name", ["x.zip", "x.docm", "x.doc", "x.exe", "noext",
+                                  ".pdf", "", None, "x.pdf.", "x.PdFx"])
 def test_extension_is_drawn_from_the_closed_vocabulary(name):
     assert ai.extension_of(name) is None
 
@@ -128,6 +130,52 @@ async def test_a_declared_oversize_is_refused_before_download(inbox):
 async def test_each_allowed_kind_publishes(inbox, data, ext):
     receipt = await inbox.publish(data, ext, f"f{ext}")
     assert receipt.outcome is ai.Outcome.STORED
+
+
+def _zip_of(*entries: str) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for entry in entries:
+            z.writestr(entry, "<x/>")
+    return buf.getvalue()
+
+
+OFFICE = _zip_of("[Content_Types].xml", "word/document.xml")
+
+
+@pytest.mark.parametrize("sent, ext", [("notes.docx", ".docx"), ("Q3.XLSX", ".xlsx"),
+                                       ("deck.pptx", ".pptx")])
+async def test_an_office_file_is_stored_under_its_own_suffix(inbox, sent, ext):
+    assert ai.extension_of(sent) == ext
+    receipt = await inbox.publish(OFFICE, ai.extension_of(sent), sent)
+    assert receipt.outcome is ai.Outcome.STORED
+    assert ai._NAME_RE.fullmatch(receipt.name)
+    assert receipt.name.endswith(ext)
+    [f] = inbox.list_files()
+    assert f.name == receipt.name and f.ext == ext
+    assert f.display_name == sent
+
+
+@pytest.mark.parametrize("data", [_zip_of("a.txt"), _zip_of("word/document.xml")],
+                         ids=["plain-zip", "no-content-types-item"])
+async def test_a_zip_that_is_not_a_package_named_docx_is_a_mismatch_and_leaves_nothing(
+        inbox, data):
+    receipt = await inbox.publish(data, ".docx", "notes.docx")
+    assert receipt.outcome is ai.Outcome.MISMATCH
+    assert _ready(inbox) == [] and _staging(inbox) == []
+
+
+@pytest.mark.parametrize("ext", [".docx", ".xlsx", ".pptx"])
+def test_an_office_suffix_carries_the_cannot_open_note(ext):
+    assert ext not in ai.READABLE_EXTS
+    note = ai.cannot_open_note(ext)
+    assert "Read" in note and "share_inbound_file" in note
+
+
+@pytest.mark.parametrize("ext", [".pdf", ".png", ".jpg", ".jpeg", ".txt", ".md", ".csv"])
+def test_a_readable_suffix_carries_no_note(ext):
+    assert ext in ai.READABLE_EXTS
+    assert ai.cannot_open_note(ext) == ""
 
 
 # ---------------------------------------------------------------------------

@@ -509,7 +509,8 @@ _INBOUND_NOTICES = (
     "message_auto_delete_timer_changed", "new_chat_members", "left_chat_member",
     "write_access_allowed",
 )
-_ACCEPTED_KINDS_TEXT = "PDFs, images, and text or CSV files"
+_ACCEPTED_KINDS_TEXT = ("PDFs, images, text or CSV files, and Word, Excel or "
+                        "PowerPoint files")
 
 
 @dataclass(frozen=True)
@@ -639,7 +640,7 @@ def _classify_inbound(msg) -> _InboundClass:
             else:
                 shown = "file like that"
             return _InboundClass(False, refusal=(
-                f"I can't open a {shown}, so I haven't kept it. "
+                f"I can't take a {shown}, so I haven't kept it. "
                 f"{_ACCEPTED_KINDS_TEXT[0].upper()}{_ACCEPTED_KINDS_TEXT[1:]} all work."))
         return _InboundClass(True, file_id=doc.file_id,
                              declared_size=getattr(doc, "file_size", None),
@@ -666,7 +667,14 @@ def _classify_inbound(msg) -> _InboundClass:
 def caption_file_note(files: list[tuple[str, str, str, str]], *, album: bool) -> str:
     """#1378/#1379: Casa's note on the turn a caption starts — the facts of the
     files it covers as ``(name, kind, size, path)``, never the caption, which
-    is the operator's message itself. An album's caption covers the album."""
+    is the operator's message itself. An album's caption covers the album.
+    A file ``Read`` cannot open (by the suffix of its stored path) gets
+    ``agent_inbox.cannot_open_note``."""
+    import agent_inbox
+
+    def cannot_open(path: str) -> str:
+        return agent_inbox.cannot_open_note(os.path.splitext(path)[1])
+
     if len(files) == 1:
         name, kind, size, path = files[0]
         note = (f"The person sent a file with this message: {name} ({kind}, {size}). "
@@ -674,12 +682,18 @@ def caption_file_note(files: list[tuple[str, str, str, str]], *, album: bool) ->
                 "your reply. Their message is the caption they wrote on the file.")
         if album:
             note += " It came in an album; it is the only file of the album you have."
+        if extra := cannot_open(path):
+            note += " " + extra
         return note
     listed = "; ".join(f"{name} ({kind}, {size}) at {path}"
                        for name, kind, size, path in files)
-    return (f"The person sent {len(files)} files together with this message: {listed}. "
+    note = (f"The person sent {len(files)} files together with this message: {listed}. "
             "They are in your inbox; those paths are for your tools, not for your "
             "reply. Their message is the caption they wrote on the files.")
+    for name, _kind, _size, path in files:
+        if extra := cannot_open(path):
+            note += f" {name}: {extra}"
+    return note
 
 
 def _inbound_reply(receipt, cls: _InboundClass) -> str:
@@ -692,13 +706,23 @@ def _inbound_reply(receipt, cls: _InboundClass) -> str:
     o = receipt.outcome
     if o is O.STORED:
         days = agent_inbox.RETENTION_S // 86400
-        return (f"Got {label} — {_human_size(receipt.size)}. Ask me any time and "
-                f"I'll read it. I'll keep it {days} days.")
+        # The read is promised only for a kind Read can open.
+        promise = ("Ask me any time and I'll read it. "
+                   if cls.ext in agent_inbox.READABLE_EXTS else "")
+        return (f"Got {label} — {_human_size(receipt.size)}. {promise}"
+                f"I'll keep it {days} days.")
     if o is O.TOO_LARGE:
         cap = agent_inbox.CAP_BYTES // (1024 * 1024)
         return (f"That {kind} is more than {cap} MB — more than I can open in "
                 f"one go. {cap} MB is my limit.")
     if o is O.MISMATCH:
+        # What an Office suffix is called to the operator.
+        app = {".docx": "Word", ".xlsx": "Excel", ".pptx": "PowerPoint"}.get(cls.ext)
+        if app is not None:
+            # A password-protected or old-format file is that app's file to its
+            # owner, so say the check failed, not what the file is.
+            return (f"I couldn't confirm {label} is a {app} file, so I've left it. "
+                    "A password-protected file fails this check.")
         return (f"That's named {label} but the contents aren't a {kind}, so "
                 f"I've left it.")
     if o is O.FULL:
@@ -706,7 +730,7 @@ def _inbound_reply(receipt, cls: _InboundClass) -> str:
         mb = agent_inbox.MAX_BYTES // (1024 * 1024)
         return (f"I've no room for another file — I keep up to "
                 f"{agent_inbox.MAX_FILES} files and {mb} MB in all. The oldest go "
-                f"after {days} days; try again then, or ask me to read one I have.")
+                f"after {days} days; try again then, or ask me about one I have.")
     if o is O.DOWNLOAD_FAILED:
         return "Telegram wouldn't give me that file — try sending it again."
     if o is O.LOCAL_PATH:
@@ -789,8 +813,13 @@ def _ack_text(burst: _AckBurst) -> str:
         days = agent_inbox.RETENTION_S // 86400
         noun = "photos" if all(not e.name for e in kept) else "files"
         listed = ", ".join(f"{short(e.name) or 'a photo'} ({e.stored[2]})" for e in kept)
-        lines.append(f"Got {len(kept)} {noun}: {listed}. Ask me any time and I'll "
-                     f"read them. I'll keep them {days} days.")
+        # The read is promised only when Read can open every file listed; the
+        # stored path ends in the suffix Casa kept it under.
+        readable = all(os.path.splitext(e.stored[3])[1] in agent_inbox.READABLE_EXTS
+                       for e in kept)
+        promise = "Ask me any time and I'll read them. " if readable else ""
+        lines.append(f"Got {len(kept)} {noun}: {listed}. {promise}"
+                     f"I'll keep them {days} days.")
     for e in shown:
         if e.stored is None:
             lines.append(f"{short(e.name)}: {e.line}" if e.name else e.line)
@@ -3628,6 +3657,9 @@ class TelegramChannel(Channel):
                 logger.warning("task file grant failed", exc_info=True)
         text = (f"[casa file] {name} at {stored_path} — sent as "
                 + ("a reply to your post" if how == "reply" else "a file for your post"))
+        cannot_open = agent_inbox.cannot_open_note(cls.ext)
+        if cannot_open:
+            text += f"\n{cannot_open}"
         caption = getattr(msg, "caption", None)
         if caption:
             text += f"\nThe operator wrote: {caption}"
