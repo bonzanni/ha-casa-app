@@ -1,0 +1,259 @@
+{
+ "send": {
+  "$defs": {
+   "Payload": {
+    "properties": {
+     "recipient": {
+      "title": "Recipient",
+      "type": "string"
+     },
+     "attachment_paths": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Attachment Paths"
+     }
+    },
+    "required": [
+     "recipient"
+    ],
+    "title": "Payload",
+    "type": "object"
+   }
+  },
+  "properties": {
+   "payload": {
+    "$ref": "#/$defs/Payload"
+   }
+  },
+  "required": [
+   "payload"
+  ],
+  "title": "sendArguments",
+  "type": "object"
+ },
+ "plain_union": {
+  "$defs": {
+   "File": {
+    "properties": {
+     "channel": {
+      "const": "file",
+      "title": "Channel",
+      "type": "string"
+     },
+     "recipient": {
+      "title": "Recipient",
+      "type": "string"
+     },
+     "attachment_paths": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Attachment Paths",
+      "type": "array"
+     }
+    },
+    "required": [
+     "channel",
+     "recipient"
+    ],
+    "title": "File",
+    "type": "object"
+   },
+   "Mail": {
+    "properties": {
+     "channel": {
+      "const": "mail",
+      "title": "Channel",
+      "type": "string"
+     },
+     "recipient": {
+      "title": "Recipient",
+      "type": "string"
+     }
+    },
+    "required": [
+     "channel",
+     "recipient"
+    ],
+    "title": "Mail",
+    "type": "object"
+   }
+  },
+  "properties": {
+   "payload": {
+    "anyOf": [
+     {
+      "$ref": "#/$defs/Mail"
+     },
+     {
+      "$ref": "#/$defs/File"
+     }
+    ],
+    "title": "Payload"
+   }
+  },
+  "required": [
+   "payload"
+  ],
+  "title": "plain_unionArguments",
+  "type": "object"
+ },
+ "disc_union": {
+  "$defs": {
+   "File": {
+    "properties": {
+     "channel": {
+      "const": "file",
+      "title": "Channel",
+      "type": "string"
+     },
+     "recipient": {
+      "title": "Recipient",
+      "type": "string"
+     },
+     "attachment_paths": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Attachment Paths",
+      "type": "array"
+     }
+    },
+    "required": [
+     "channel",
+     "recipient"
+    ],
+    "title": "File",
+    "type": "object"
+   },
+   "Mail": {
+    "properties": {
+     "channel": {
+      "const": "mail",
+      "title": "Channel",
+      "type": "string"
+     },
+     "recipient": {
+      "title": "Recipient",
+      "type": "string"
+     }
+    },
+    "required": [
+     "channel",
+     "recipient"
+    ],
+    "title": "Mail",
+    "type": "object"
+   }
+  },
+  "properties": {
+   "payload": {
+    "discriminator": {
+     "mapping": {
+      "file": "#/$defs/File",
+      "mail": "#/$defs/Mail"
+     },
+     "propertyName": "channel"
+    },
+    "oneOf": [
+     {
+      "$ref": "#/$defs/Mail"
+     },
+     {
+      "$ref": "#/$defs/File"
+     }
+    ],
+    "title": "Payload"
+   }
+  },
+  "required": [
+   "payload"
+  ],
+  "title": "disc_unionArguments",
+  "type": "object"
+ },
+ "retitle": {
+  "properties": {
+   "change_title": {
+    "anyOf": [
+     {
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null,
+    "title": "Change Title"
+   }
+  },
+  "title": "retitleArguments",
+  "type": "object"
+ },
+ "shapes": {
+  "$defs": {
+   "Item": {
+    "properties": {
+     "name": {
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "title": "Item",
+    "type": "object"
+   }
+  },
+  "properties": {
+   "opt": {
+    "anyOf": [
+     {
+      "$ref": "#/$defs/Item"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null
+   },
+   "many": {
+    "default": [],
+    "items": {
+     "$ref": "#/$defs/Item"
+    },
+    "title": "Many",
+    "type": "array"
+   },
+   "by_key": {
+    "additionalProperties": {
+     "$ref": "#/$defs/Item"
+    },
+    "default": {},
+    "title": "By Key",
+    "type": "object"
+   },
+   "free": {
+    "additionalProperties": true,
+    "default": {},
+    "title": "Free",
+    "type": "object"
+   }
+  },
+  "title": "shapesArguments",
+  "type": "object"
+ }
+}

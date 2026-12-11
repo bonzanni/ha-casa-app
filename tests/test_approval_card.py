@@ -329,3 +329,12 @@ def test_a_literal_escape_never_reads_as_a_control_character():
     assert value("a\\\nb") != value("a\\\\u000ab")
     # Ordinary backslashes, such as a Windows path, are left as they are.
     assert value("C:\\Users\\ellen") == "C:\\Users\\ellen"
+
+
+def test_text_nested_past_the_parser_limit_is_shown_as_text():
+    """A value whose text is brackets nested too deep for ``json.loads``
+    (RecursionError, which Python 3.11 reaches sooner) is an ordinary string."""
+    deep = "[" * 100_000 + "]" * 100_000
+    card = tool_fallback(who="E", plugin="p", tool="t", args={"body": deep})
+    assert card.lines[0].value.startswith("[[[") and card.lines[0].value.endswith(
+        "(200000 characters)")

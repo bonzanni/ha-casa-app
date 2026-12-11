@@ -490,6 +490,224 @@ def _schema_order(schema: object) -> "list[str]":
     return list(props) if isinstance(props, dict) else []
 
 
+# -- #1791: the names a protected call carries, against the listed schema -----
+#
+# A tool's MCP server drops an argument its input schema does not declare
+# (pydantic ignores unknown fields), and the call still succeeds. The check
+# below is a positive rule: it answers "checked" only for what it fully
+# models -- local references, typed objects and arrays, typed scalars of the
+# supplied type, nullable or scalar unions -- and "not checked" for anything
+# else, which the card then says. It is about NAMES: a value the tool's own
+# validation converts on the way in is shown as the agent sent it.
+
+UNCHECKED_NOTE = (
+    "Casa could not check these details against the tool's own list of "
+    "arguments, so it may ignore some of them.")
+
+_CHECK_DEPTH_MAX = 20
+_CHECK_VISIT_MAX = 10_000
+_CHECK_REF_HOPS_MAX = 32
+# Keywords that never change which names or values reach the tool.
+_CHECK_ANNOTATIONS = frozenset({
+    "title", "description", "default", "examples", "deprecated", "readOnly",
+    "writeOnly", "$schema", "$id", "$comment", "$defs", "definitions", "format",
+    "enum", "const", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
+    "multipleOf", "minLength", "maxLength", "pattern", "minItems", "maxItems",
+    "uniqueItems", "required", "minProperties", "maxProperties"})
+_CHECK_SCALARS = frozenset({"string", "integer", "number", "boolean"})
+
+
+def _json_kind(value: object) -> str:
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, int):
+        return "integer"
+    if isinstance(value, float):
+        return "number"
+    if isinstance(value, str):
+        return "string"
+    return "object" if isinstance(value, dict) else "array"
+
+
+def _kind_matches(kind: str, declared: object) -> bool:
+    return kind == declared or (kind == "integer" and declared == "number")
+
+
+def _decodable_text(value: str) -> bool:
+    """True when *value*'s text is JSON null, an array or an object: what an
+    MCP server may decode before validating (FastMCP does, for a parameter
+    not annotated ``str``)."""
+    try:
+        decoded = json.loads(value)
+    except (ValueError, RecursionError):
+        return False
+    return decoded is None or isinstance(decoded, (list, dict))
+
+
+class _ArgCheck:
+    def __init__(self, root: dict) -> None:
+        self.root = root
+        self.found: list[tuple[str, ...]] = []
+        self.unchecked = False
+        self.budget = _CHECK_VISIT_MAX
+
+    def resolve(self, node: object) -> object:
+        """*node* with local ``$ref``s followed (their siblings are pydantic's
+        annotations, dropped); None for a remote, broken or cyclic one."""
+        for _ in range(_CHECK_REF_HOPS_MAX):
+            if not isinstance(node, dict) or "$ref" not in node:
+                return node
+            ref = node["$ref"]
+            if not isinstance(ref, str) or not ref.startswith("#"):
+                return None
+            node = self.root
+            for part in (p for p in ref[1:].split("/") if p):
+                part = part.replace("~1", "/").replace("~0", "~")
+                if not isinstance(node, dict) or part not in node:
+                    return None
+                node = node[part]
+        return None
+
+    def walk(self, value: object, node: object, path: tuple, depth: int) -> None:
+        self.budget -= 1
+        if self.budget < 0 or depth > _CHECK_DEPTH_MAX:
+            self.unchecked = True
+            return
+        node = self.resolve(node)
+        if not isinstance(node, dict):
+            self.unchecked = True
+            return
+        for comb in ("anyOf", "oneOf", "allOf"):
+            if comb in node:
+                self.union(value, node, comb, path, depth)
+                return
+        declared, kind = node.get("type"), _json_kind(value)
+        structural = set(node) - _CHECK_ANNOTATIONS - {"type"}
+        if not isinstance(declared, str) or not _kind_matches(kind, declared):
+            self.unchecked = True
+        elif kind == "object":
+            self.object(value, node, structural, path, depth)
+        elif kind == "array":
+            items = node.get("items")
+            if structural - {"items"} or not isinstance(items, dict):
+                self.unchecked = True
+                return
+            for i, child in enumerate(value):
+                if self.budget < 0:
+                    break
+                self.walk(child, items, path + (str(i + 1),), depth + 1)
+        elif structural:
+            # A scalar node carries nothing but annotations; that is also
+            # what keeps a decodable string checked only under a bare
+            # {"type": "string"}.
+            self.unchecked = True
+
+    def object(self, value: dict, node: dict, structural: set, path: tuple,
+               depth: int) -> None:
+        props = node.get("properties")
+        extra = node.get("additionalProperties")
+        if (structural - {"properties", "additionalProperties"}
+                or (props is not None and not isinstance(props, dict))
+                or (props is None and extra is None)
+                or not isinstance(extra, (bool, dict, type(None)))):
+            self.unchecked = True
+            return
+        for key, child in value.items():
+            if self.budget < 0:
+                break
+            if isinstance(props, dict) and key in props:
+                self.walk(child, props[key], path + (key,), depth + 1)
+            elif isinstance(extra, dict):
+                self.walk(child, extra, path + (key,), depth + 1)
+            elif extra is not True:
+                self.found.append(path + (key,))   # absent or false: closed
+
+    def union(self, value: object, node: dict, comb: str, path: tuple,
+              depth: int) -> None:
+        branches = node[comb]
+        if set(node) - _CHECK_ANNOTATIONS - {comb} or not isinstance(branches, list):
+            self.unchecked = True
+            return
+        branches = [self.resolve(b) for b in branches]
+        if not all(isinstance(b, dict) for b in branches):
+            self.unchecked = True
+            return
+        if comb == "allOf":
+            if len(branches) == 1:
+                self.walk(value, branches[0], path, depth + 1)
+            else:
+                self.unchecked = True
+            return
+        nulls = [b for b in branches
+                 if b.get("type") == "null" and not set(b) - _CHECK_ANNOTATIONS - {"type"}]
+        others = [b for b in branches if b not in nulls]
+        if isinstance(value, str) and _decodable_text(value):
+            self.unchecked = True      # a server may decode it into another branch
+        elif value is None:
+            self.unchecked = self.unchecked or not nulls
+        elif len(others) == 1:
+            self.walk(value, others[0], path, depth + 1)
+        elif not (_json_kind(value) in _CHECK_SCALARS
+                  and all(b.get("type") in _CHECK_SCALARS
+                          and not set(b) - _CHECK_ANNOTATIONS - {"type"} for b in others)
+                  and any(_kind_matches(_json_kind(value), b["type"]) for b in others)):
+            self.unchecked = True
+
+
+def _undeclared_args(args: dict, schema: object) -> "list[str] | None":
+    """Names the tool would never receive, as sorted paths joined with " › "
+    (list items numbered from 1), when any modelled level of *args* carries
+    one: the call is refused. ``[]`` when every level of *args* is modelled
+    and declared: the call is checked. ``None`` otherwise: not checked (no
+    usable schema, or a part of *args* the rule does not model).
+
+    An object level without ``additionalProperties`` is closed, as one with
+    ``additionalProperties: false``; ``true`` lets any name through, and a
+    schema there checks the values. A string whose text is JSON null, an
+    array or an object is checked only against a bare ``{"type": "string"}``,
+    the one place no server decodes it."""
+    if not isinstance(args, dict):
+        return None
+    if not args:
+        return []
+    if not isinstance(schema, dict):
+        return None
+    check = _ArgCheck(schema)
+    check.walk(args, schema, (), 0)
+    if check.found:
+        return sorted(" › ".join(p) for p in check.found)
+    return None if check.unchecked else []
+
+
+_UNDECLARED_PATHS_MAX = 10
+_UNDECLARED_PATH_CHARS = 64
+_DECLARED_NAMES_MAX = 40
+
+
+def _deny_undeclared(tool: str, paths: "list[str]", schema: object) -> str:
+    """The instruction for a call naming arguments the tool does not take
+    (#221: control flow only, nothing about the user)."""
+    def name(text: str) -> str:
+        text = escape_unsafe_text(text)
+        if len(text) > _UNDECLARED_PATH_CHARS:
+            text = text[:_UNDECLARED_PATH_CHARS - 1] + "…"
+        return text
+
+    shown = ", ".join(name(p) for p in paths[:_UNDECLARED_PATHS_MAX])
+    if len(paths) > _UNDECLARED_PATHS_MAX:
+        shown += ", …"
+    declared = _schema_order(schema)
+    listed = ", ".join(name(n) for n in declared[:_DECLARED_NAMES_MAX])
+    if len(declared) > _DECLARED_NAMES_MAX:
+        listed += ", …"
+    return (
+        f"not executed: {name(tool)} does not take {shown}, so it would never "
+        f"receive them. Its top-level arguments are: {listed or '(none)'}. Call it "
+        "again with the declared names; nothing was asked or approved.")
+
+
 def render_challenge_message(
     *, tool_name: str, enforcement_role: str, canonical_json: str,
     summary: "str | None" = None, display_name: "str | None" = None,
@@ -1029,7 +1247,11 @@ class ChallengeCoordinator:
 
         The tool is named as the plugin declares it (*declared_tool*), which
         is also the name its description was listed under; the full tool id
-        carries a sanitized form of it."""
+        carries a sanitized form of it.
+
+        #1791: when the arguments cannot be checked against the tool's listed
+        schema, the card carries Casa's own line saying so (``note``). The
+        hook has already refused any undeclared name it could see."""
         import approval_card
         import tool_descriptions
 
@@ -1058,6 +1280,8 @@ class ChallengeCoordinator:
                 summary=_fallback_summary(summary, canonical_json,
                                           described.get("description")),
                 order=_schema_order(described.get("inputSchema"))),
+            note=("" if _undeclared_args(args, described.get("inputSchema")) == []
+                  else UNCHECKED_NOTE),
         )
 
     # -- owned setup driver -------------------------------------------------
@@ -1859,6 +2083,20 @@ def make_resident_authz_hook(
                     return _deny(_DENY_UNRENDERABLE)
                 args_hash = hashlib.sha256(
                     canonical_json.encode("utf-8")).hexdigest()
+
+                # #1791: a name the tool's listed schema does not declare, at
+                # any depth, would never reach the tool, so the call is refused
+                # before any grant is consumed or any card raised. A call that
+                # cannot be checked goes on; its card says so.
+                entry = protected[tool_name]
+                short = entry.get("tool") or short_tool_name(tool_name)
+                import tool_descriptions
+                described = await tool_descriptions.described(
+                    entry["artifact_id"], short)
+                schema = (described or {}).get("inputSchema")
+                unknown = _undeclared_args(tool_input, schema)
+                if unknown:
+                    return _deny(_deny_undeclared(short, unknown, schema))
 
                 key = GrantKey(
                     operator_id=operator_id, bot_id=bot_id, chat_id=chat_id,

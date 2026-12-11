@@ -591,7 +591,8 @@ IDENTITY_SITE_HITS = {
     "stored_calls.py": {"resolve_stored_call": 1},
     "task_model.py": {"Requester": 1},
     "tokens.py": {"format_turn_summary": 1},
-    "tool_descriptions.py": {"<module>": 1, "_fill": 1, "get": 1},
+    "tool_descriptions.py": {"<module>": 2, "_fill": 1, "_start_one": 1, "_start_one._done": 2,
+                             "described": 1, "get": 1},
     "tools.py": {
         "DelegatedOutput": 1, "DelegationCeilingExceeded.__init__": 1,
         "_apply_erasure_to_disclosure": 2, "_bounded_str_list": 1, "_bundle_seq_failure": 1,

@@ -28,7 +28,7 @@ import re
 import time
 from collections import OrderedDict
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from telegram import MessageEntity
 
@@ -436,6 +436,9 @@ class CardRequest:
     fallback: Card
     title: str | None = None
     budget_s: float = BUDGET_S
+    # A line Casa adds below whatever card is returned, model-written or
+    # fallback, marked and unlabelled; "" for none. Never shown to the model.
+    note: str = ""
 
 
 def _cut_text(text: str, cap: int) -> str:
@@ -655,10 +658,14 @@ async def write_card(req: CardRequest) -> Card:
     the fallback. The budget is ``BUDGET_S`` (15 s); when it expires the model call is
     cancelled and the SDK shuts its process down before the fallback is returned:
     usually about five seconds, up to about ten when the process has to be killed.
-    The fallback therefore arrives after about 15-20 s, at most about 25 s."""
+    The fallback therefore arrives after about 15-20 s, at most about 25 s.
+    ``req.note``, when set, is the last line of whichever card is returned."""
     try:
-        return await _write(req)
+        card = await _write(req)
     except Exception as exc:  # noqa: BLE001 -- an approval must never fail for want of a nicer card
         logger.warning("approval card could not be written (%s: %s); using the fallback",
                        type(exc).__name__, exc)
-        return req.fallback
+        card = req.fallback
+    if req.note:
+        card = replace(card, lines=card.lines + (CardLine("", req.note, sensitive=True),))
+    return card

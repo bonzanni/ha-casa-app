@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+import authz_grants
+
 from authz_grants import (
     DEFAULT_GRANT_TTL_S,
     GRANTS,
@@ -22,6 +24,7 @@ from authz_grants import (
     GrantStore,
     _CHALLENGE_MAX_CHARS,
     _challenge_retired_text,
+    _undeclared_args,
     canonical_args_hash,
     canonical_args_json,
     render_challenge_message,
@@ -969,6 +972,8 @@ class TestChallengeAtomicRegistration:
         assert len(replies) == 1
         card = approval_card.card_from_reply(_CARD_REPLY, who="Alex")
         text, entities = approval_card.render_card(card)
+        # Nothing was listed for the tool: Casa's unchecked line closes the card.
+        text += "\n⚠️ " + authz_grants.UNCHECKED_NOTE
         assert len(channel.posts) == 1
         assert channel.posts[0][2] == text
         assert text.startswith("🔐 Allow Alex to reset invoice INV-1?")
@@ -996,7 +1001,8 @@ class TestChallengeAtomicRegistration:
         assert text == (
             "🔐 Allow Alex to use invoice_reset (lantern-invoice)?\n\n"
             "Amount: 10\n"
-            "Id: INV-1"
+            "Id: INV-1\n"
+            "⚠️ " + authz_grants.UNCHECKED_NOTE
         )
         assert channel.posts[0][3] == ("Approve", "Deny")
         assert "mcp__" not in text and canonical not in text
@@ -1246,6 +1252,28 @@ class TestChallengeAtomicRegistration:
         assert seen[0] == seen[1]
         assert seen[0][0].args_hash == canonical_args_hash(json.loads(canonical))
         assert rendered == [canonical, canonical]
+
+
+    async def test_a_card_for_unchecked_arguments_says_so(self):
+        """#1791: Casa adds its own line to the card whenever the call's
+        details could not be checked against the tool's listed schema."""
+        import authz_grants
+        import tool_descriptions
+
+        def request(canonical):
+            return ChallengeCoordinator._tool_card_request(
+                _key(tool_name="mcp__plugin_p_s__invoice_reset"),
+                tool_name="mcp__plugin_p_s__invoice_reset", canonical_json=canonical,
+                enforcement_role="finance", summary=None, display_name="Alex",
+                plugin="p", declared_tool="invoice_reset")
+
+        assert request('{"amount":10,"id":"INV-1"}').note == authz_grants.UNCHECKED_NOTE
+        assert request("{}").note == ""
+        tool_descriptions._cache[("artifact-abc", "invoice_reset")] = {
+            "description": None,
+            "inputSchema": {"type": "object", "properties": {
+                "id": {"type": "string"}, "amount": {"type": "integer"}}}}
+        assert request('{"amount":10,"id":"INV-1"}').note == ""
 
 
 class TestSettledPostClassification:
@@ -2134,3 +2162,146 @@ def test_resident_doctrine_scopes_a_denial_to_one_call(resident):
         selected = select_markdown_sections(
             doctrine, ("Core doctrine", surface), exclude=surfaces)
         assert _DENIAL_SCOPE_RULE in re.sub(r"\s+", " ", selected), surface
+
+
+# ---------------------------------------------------------------------------
+# #1791: the names a protected call carries, checked against the listed schema
+# ---------------------------------------------------------------------------
+
+# Input schemas exactly as FastMCP (mcp 1.28.1) lists them for the tools of a
+# probe server: send(payload: Payload), a plain and a discriminated Mail | File
+# union, retitle(change_title: str | None) and shapes(opt: Item | None,
+# many: list[Item], by_key: dict[str, Item], free: dict).
+_FASTMCP = json.loads(
+    (Path(__file__).parent / "fixtures" / "fastmcp_schemas.json").read_text())
+
+# Gmail's create_filter, shaped as its server lists it (descriptions dropped).
+_CREATE_FILTER = {
+    "$defs": {
+        "FilterAction": {"additionalProperties": False, "type": "object", "properties": {
+            "addLabelIds": {"items": {"type": "string"}, "type": "array"},
+            "removeLabelIds": {"items": {"type": "string"}, "type": "array"}}},
+        "FilterCriteria": {"additionalProperties": False, "type": "object", "properties": {
+            "from": {"type": "string"}, "to": {"type": "string"},
+            "subject": {"type": "string"}, "query": {"type": "string"},
+            "containWords": {"items": {"type": "string"}, "type": "array"},
+            "doesNotContainWords": {"items": {"type": "string"}, "type": "array"},
+            "hasAttachment": {"type": "boolean"}, "size": {"type": "integer"},
+            "sizeComparison": {"enum": ["SMALLER", "LARGER"], "type": "string"}}}},
+    "properties": {
+        "criteria": {"$ref": "#/$defs/FilterCriteria", "description": "Required."},
+        "action": {"$ref": "#/$defs/FilterAction", "description": "Required."},
+        "apply_to_existing": {"default": False, "type": "boolean"},
+        "label_name": {"default": "", "type": "string"}},
+    "required": ["criteria", "action"], "type": "object"}
+
+
+def _obj(**props):
+    return {"type": "object", "properties": props}
+
+
+_STR, _INT = {"type": "string"}, {"type": "integer"}
+_OPT_STR = {"anyOf": [_STR, {"type": "null"}], "default": None}
+
+
+def _deep_schema():
+    return {"$defs": {"N": {"type": "object", "properties": {
+        "n": {"$ref": "#/$defs/N"}, "leaf": _STR}}}, "$ref": "#/$defs/N"}
+
+
+def _nested(levels):
+    value: dict = {"leaf": "x"}
+    for _ in range(levels):
+        value = {"n": value}
+    return value
+
+
+class TestUndeclaredArgs:
+    """``_undeclared_args`` is a positive rule: ``[]`` (checked) only where
+    every part of the call is modelled and declared, the undeclared paths
+    (refused) where a modelled level carries a name the schema does not
+    declare, and ``None`` (not checked) for anything else."""
+
+    @pytest.mark.parametrize("args, schema", [
+        ({"a": 1}, None),
+        ({"a": 1}, "not a schema"),
+        ({"a": 1}, {}),
+        ({"a": 1}, {"type": "object", "properties": ["a"]}),
+        ({"a": 1}, _obj(a={})),
+        ({"a": 1}, _obj(a={"enum": [1]})),
+        ({"a": 1}, _obj(a={"type": ["integer", "null"]})),
+        ({"payload": '{"recipient":"alice","attachments":["invoice.pdf"]}'},
+         _FASTMCP["send"]),
+        ({"t": "null"}, _obj(t=_OPT_STR)),
+        ({"t": "[1]"}, _obj(t=_OPT_STR)),
+        ({"t": "{}"}, _obj(t=_OPT_STR)),
+        ({"change_title": "null"}, _FASTMCP["retitle"]),
+        ({"payload": {"channel": "mail", "recipient": "alice"}}, _FASTMCP["plain_union"]),
+        ({"payload": {"channel": "mail", "recipient": "alice"}}, _FASTMCP["disc_union"]),
+        ({"a": 1}, _obj(a={"allOf": [_INT, _INT]})),
+        ({"a": {"x": 1}}, _obj(a={"type": "object", "patternProperties": {"^x": _INT}})),
+        ({"a": [1]}, _obj(a={"type": "array", "prefixItems": [_INT]})),
+        ({"a": 1}, _obj(a={"type": "integer", "if": _INT, "then": _INT})),
+        ({"a": {"x": 1}}, _obj(a={"type": "object", "properties": {"x": _INT},
+                                  "unevaluatedProperties": False})),
+        ({"a": {"x": 1}}, _obj(a={"type": "object"})),
+        ({"a": [1]}, _obj(a={"type": "array"})),
+        ({"a": 1}, _obj(a={"$ref": "https://example.com/schema#/a"})),
+        ({"a": 1}, {"$defs": {"A": {"$ref": "#/$defs/B"}, "B": {"$ref": "#/$defs/A"}},
+                    "type": "object", "properties": {"a": {"$ref": "#/$defs/A"}}}),
+        ({"a": 1}, _obj(a={"$ref": "#/$defs/missing"})),
+        (_nested(21), _deep_schema()),
+        ({"a": list(range(10_001))}, _obj(a={"type": "array", "items": _INT})),
+    ])
+    def test_not_checked(self, args, schema):
+        assert _undeclared_args(args, schema) is None
+
+    @pytest.mark.parametrize("args, schema", [
+        ({}, None),
+        ({}, {"type": "object", "properties": {}, "required": []}),
+        ({"opt": {"name": "x"}}, _FASTMCP["shapes"]),
+        ({"opt": None}, _FASTMCP["shapes"]),
+        ({"many": [{"name": "y"}], "by_key": {"k": {"name": "n"}}}, _FASTMCP["shapes"]),
+        ({"free": {"anything": {"deep": [1]}}}, _FASTMCP["shapes"]),
+        ({"payload": {"recipient": "a", "attachment_paths": ["invoice.pdf"]}},
+         _FASTMCP["send"]),
+        ({"a": 3}, _obj(a={"anyOf": [_INT, _STR]})),
+        ({"a": "x"}, _obj(a={"anyOf": [_INT, _STR]})),
+        ({"t": "3"}, _obj(t=_OPT_STR)),
+        ({"t": None}, _obj(t=_OPT_STR)),
+        ({"change_title": "Board review"}, _FASTMCP["retitle"]),
+        ({"change_title": None}, _FASTMCP["retitle"]),
+        ({"t": "null"}, _obj(t=_STR)),
+        (_nested(5), _deep_schema()),
+        ({"a": list(range(100))}, _obj(a={"type": "array", "items": _INT})),
+    ])
+    def test_checked(self, args, schema):
+        assert _undeclared_args(args, schema) == []
+
+    def test_the_names_a_tool_would_never_receive_are_listed_sorted(self):
+        call = {"opt": {"name": "x", "nmae": 1},
+                "many": [{"name": "y"}, {"name": "z", "extra": 2}],
+                "by_key": {"k": {"name": "n", "bad": 3}},
+                "free": {"anything": {"deep": 1}}}
+        assert _undeclared_args(call, _FASTMCP["shapes"]) == [
+            "by_key › k › bad", "many › 2 › extra", "opt › nmae"]
+
+    def test_an_undeclared_name_beside_an_unmodelled_part_is_still_refused(self):
+        schema = _obj(a={}, b=_INT)
+        assert _undeclared_args({"a": 1, "b": 2, "zz": 3}, schema) == ["zz"]
+
+    def test_an_absent_and_a_false_additional_properties_both_close_a_level(self):
+        for schema in (_obj(a=_INT), dict(_obj(a=_INT), additionalProperties=False)):
+            assert _undeclared_args({"a": 1, "b": 2}, schema) == ["b"]
+
+    def test_text_nested_past_the_parser_limit_never_raises(self):
+        deep = "[" * 100_000 + "]" * 100_000
+        assert _undeclared_args({"t": deep}, _obj(t=_OPT_STR)) == []
+
+    def test_a_create_filter_call_is_checked_and_a_typo_is_refused(self):
+        call = {"criteria": {"from": "a@b.c", "containWords": ["red", "blue"],
+                             "sizeComparison": "LARGER", "size": 10},
+                "action": {"addLabelIds": ["STARRED"]}, "apply_to_existing": True}
+        assert _undeclared_args(call, _CREATE_FILTER) == []
+        typo = {"criteria": {"containwords": ["red"]}, "action": {"addLabelIds": ["STARRED"]}}
+        assert _undeclared_args(typo, _CREATE_FILTER) == ["criteria › containwords"]
