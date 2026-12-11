@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.24] - 2026-12-11
+
+### Fixed
+
+- A Word, Excel or PowerPoint file that a site serves with no type, a generic one, or the type of a format that is not zip-based (a PDF type, the old `.xls` type) is now stored as what its name says: `statement.xlsx` becomes an Excel file named `statement.xlsx` instead of a zip named `statement.zip`, which opened as a folder of XML parts. This applies only to a zip that the site did not declare as one of the zip-based document types Casa recognizes, when the name the site sent ends in `.docx`, `.xlsx` or `.pptx` and the content carries the marks of a Word, Excel or PowerPoint file (the same content test Casa uses for these files; it does not check that the document opens, or which of the three it is). Every other download is typed and named as before, and the rest of the stored name is cleaned up as before.
+
 ## [0.1.23] - 2026-12-03
 
 ### Fixed

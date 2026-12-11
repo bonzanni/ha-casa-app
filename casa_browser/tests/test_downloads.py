@@ -972,3 +972,144 @@ def test_the_document_set():
     for mime in ("application/zip", "application/octet-stream"):
         assert mime not in DOCUMENT_TYPES
     assert detect_mime(EXE, "application/x-msdownload") not in DOCUMENT_TYPES
+
+
+# --------------------------------------------------------------------------- office files
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+ODS = "application/vnd.oasis.opendocument.spreadsheet"
+
+
+def _zip(*members, stored=False):
+    buf = io.BytesIO()
+    method = zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED
+    with zipfile.ZipFile(buf, "w", method) as zf:
+        for name, data in members:
+            zf.writestr(name, data)
+    return buf.getvalue()
+
+
+CT = ("[Content_Types].xml", b'<?xml version="1.0"?><Types/>')
+OFFICE = _zip(CT, ("xl/workbook.xml", b"<workbook/>"))
+PLAIN_ZIP = _zip(("readme.txt", b"hello"), ("data.csv", b"a,b\n"))
+# The content-types item written last, after a member larger than the sniffed head and than
+# one read chunk, stored so the archive stays that large.
+OFFICE_CT_LAST = _zip(("xl/workbook.xml", bytes(range(256)) * 1200), CT, stored=True)
+
+
+def _stored(env, data, name, declared):
+    async def chunks():
+        for i in range(0, len(data), 4096):
+            yield data[i:i + 4096]
+
+    async def go():
+        return await downloader(env)._store_stream(env.run, chunks(), raw_name=name,
+                                                   declared=declared, source_handle=None,
+                                                   limit=10**8)
+    return asyncio.run(go())
+
+
+@pytest.mark.parametrize("declared", ["application/octet-stream", "application/zip", None])
+@pytest.mark.parametrize("name,mime", [("statement.xlsx", XLSX), ("letter.docx", DOCX),
+                                       ("deck.pptx", PPTX), ("Report.XLSX", XLSX)])
+def test_undeclared_office_file_keeps_its_type_and_name(env, declared, name, mime):
+    """A Word, Excel or PowerPoint package whose received name ends in ``.docx``, ``.xlsx`` or
+    ``.pptx``, served with no type or a generic one, gets the Office type matching that suffix
+    and keeps the suffix on its safe name, where it used to become ``application/zip`` and
+    ``.zip``."""
+    rec = _stored(env, OFFICE, name, declared)
+    stem = name.rpartition(".")[0]
+    assert (rec.mime, rec.safe_name) == (mime, stem + _ext_of(mime))
+    assert Path(rec.private_path).read_bytes() == OFFICE
+
+
+def _ext_of(mime):
+    return {XLSX: ".xlsx", DOCX: ".docx", PPTX: ".pptx"}[mime]
+
+
+def test_office_content_types_last_in_a_large_file(env):
+    assert len(OFFICE_CT_LAST) > 4 * 64 * 1024
+    assert b"[Content_Types].xml" not in OFFICE_CT_LAST[:64 * 1024]
+    rec = _stored(env, OFFICE_CT_LAST, "statement.xlsx", "application/octet-stream")
+    assert (rec.mime, rec.safe_name) == (XLSX, "statement.xlsx")
+
+
+@pytest.mark.parametrize("declared", ["application/octet-stream", "application/zip", None])
+def test_a_plain_zip_with_an_office_name_stays_a_zip(env, declared):
+    rec = _stored(env, PLAIN_ZIP, "statement.xlsx", declared)
+    assert (rec.mime, rec.safe_name) == ("application/zip", "statement.zip")
+
+
+def test_office_content_named_otherwise_stays_a_zip(env):
+    """The name settles which of the three it is: with no declared type, the same package
+    named ``.zip``, ``.ods`` or with no extension is a zip, as before."""
+    for name, expected in (("archive.zip", "archive.zip"), ("statement", "statement.zip"),
+                           ("statement.ods", "statement.zip")):
+        rec = _stored(env, OFFICE, name, None)
+        assert (rec.mime, rec.safe_name) == ("application/zip", expected), name
+
+
+def test_declared_zip_based_types_are_handled_as_before(env):
+    rec = _stored(env, OFFICE, "statement.xlsx", XLSX)
+    assert (rec.mime, rec.safe_name) == (XLSX, "statement.xlsx")
+    rec = _stored(env, PLAIN_ZIP, "statement.xlsx", XLSX)          # declared: believed, as today
+    assert (rec.mime, rec.safe_name) == (XLSX, "statement.xlsx")
+    rec = _stored(env, OFFICE, "statement.xlsx", ODS)             # a declared ODF type wins
+    assert (rec.mime, rec.safe_name) == (ODS, "statement.ods")
+    rec = _stored(env, PLAIN_ZIP, "archive.zip", "application/zip")
+    assert (rec.mime, rec.safe_name) == ("application/zip", "archive.zip")
+
+
+def test_the_office_check_reads_across_chunk_boundaries(tmp_path):
+    """The item name split over two read chunks is still found; a truncated archive below the
+    zip header floor, or one that is not a local header, is not an office file."""
+    from casa_browser.downloads import CHUNK, office_type
+    marker = b"[Content_Types].xml"
+    for cut in (1, 9, len(marker) - 1):
+        data = b"PK\x03\x04" + b"\0" * (CHUNK - 4 - cut) + marker + b"\0" * 100
+        assert data[:CHUNK].find(marker) == -1
+        p = tmp_path / f"f{cut}"
+        p.write_bytes(data)
+        assert office_type("a.docx", p) == DOCX, cut
+    for data in (b"PK\x03\x04" + marker[:20], b"PK\x05\x06" + marker + b"\0" * 20,
+                 b"\0" * 10 + OFFICE):
+        p = tmp_path / "bad"
+        p.write_bytes(data)
+        assert office_type("a.docx", p) is None, data[:12]
+
+
+@pytest.mark.parametrize("name,expected", [
+    ("odd.xlsx", (XLSX, "odd.xlsx")),                   # the control: the clean name
+    ("odd.x!lsx", ("application/zip", "odd.zip")),
+    ("x.xl!sx", ("application/zip", "x.zip")),
+    ("odd.xlsx.", ("application/zip", "odd.zip")),
+])
+def test_the_extension_is_read_from_the_name_as_sent(env, name, expected):
+    """Only the final suffix of the received base name, before any character is removed,
+    qualifies a download: a name that sanitising would turn into ``.xlsx`` does not."""
+    rec = _stored(env, OFFICE, name, None)
+    assert (rec.mime, rec.safe_name) == expected
+
+
+def test_a_name_that_does_not_qualify_never_opens_the_file(tmp_path):
+    from casa_browser.downloads import office_type
+    missing = tmp_path / "absent"
+    for name in ("archive.zip", "statement", None, "odd.x!lsx", "odd.xlsx."):
+        assert office_type(name, missing) is None, name
+    with pytest.raises(FileNotFoundError):
+        office_type("statement.xlsx", missing)          # a qualifying name does read it
+
+
+@pytest.mark.parametrize("declared", ["application/vnd.ms-excel", "application/pdf",
+                                      "application/x-zip-compressed", "binary/octet-stream",
+                                      "application/force-download"])
+def test_any_declaration_but_a_zip_based_type_falls_back_to_the_content(env, declared):
+    """Intended: the rule is a zip the site did not declare as one of the zip-based types,
+    since sites mislabel spreadsheets in many ways. A package whose received name ends in
+    ``.docx``, ``.xlsx`` or ``.pptx`` gets the Office type matching that suffix; a plain zip
+    under the same name and declaration stays a zip."""
+    rec = _stored(env, OFFICE, "statement.xlsx", declared)
+    assert (rec.mime, rec.safe_name) == (XLSX, "statement.xlsx")
+    rec = _stored(env, PLAIN_ZIP, "statement.xlsx", declared)
+    assert (rec.mime, rec.safe_name) == ("application/zip", "statement.zip")
