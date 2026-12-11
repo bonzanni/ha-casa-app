@@ -1,8 +1,10 @@
 """send_media tool — origin targeting, guards, classification, cleanup (v0.73.0)."""
 from __future__ import annotations
 
+import io
 import json
 import os
+import zipfile
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -10,6 +12,7 @@ import pytest
 import agent as agent_mod
 import plugin_outbox
 import tools
+from media_policies import MEDIA_POLICIES
 from output_boundary_testing import with_scope
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.unit]
@@ -137,6 +140,38 @@ async def test_bad_name_wrong_extension(wired):
     ch.send_media.assert_not_awaited()
     assert os.listdir(ob._claims_realpath) == []   # claimed (valid basename) then cleaned
 
+
+
+def _office_package() -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", b"<Types/>")
+        zf.writestr("xl/workbook.xml", b"<workbook/>")
+    return buf.getvalue()
+
+
+async def test_an_office_file_is_sent_under_its_own_name(wired):
+    ob, ch = wired
+    assert tools.send_media.input_schema["properties"]["kind"]["enum"] == list(
+        MEDIA_POLICIES)
+    package = _office_package()
+    path = _drop(ob, "report.xlsx", package)
+    res = await tools.send_media.handler({"path": path, "kind": "office"})
+    assert _payload(res)["status"] == "ok"
+    ch.send_media.assert_awaited_once()
+    args, _ = ch.send_media.await_args
+    assert args[0] == package
+    assert args[1] == "office"
+    assert args[2] == "report.xlsx"
+
+    # Each call consumes its staged file, so each refusal gets a fresh one.
+    path = _drop(ob, "report.xlsx", package)
+    res = await tools.send_media.handler({"path": path, "kind": "zip"})
+    assert _payload(res)["kind_error"] == "bad_name"
+    path = _drop(ob, "archive.zip", package)
+    res = await tools.send_media.handler({"path": path, "kind": "office"})
+    assert _payload(res)["kind_error"] == "bad_name"
+    assert ch.send_media.await_count == 1
 
 async def test_caption_truncated_to_1024(wired):
     ob, ch = wired

@@ -1332,8 +1332,9 @@ A plugin can also hand you its output directly — a quarterly summary, an
 export — instead of having the assistant retell it. It declares the slot as
 `operator_message` (text, up to 12,000 characters, with no control characters
 but newline and tab) or `operator_file` (a file it wrote to its outbox, with
-the media `kind` it is — `document`, `photo`, `audio`, `voice`, `zip` or
-`text` — an optional one-line `caption`, and, since v0.344.0, an optional
+the media `kind` it is — `document`, `photo`, `audio`, `voice`, `zip`,
+`text` or, since v0.395.0, `office` (`.docx`, `.xlsx`, `.pptx`) — an
+optional one-line `caption`, and, since v0.344.0, an optional
 `filename` for the name you see when the plugin declares `"filename": true` on that
 tool), and deposits it like any
 capability. Casa posts it in that specialist's own chat (the assistant's chat

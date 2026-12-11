@@ -1,6 +1,9 @@
 """MEDIA_POLICIES magic predicates — per-kind acceptance + totality (v0.73.0)."""
 from __future__ import annotations
 
+import io
+import zipfile
+
 import pytest
 
 from media_policies import MEDIA_POLICIES, MediaPolicy
@@ -21,22 +24,24 @@ OGG_VORBIS = b"OggS\x00\x02" + b"\x00" * 22 + b"\x01vorbis\x00\x00"
 
 def test_table_shape():
     assert list(MEDIA_POLICIES) == ["document", "photo", "audio", "voice",
-                                    "zip", "text"]
+                                    "zip", "text", "office"]
     for k, p in MEDIA_POLICIES.items():
         assert isinstance(p, MediaPolicy)
         assert p.ptb_method == {"document": "send_document", "photo": "send_photo",
                                 "audio": "send_audio", "voice": "send_voice",
-                                "zip": "send_document", "text": "send_document"}[k]
+                                "zip": "send_document", "text": "send_document",
+                                "office": "send_document"}[k]
         assert p.size_cap >= 5 * 1024 * 1024
         assert all(e == e.lower() and e.startswith(".") for e in p.extensions)
 
 
 @pytest.mark.parametrize("head", [b"", b"%", b"\xff", b"\xff\xd8", b"O", b"ID",
-                                  b"P", b"PK", b"PK\x03", b"\x00"])
+                                  b"P", b"PK", b"PK\x03", b"\x00",
+                                  b"PK\x03\x04", b"[Content_Types].xml"])
 def test_predicates_are_total_on_short_input(head):
     # No predicate may raise on empty/short input; all must return a bool.
     for p in MEDIA_POLICIES.values():
-        assert p.accepts(head) in (True, False)
+        assert isinstance(p.accepts(head), bool)
 
 
 def test_document_accepts_pdf_only():
@@ -155,6 +160,9 @@ def test_exact_caps_and_extensions():
     assert MEDIA_POLICIES["text"].size_cap == 5 * 1024 * 1024
     assert MEDIA_POLICIES["text"].extensions == frozenset(
         {".txt", ".md", ".csv", ".log", ".json", ".yaml", ".yml", ".sta", ".940"})
+    assert MEDIA_POLICIES["office"].size_cap == 20 * 1024 * 1024
+    assert MEDIA_POLICIES["office"].extensions == frozenset(
+        {".docx", ".xlsx", ".pptx"})
 
 
 def test_zip_extension_list_is_what_confines_the_kind():
@@ -164,6 +172,49 @@ def test_zip_extension_list_is_what_confines_the_kind():
     assert MEDIA_POLICIES["zip"].accepts(ZIP_LOCAL) is True
     for ext in (".docx", ".xlsx", ".odt", ".jar", ".apk", ".epub"):
         assert ext not in MEDIA_POLICIES["zip"].extensions
+
+
+
+def _zip_of(*entries: tuple[str, bytes]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, data in entries:
+            zf.writestr(name, data)
+    return buf.getvalue()
+
+
+_CONTENT_TYPES = ("[Content_Types].xml", b"<?xml version='1.0'?><Types/>")
+_MAIN_PART = ("word/document.xml", b"<?xml version='1.0'?><w:document/>")
+# The content-types item first, as Office writes it, and last, as some
+# library writers do.
+OFFICE_FIRST = _zip_of(_CONTENT_TYPES, _MAIN_PART)
+OFFICE_LAST = _zip_of(_MAIN_PART, _CONTENT_TYPES)
+PLAIN_ZIP = _zip_of(("a.txt", b"hello"))
+NO_CONTENT_TYPES = _zip_of(_MAIN_PART)
+
+
+def test_office_accepts_a_package_wherever_the_content_types_item_sits():
+    o = MEDIA_POLICIES["office"]
+    assert o.accepts(OFFICE_FIRST) is True
+    assert o.accepts(OFFICE_LAST) is True
+
+
+def test_office_refuses_what_is_not_a_package():
+    o = MEDIA_POLICIES["office"]
+    assert o.accepts(PLAIN_ZIP) is False
+    assert o.accepts(ZIP_LOCAL) is False                     # #482's 30 bytes
+    assert o.accepts(ZIP_EMPTY) is False                     # empty archive
+    assert o.accepts(b"PK\x03\x04") is False                 # 4-byte stub
+    assert o.accepts(ZIP_LOCAL[:-1]) is False                # 29-byte head
+    assert o.accepts(PDF) is False
+    # Compound-file header: an old-format file, or one encrypted with a password.
+    assert o.accepts(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 504) is False
+    assert o.accepts(NO_CONTENT_TYPES) is False
+    # The item name alone is not enough: the signature and the floor each count.
+    marker = b"[Content_Types].xml"
+    assert o.accepts((b"PK\x03\x04" + marker + b"\x00" * 30)[:29]) is False
+    assert o.accepts(b"PK\x01\x02" + marker + b"\x00" * 7) is False   # 30 bytes
+    assert len(b"PK\x01\x02" + marker + b"\x00" * 7) == 30
 
 
 # Deliberately NOT tested: that the kinds partition their extensions. They do

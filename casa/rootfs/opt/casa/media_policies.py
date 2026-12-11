@@ -111,6 +111,18 @@ def _accepts_zip(content: bytes) -> bool:
     return False
 
 
+# Every Office Open XML package (.docx, .xlsx, .pptx) carries an item with
+# this name, and a ZIP stores member names uncompressed, so the name appears in
+# the bytes wherever the writer put the item in the archive.
+_OOXML_CONTENT_TYPES = b"[Content_Types].xml"
+
+
+def _accepts_office(content: bytes) -> bool:
+    return (content.startswith(b"PK\x03\x04")
+            and len(content) >= _ZIP_LOCAL_HEADER_MIN
+            and _OOXML_CONTENT_TYPES in content)
+
+
 # Control characters refused by the `text` kind: all of C0 except TAB (09),
 # LF (0A) and CR (0D), plus DEL (7F) and the C1 block (80-9F). Compiled once —
 # a per-character `unicodedata.category` loop over a 5 MB artifact is seconds
@@ -181,4 +193,15 @@ MEDIA_POLICIES: dict[str, MediaPolicy] = {
                                    # browser executor §6 case 9: a bank
                                    # statement in MT940, plain ASCII text
                                    ".sta", ".940"}), 5 * _MB),
+    # Word, Excel and PowerPoint files. A byte test for the item name every
+    # package carries, on top of the `zip` kind's local-header signature and
+    # floor; it never reads the archive. Like every other row it is a magic
+    # gate: it does not show that the file is complete or that it opens. It
+    # keeps out a plain zip, a `.jar` or an `.epub` renamed `.docx`. The empty
+    # archive (`PK\x05\x06`) is refused: it has no members, so no package. A
+    # file encrypted with a password to open, like the older `.doc`/`.xls`/
+    # `.ppt` formats, is a compound file, not a zip, and is refused. The suffix list is closed on
+    # purpose: macro-enabled and template variants are not admitted.
+    "office": MediaPolicy("send_document", _accepts_office,
+                          frozenset({".docx", ".xlsx", ".pptx"}), 20 * _MB),
 }

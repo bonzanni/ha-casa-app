@@ -7,7 +7,9 @@ is claimed, read or removed.
 """
 from __future__ import annotations
 
+import io
 import json
+import zipfile
 
 import pytest
 
@@ -148,6 +150,25 @@ async def test_a_declared_name_is_what_the_operator_receives(recorder, names, ou
     assert json.loads(_replacement(out))["casa_delivery"]["status"] == "delivered"
     assert _outbox_is_empty(outbox)
 
+
+@pytest.mark.asyncio
+async def test_an_office_file_is_delivered_under_the_deposits_name(recorder, names, outbox):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", b"<Types/>")
+        zf.writestr("xl/workbook.xml", b"<workbook/>")
+    package = buf.getvalue()
+    path = _put(outbox, "stage-1a2b.xlsx", package)
+    store, _ = _store()
+    hook = rb.make_result_hook(_named_map(), client_id="c1", store=store)
+    _open(store, filename=True)
+    ref, err = store.deposit(client_id="c1", slot=SLOT, value=path, kind="office",
+                             filename="Q3 report.xlsx")
+    assert err is None
+    out = await hook(_post(json.dumps({SLOT: ref})), "call-1", {})
+    assert recorder.deliveries == [(42, package, "office", "Q3 report.xlsx", LABEL)]
+    assert json.loads(_replacement(out))["casa_delivery"]["status"] == "delivered"
+    assert _outbox_is_empty(outbox)
 
 @pytest.mark.asyncio
 async def test_no_name_still_delivers_under_the_staged_basename(recorder, names, outbox):

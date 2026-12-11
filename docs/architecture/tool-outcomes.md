@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-24
+last_reviewed: 2026-12-11
 ---
 
 # Tool outcomes: results, sends and completion
@@ -37,15 +37,18 @@ as Telegram documents, so the kind is what was gated, never the method — and t
 Widening it into a catch-all would dissolve the magic gate it exists to be. Second, the
 gate's two halves do different work, and for some kinds it is the extension list, not the
 content predicate, that confines the kind: a zip signature is equally an OOXML document, a
-`.jar` or an `.apk`, so `.zip`-only is the actual boundary. Each predicate is total over
-content — every admitted byte string yields a verdict rather than an exception — but
-totality is a claim about content, not about the machine: an allocation failure is left to
-propagate as an internal error rather than being reported as a verdict about the bytes,
-because "these bytes are not valid" is a claim the evidence would not support. A kind may
-also validate less than its extensions suggest; the text kind checks encoding, never
-structure, so a malformed `.json` is delivered as the text file it is. The table is the
-*outbound* surface: files the operator sends in are checked against a separate, smaller
-extension table that borrows only these content predicates
+`.jar` or an `.apk`, so `.zip`-only is the actual boundary. The `office` kind has its own
+list (`.docx`, `.xlsx`, `.pptx`), and its predicate also requires the name of the
+content-types item every Office package carries to appear in the bytes. That is still a
+byte test, a magic gate like the others, not a check that the file is complete. Each
+predicate is total over content — every admitted byte string yields a verdict rather than
+an exception — but totality is a claim about content, not about the machine: an allocation
+failure is left to propagate as an internal error rather than being reported as a verdict
+about the bytes, because "these bytes are not valid" is a claim the evidence would not
+support. A kind may also validate less than its extensions suggest; the text kind checks
+encoding, never structure, so a malformed `.json` is delivered as the text file it is. The
+table is the *outbound* surface: files the operator sends in are checked against a
+separate, smaller extension table that borrows only these content predicates
 ([`inbound-files.md`](inbound-files.md)).
 
 **A tool that emits or stores model text admits it first, and says what it added.**
