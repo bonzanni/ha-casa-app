@@ -1003,15 +1003,17 @@ file names and versions are shown exactly, technical names are translated. It
 is told to include every recipient, amount, deletion, granted power and secret;
 like any model it can occasionally leave a detail out. If it cannot write the
 card in time (usually 15–20 seconds, at most about 25), Casa posts its own plain card instead: for a tool
-call, a card naming the tool ("🔐 Allow Ellen to use send_message (gmail)?"),
-with the plugin's own description of it, then one line per argument; for an
+call, a card naming the tool ("🔐 Allow Ellen to use send_message (gmail)?",
+with the plugin's server too when the plugin runs the same tool on two servers),
+with the plugin's own description of it when there is one, then one line per
+argument; for an
 install, webhook, callback or event, the full consent text.
 
 When Casa could not check a tool call's details against the tool's own list of
 arguments (the plugin has not listed its tools yet, or the call uses a shape
 Casa does not check), the card ends with a ⚠️ line saying so: the tool may
 ignore some of the details shown. A call that names an argument the tool does
-not take is refused before any card reaches you.
+not take, where Casa can check it, is refused before any card reaches you.
 
 The card no longer shows the raw request (the arguments as JSON, the tool's
 internal id, install digests). What you approve is still bound to exactly the

@@ -1028,7 +1028,8 @@ class TestChallengeAtomicRegistration:
         assert await handle.settled_post() == "posted"
         assert channel.posts[-1][2] == (
             "🔐 Allow Ellen to use erase_gmail (gmail)?\n\n"
-            "Revokes Gmail's access at Google and deletes the stored sign-in.")
+            "Revokes Gmail's access at Google and deletes the stored sign-in.\n\n"
+            "⚠️ " + authz_grants.UNCHECKED_NOTE)
 
         broker, coord, channel = _fresh_env(monkeypatch)
         key = _key(tool_name="mcp__plugin_bank_bank__delete_all_data")
@@ -1195,6 +1196,26 @@ class TestChallengeAtomicRegistration:
         assert "90 days" in texts["allow_reading_always"]
         assert "90 days" not in texts["allow_reading"]
 
+    async def test_a_tool_on_two_servers_of_one_plugin_is_named_with_its_server(self):
+        """A protected name the plugin serves from two of its servers is two
+        tools: each card names the server it runs on, Casa's own card and the
+        facts the model writes from alike."""
+        import approval_card
+
+        canonical = canonical_args_json({"id": "post-1"})
+        texts, facts = [], []
+        for server in ("draft", "live"):
+            full = f"mcp__plugin_p_{server}__publish"
+            req = ChallengeCoordinator._tool_card_request(
+                _key(tool_name=full), tool_name=full, canonical_json=canonical,
+                enforcement_role="assistant", summary=None, display_name="Ellen",
+                plugin="p", declared_tool="publish", server=server)
+            texts.append(approval_card.render_card(req.fallback)[0].split("\n")[0])
+            facts.append(req.facts)
+        assert texts == ["🔐 Allow Ellen to use publish (p, draft server)?",
+                         "🔐 Allow Ellen to use publish (p, live server)?"]
+        assert [f["server"] for f in facts] == ["draft", "live"]
+
     async def test_the_fallback_follows_the_listed_schema_order(self, monkeypatch):
         """#1790: Casa's own card lists the top-level arguments in the order
         the tool's listed input schema declares them, not alphabetically."""
@@ -1268,12 +1289,14 @@ class TestChallengeAtomicRegistration:
                 plugin="p", declared_tool="invoice_reset")
 
         assert request('{"amount":10,"id":"INV-1"}').note == authz_grants.UNCHECKED_NOTE
-        assert request("{}").note == ""
+        # With no schema, a call without arguments is not checked either.
+        assert request("{}").note == authz_grants.UNCHECKED_NOTE
         tool_descriptions._cache[("artifact-abc", "invoice_reset")] = {
             "description": None,
             "inputSchema": {"type": "object", "properties": {
                 "id": {"type": "string"}, "amount": {"type": "integer"}}}}
         assert request('{"amount":10,"id":"INV-1"}').note == ""
+        assert request("{}").note == ""
 
 
 class TestSettledPostClassification:
@@ -2204,6 +2227,13 @@ _STR, _INT = {"type": "string"}, {"type": "integer"}
 _OPT_STR = {"anyOf": [_STR, {"type": "null"}], "default": None}
 
 
+def _defs(defs, **props):
+    return {"$defs": defs, "type": "object", "properties": props}
+
+
+_NUM, _NULL = {"type": "number"}, {"type": "null"}
+
+
 def _deep_schema():
     return {"$defs": {"N": {"type": "object", "properties": {
         "n": {"$ref": "#/$defs/N"}, "leaf": _STR}}}, "$ref": "#/$defs/N"}
@@ -2257,7 +2287,28 @@ class TestUndeclaredArgs:
         assert _undeclared_args(args, schema) is None
 
     @pytest.mark.parametrize("args, schema", [
-        ({}, None),
+        ({}, None),                                                    # no schema
+        ({}, "not a schema"),
+        ({"a": 1.5}, _obj(a=_INT)),                                    # number is not integer
+        ({"a": True}, _obj(a=_INT)),                                   # boolean is not integer
+        ({"a": 1}, _defs({"A": _INT}, a={"$ref": "x/$defs/A"})),       # not a local pointer
+        ({"a": 1}, _defs({"A": _INT}, a={"$ref": "#/$defs/A",          # $ref with
+                                         "if": _INT, "then": _INT})),  # unmodelled siblings
+        ({"a": [1]}, _obj(a={"type": "array", "items": _INT, "prefixItems": [_INT]})),
+        ({"a": []}, _obj(a={"type": "array", "items": [_INT]})),
+        ({"a": 1, "b": 2}, dict(_obj(a=_INT), additionalProperties="no")),
+        ({"a": 3}, _obj(a={"anyOf": [_INT, _NULL], "not": _STR})),
+        ({"a": 3}, _obj(a={"anyOf": [_INT, True]})),
+        ({"a": {"x": 1}, "b": None}, _obj(a={"type": "object"}, b=_OPT_STR)),
+        ({"a": None}, _obj(a={"anyOf": [_INT, _STR]})),
+        ({"a": None}, _obj(a={"anyOf": [_INT, {"type": "null", "not": _INT}]})),
+        ({"a": 3}, _obj(a={"anyOf": [_INT, {"type": "string", "not": _INT}]})),
+        ({"a": True}, _obj(a={"anyOf": [_INT, _STR]})),
+    ])
+    def test_not_checked_at_the_edges_of_what_is_modelled(self, args, schema):
+        assert _undeclared_args(args, schema) is None
+
+    @pytest.mark.parametrize("args, schema", [
         ({}, {"type": "object", "properties": {}, "required": []}),
         ({"opt": {"name": "x"}}, _FASTMCP["shapes"]),
         ({"opt": None}, _FASTMCP["shapes"]),
@@ -2277,6 +2328,23 @@ class TestUndeclaredArgs:
     ])
     def test_checked(self, args, schema):
         assert _undeclared_args(args, schema) == []
+
+    @pytest.mark.parametrize("args, schema", [
+        ({"a": 3}, _obj(a=_NUM)),                                      # an integer is a number
+        ({"a": 1.5}, _obj(a=_NUM)),
+        ({"a": 1}, _defs({"a/b": _INT}, a={"$ref": "#/$defs/a~1b"})),  # JSON pointer escapes
+        ({"a": 1}, _defs({"a~b": _INT}, a={"$ref": "#/$defs/a~0b"})),
+        ({"a": 1}, _defs({"a~1b": _INT}, a={"$ref": "#/$defs/a~01b"})),
+        ({"a": 3}, _obj(a={"oneOf": [_INT, _NULL]})),
+        ({"a": 3}, _obj(a={"allOf": [_INT]})),
+        ({"a": 3}, _obj(a={"anyOf": [_NUM, _STR]})),
+    ])
+    def test_checked_at_the_edges_of_what_is_modelled(self, args, schema):
+        assert _undeclared_args(args, schema) == []
+
+    def test_a_single_all_of_branch_is_walked(self):
+        schema = _defs({"X": _obj(x=_INT)}, a={"allOf": [{"$ref": "#/$defs/X"}]})
+        assert _undeclared_args({"a": {"x": 1, "y": 2}}, schema) == ["a › y"]
 
     def test_the_names_a_tool_would_never_receive_are_listed_sorted(self):
         call = {"opt": {"name": "x", "nmae": 1},

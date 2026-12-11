@@ -539,7 +539,8 @@ def protected_map(resolution) -> dict[str, dict]:
     ``artifact_id`` exactly as before (NO grant/GrantKey/enforcement
     change); ``summary``, ``plugin`` (the plugin's runtime name) and ``tool``
     (the tool name as declared, before sanitizing) are display-only, threaded
-    to the operator's approval card.
+    to the operator's approval card; so is ``server``, present only when the
+    plugin declares more than one server, naming the one the entry runs on.
 
     Namespacing reuses the grant-derivation sanitization
     (``mcp__plugin_<plugin>_<server>__<tool>``); a BARE tool name expands
@@ -584,6 +585,8 @@ def protected_map(resolution) -> dict[str, dict]:
                              "summary": tool_entry["summary"],
                              "plugin": runtime_name(rp),
                              "tool": tool_entry["name"]}
+                if len(servers) > 1:
+                    out[full]["server"] = server   # two tools, one name
     return out
 
 

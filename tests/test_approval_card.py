@@ -327,6 +327,8 @@ def test_a_literal_escape_never_reads_as_a_control_character():
     assert newline == "First\\u000aSecond"
     # A backslash in front of an escaped code point is kept apart from it too.
     assert value("a\\\nb") != value("a\\\\u000ab")
+    # One backslash then a line break, against one literal "\u000a".
+    assert value("\\\n") != value("\\u000a")
     # Ordinary backslashes, such as a Windows path, are left as they are.
     assert value("C:\\Users\\ellen") == "C:\\Users\\ellen"
 

@@ -283,7 +283,8 @@ def test_protected_map_single_server(tmp_path):
 
 def test_protected_map_expands_across_two_declared_servers(tmp_path):
     """A bare tool name protects that tool on EVERY server the plugin
-    declares."""
+    declares, and each entry names its server for the approval card (a
+    plugin with one server carries none)."""
     rp = _artifact(
         tmp_path, "multi", {"alpha": {"command": "x"}, "beta": {"command": "y"}},
         manifest={"casa": {"protectedTools": ["do_thing"]}},
@@ -293,11 +294,13 @@ def test_protected_map_expands_across_two_declared_servers(tmp_path):
         "mcp__plugin_multi_alpha__do_thing": {"artifact_id": "a" * 64,
                                               "summary": None,
                                               "plugin": "multi",
-                                              "tool": "do_thing"},
+                                              "tool": "do_thing",
+                                              "server": "alpha"},
         "mcp__plugin_multi_beta__do_thing": {"artifact_id": "a" * 64,
                                              "summary": None,
                                              "plugin": "multi",
-                                             "tool": "do_thing"},
+                                             "tool": "do_thing",
+                                             "server": "beta"},
     }
 
 

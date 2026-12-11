@@ -114,7 +114,8 @@ call, the resident the decision goes back to. No such line names the tool or its
 invalid replies all return the request's fallback, and `write_card` never raises. A tool
 call's fallback is `tool_fallback`: the title `🔐 Allow {who} to use {tool} ({plugin})?`,
 naming the tool as the plugin declares it (unsafe code points escaped, cut to 64 units with
-`…`), then the plugin's own one-line description of the tool whenever there is one — its
+`…`) and, when the plugin serves that name from more than one of its servers, the server too
+(`({plugin}, {server} server)`; the model is given the server among the facts), then the plugin's own one-line description of the tool whenever there is one — its
 declared summary (interpolated when that works, else as written), else the first sentence of
 the tool's listed description; one literal line, unsafe code points escaped, at most 400
 units — and then one labelled line per argument leaf (nested keys joined with `›`). The
@@ -189,7 +190,9 @@ retired by the finish hook installed on its message id, as for any keyboard.
 **INV-PLUG-063**: Casa's own card for a protected tool call names the tool being approved, as the plugin declares it, in its Casa-owned title, carries the plugin's description of the tool whenever one exists, lists the call's top-level arguments in the order the tool's listed input schema declares them (names it does not list after them, sorted), and shows a list of plain values with its items quoted and a string whose text is itself JSON in quotes, so two different tools, two lists that differ in their items' boundaries, and a `null` and a `"null"` never get the same card.
 
 Enforced by `approval_card.tool_fallback`, given the declared tool name, the plugin's summary
-and the schema's property order by `ChallengeCoordinator._tool_card_request`. The title is
+and the schema's property order by `ChallengeCoordinator._tool_card_request`. A protected name
+the plugin serves from several of its servers is several tools: `plugin_grants.protected_map`
+then records each entry's server, and the title names it. The title is
 bold as a whole (INV-PLUG-059) and no argument renders into it, so an argument named `tool`
 (`Tool: get_message`) can never read as the tool being approved. The order and the quoting
 are display only: the grant key, the canonical JSON and the size measure are computed before

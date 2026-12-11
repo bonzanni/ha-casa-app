@@ -746,6 +746,42 @@ class TestUndeclaredArguments:
             assert _deny_reason(out) == _DENY_POSTED, name
             assert len(channel.posts) == 1 and _has_note(channel.posts[0][2]), name
 
+    async def test_the_schema_is_found_under_the_tools_declared_name(self, monkeypatch):
+        """Pins INV-PLUG-064: a tool declared ``invoice.reset`` runs as
+        ``invoice_reset``; its listing is cached under the declared name, so a
+        typo is refused before any card, with the grant left alone."""
+        import tool_descriptions
+        protected = {TOOL: dict(PROTECTED[TOOL], tool="invoice.reset")}
+        tool_descriptions._cache[(ARTIFACT, "invoice.reset")] = {
+            "description": None, "inputSchema": _SCHEMA}
+        store = GrantStore()
+        store.mint(_expected_key(_TYPO))
+        broker, coord, channel = _fresh_coord(monkeypatch)
+        hook = _mk_hook(protected=protected, deps=AuthzDeps(
+            channel=channel, grants=store, challenges=coord))
+        with _OriginCtx(_origin()):
+            reason = _deny_reason(await _call(hook, tool_input=_TYPO))
+        assert "invoice.reset does not take amout" in reason
+        assert channel.posts == [] and coord._entries == {}
+        assert store.consume(_expected_key(_TYPO)) is True
+
+    async def test_a_tool_on_two_servers_gets_a_card_naming_its_server(self, monkeypatch):
+        names = {"draft": "mcp__plugin_p_draft__publish",
+                 "live": "mcp__plugin_p_live__publish"}
+        protected = {full: dict(PROTECTED[TOOL], tool="publish", server=server)
+                     for server, full in names.items()}
+        for server, full in names.items():
+            coord, channel, _hook = self._env(monkeypatch)
+            hook = _mk_hook(protected=protected, deps=AuthzDeps(
+                channel=channel, grants=GrantStore(), challenges=coord,
+                display_name="Ellen"))
+            with _OriginCtx(_origin()):
+                out = await _call(hook, tool_name=full, tool_input={"id": "1"})
+                await _settle()
+            assert _deny_reason(out) == _DENY_POSTED
+            assert channel.posts[0][2].startswith(
+                f"🔐 Allow Ellen to use publish (p, {server} server)?")
+
     async def test_a_listing_that_does_not_land_in_time_leaves_the_card_unchecked(
             self, monkeypatch):
         import tool_descriptions

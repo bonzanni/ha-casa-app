@@ -88,9 +88,10 @@ the requesting agent, the plugin, the tool as declared, the tool's own descripti
 schema when listed, the plugin's declared summary, and the arguments — and, when it cannot
 (a timeout, an error, an unusable reply), Casa posts a fallback naming the tool, with the
 plugin's own description of it and one labelled line per argument (INV-PLUG-063). While the
-tool's input schema is listed, no card shows an argument the tool does not declare, since the
-hook refuses such a call first; when the call could not be checked, the card says so in a line
-of Casa's own (INV-PLUG-064). The canonical
+tool's input schema is listed, a name it does not declare at a level Casa checks never reaches
+a card, since the hook refuses such a call first; when the call could not be checked — no
+listed schema, even for a call without arguments, or a part of it Casa does not check — the
+card says so in a line of Casa's own (INV-PLUG-064). The canonical
 arguments and the full tool id are not on the card; the grant binds exactly them all the same,
 and registration measures the challenge text Casa renders from them
 (`render_challenge_message`), refusing an oversized one before anything is posted. The card
@@ -111,7 +112,8 @@ before the grant key is formed: `tool_descriptions.described` gives the schema, 
 to ten seconds for a listing in flight or starting one that is due
 ([`approval-cards.md`](approval-cards.md)), and `authz_grants._undeclared_args` walks the
 whole call against it. The walk is a positive rule: it answers "checked" only for what it
-fully models — local `$ref`s (into `$defs` or `definitions`), objects and arrays whose
+fully models — local `$ref`s (into `$defs` or `definitions`) with nothing but annotations
+beside them, objects and arrays whose
 declared `type` matches the value, scalars of the declared type, `anyOf`/`oneOf` of one
 branch plus `null`, and unions of bare scalar types for a scalar value — and an object level
 with `properties` and no `additionalProperties` counts as closed, as `false` does;

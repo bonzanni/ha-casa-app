@@ -340,7 +340,8 @@ IDENTITY_SITE_HITS = {
         "ChallengeCoordinator._make_finish_hook._finish": 1,
         "ChallengeCoordinator._maybe_remove": 2, "ChallengeCoordinator.cancel_matching": 1,
         "ChallengeCoordinator.get_or_create": 2, "ChallengeCoordinator.live_kinds": 1,
-        "ChallengeCoordinator.register_challenge": 3, "GrantIdentity": 2, "GrantKey": 2,
+        "ChallengeCoordinator.register_challenge": 3,
+        "ChallengeCoordinator._tool_card_request": 1, "GrantIdentity": 2, "GrantKey": 2,
         "_live_operator_identity": 2, "make_resident_authz_hook": 1,
         "make_resident_authz_hook._hook._authorize": 1,
     },
@@ -762,6 +763,8 @@ IDENTITY_FUNCTIONS = {
         NOISE, "a call's arguments"),
     ("authz_grants.py", "ChallengeCoordinator._make_finish_hook._finish"): (
         NOISE, "an outcome field"),
+    ("authz_grants.py", "ChallengeCoordinator._tool_card_request"): (
+        NOISE, "a card title's plugin label, not a key"),
     ("authz_grants.py", "_live_operator_identity"): (NOISE, "a docstring"),
     ("authz_grants.py", "make_resident_authz_hook"): (NOISE, "a signature"),
     ("authz_grants.py", "make_resident_authz_hook._hook._authorize"): (NOISE, "a signature"),

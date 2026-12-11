@@ -554,13 +554,15 @@ class _ArgCheck:
         self.budget = _CHECK_VISIT_MAX
 
     def resolve(self, node: object) -> object:
-        """*node* with local ``$ref``s followed (their siblings are pydantic's
-        annotations, dropped); None for a remote, broken or cyclic one."""
+        """*node* with local ``$ref``s followed (siblings that are only
+        annotations, as pydantic writes them, are dropped); None for a
+        remote, broken or cyclic one, or one beside any other keyword."""
         for _ in range(_CHECK_REF_HOPS_MAX):
             if not isinstance(node, dict) or "$ref" not in node:
                 return node
             ref = node["$ref"]
-            if not isinstance(ref, str) or not ref.startswith("#"):
+            if (not isinstance(ref, str) or not ref.startswith("#")
+                    or set(node) - _CHECK_ANNOTATIONS - {"$ref"}):
                 return None
             node = self.root
             for part in (p for p in ref[1:].split("/") if p):
@@ -661,19 +663,18 @@ def _undeclared_args(args: dict, schema: object) -> "list[str] | None":
     (list items numbered from 1), when any modelled level of *args* carries
     one: the call is refused. ``[]`` when every level of *args* is modelled
     and declared: the call is checked. ``None`` otherwise: not checked (no
-    usable schema, or a part of *args* the rule does not model).
+    usable schema, even for a call without arguments, or a part of *args*
+    the rule does not model).
 
     An object level without ``additionalProperties`` is closed, as one with
     ``additionalProperties: false``; ``true`` lets any name through, and a
     schema there checks the values. A string whose text is JSON null, an
     array or an object is checked only against a bare ``{"type": "string"}``,
     the one place no server decodes it."""
-    if not isinstance(args, dict):
+    if not isinstance(args, dict) or not isinstance(schema, dict):
         return None
     if not args:
         return []
-    if not isinstance(schema, dict):
-        return None
     check = _ArgCheck(schema)
     check.walk(args, schema, (), 0)
     if check.found:
@@ -1172,7 +1173,7 @@ class ChallengeCoordinator:
         target_role: str, tool_name: str, canonical_json: str,
         enforcement_role: str, channel: Any, grants: "GrantStore",
         summary: "str | None" = None, display_name: "str | None" = None,
-        plugin: str = "", declared_tool: str = "",
+        plugin: str = "", declared_tool: str = "", server: str = "",
     ) -> ChallengeHandle:
         existing = self._entries.get(key)
         if existing is not None:
@@ -1193,6 +1194,7 @@ class ChallengeCoordinator:
             key, tool_name=tool_name, canonical_json=canonical_json,
             enforcement_role=enforcement_role, summary=summary,
             display_name=display_name, plugin=plugin, declared_tool=declared_tool,
+            server=server,
         )
 
         def _on_commit_sync(idx: int, meta: dict, _key: GrantKey = key) -> None:
@@ -1239,6 +1241,7 @@ class ChallengeCoordinator:
         key: GrantKey, *, tool_name: str, canonical_json: str,
         enforcement_role: str, summary: "str | None",
         display_name: "str | None", plugin: str, declared_tool: str,
+        server: str = "",
     ) -> "approval_card.CardRequest":
         """The approval card asked for a protected tool call: the facts the
         model writes it from, and the card Casa writes itself from the
@@ -1247,7 +1250,9 @@ class ChallengeCoordinator:
 
         The tool is named as the plugin declares it (*declared_tool*), which
         is also the name its description was listed under; the full tool id
-        carries a sanitized form of it.
+        carries a sanitized form of it. When the plugin serves that name from
+        more than one of its servers, *server* names the one this call runs
+        on, so the cards of two different tools never read alike.
 
         #1791: when the arguments cannot be checked against the tool's listed
         schema, the card carries Casa's own line saying so (``note``). The
@@ -1264,19 +1269,24 @@ class ChallengeCoordinator:
                 "approval card: no tool description cached for %s (artifact %s)",
                 tool_name, key.artifact_id)
             described = {}
+        facts = {
+            "requested_by": who,
+            "plugin": plugin,
+            "tool": short,
+            "tool_description": described.get("description"),
+            "input_schema": described.get("inputSchema"),
+            "what_the_plugin_says_it_does": summary,
+            "arguments": args,
+        }
+        label = plugin
+        if server:
+            facts["server"] = server
+            label = f"{plugin}, {escape_unsafe_text(server)} server"
         return approval_card.CardRequest(
             kind="authz", who=who,
-            facts={
-                "requested_by": who,
-                "plugin": plugin,
-                "tool": short,
-                "tool_description": described.get("description"),
-                "input_schema": described.get("inputSchema"),
-                "what_the_plugin_says_it_does": summary,
-                "arguments": args,
-            },
+            facts=facts,
             fallback=approval_card.tool_fallback(
-                who=who, plugin=plugin, args=args, tool=short,
+                who=who, plugin=label, args=args, tool=short,
                 summary=_fallback_summary(summary, canonical_json,
                                           described.get("description")),
                 order=_schema_order(described.get("inputSchema"))),
@@ -2122,6 +2132,7 @@ def make_resident_authz_hook(
                     display_name=deps.display_name,
                     plugin=protected[tool_name].get("plugin", ""),
                     declared_tool=protected[tool_name].get("tool", ""),
+                    server=protected[tool_name].get("server", ""),
                 )
                 if handle.refused == "args_too_large":
                     return _deny(_DENY_UNRENDERABLE)
