@@ -340,6 +340,7 @@ which hands the job to the configurator; the voice integration installs into Hom
 | Repository | What it gives you |
 |---|---|
 | [`casa-plugin-gmail`](https://github.com/bonzanni/casa-plugin-gmail) | Gmail for the assistant — read and act on the household mailbox, authorized per-user with OAuth. |
+| [`casa-plugin-google-calendar`](https://github.com/bonzanni/casa-plugin-google-calendar) | Google Calendar for the assistant — read the calendars, keep your own entries, and send, change, cancel and answer meetings, authorized per-user with OAuth. Anything that tells other people or declines their meetings waits for your tap. |
 | [`casa-plugin-quarterly-accounting`](https://github.com/bonzanni/casa-plugin-quarterly-accounting) | Quarterly bookkeeping for a business account — matches each transaction to its supporting document and builds the quarter's package. Runs on the finance specialist and uses the Gmail plugin. |
 
 ### Personas
