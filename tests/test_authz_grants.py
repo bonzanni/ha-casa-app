@@ -980,8 +980,8 @@ class TestChallengeAtomicRegistration:
         self, monkeypatch,
     ):
         """No model card (the call fails) ⇒ Casa's own card, titled with the
-        display name and the plugin, one line per argument; never the tool id
-        or the canonical JSON."""
+        display name, the declared tool and the plugin, one line per argument;
+        never the full tool id or the canonical JSON."""
         broker, coord, channel = _fresh_env(monkeypatch)
         canonical = '{"amount":10,"id":"INV-1"}'
         key, handle = _create(
@@ -994,7 +994,7 @@ class TestChallengeAtomicRegistration:
         assert len(channel.posts) == 1
         text = channel.posts[0][2]
         assert text == (
-            "🔐 Allow Alex to use lantern-invoice?\n\n"
+            "🔐 Allow Alex to use invoice_reset (lantern-invoice)?\n\n"
             "Amount: 10\n"
             "Id: INV-1"
         )
@@ -1021,7 +1021,7 @@ class TestChallengeAtomicRegistration:
             summary="Revokes Gmail's access at Google and deletes the stored sign-in.")
         assert await handle.settled_post() == "posted"
         assert channel.posts[-1][2] == (
-            "🔐 Allow Ellen to use gmail?\n\n"
+            "🔐 Allow Ellen to use erase_gmail (gmail)?\n\n"
             "Revokes Gmail's access at Google and deletes the stored sign-in.")
 
         broker, coord, channel = _fresh_env(monkeypatch)
@@ -1034,7 +1034,8 @@ class TestChallengeAtomicRegistration:
             canonical_json="{}", display_name="Alex", plugin="bank")
         assert await handle.settled_post() == "posted"
         text = channel.posts[-1][2]
-        assert text == "🔐 Allow Alex to use bank?\n\nErase the entire local ledger."
+        assert text == ("🔐 Allow Alex to use delete_all_data (bank)?\n\n"
+                        "Erase the entire local ledger.")
         assert "{}" not in text
 
     async def test_cached_description_reaches_the_model(self, monkeypatch):
@@ -1158,6 +1159,93 @@ class TestChallengeAtomicRegistration:
         assert handle.refused == "args_too_large"
         assert channel.posts == []
         assert key not in coord._entries
+
+
+    async def test_two_tools_with_the_same_arguments_get_different_fallback_cards(self):
+        """#1788: Gmail's one-time read and its 90-day grant take the same
+        arguments. Casa's own card names the declared tool in its title and
+        carries each tool's own description, so the two never read alike."""
+        import approval_card
+
+        args = {"tool": "get_message", "arguments": {"messageId": "18c0abc"}}
+        canonical = canonical_args_json(args)
+        summaries = {
+            "allow_reading": "Let the assistant read an email from an outside sender ({tool})",
+            "allow_reading_always": (
+                "Let the assistant read mail from outside senders with {tool} for "
+                "about 90 days (Google keeps this permission; it is not shown in Casa)"),
+        }
+        texts = {}
+        for tool, summary in summaries.items():
+            full = f"mcp__plugin_gmail_gmail__{tool}"
+            req = ChallengeCoordinator._tool_card_request(
+                _key(tool_name=full), tool_name=full, canonical_json=canonical,
+                enforcement_role="assistant", summary=summary, display_name="Ellen",
+                plugin="gmail", declared_tool=tool)
+            texts[tool] = approval_card.render_card(req.fallback)[0]
+        assert texts["allow_reading"] != texts["allow_reading_always"]
+        for tool, text in texts.items():
+            assert text.split("\n")[0] == f"🔐 Allow Ellen to use {tool} (gmail)?"
+        assert "90 days" in texts["allow_reading_always"]
+        assert "90 days" not in texts["allow_reading"]
+
+    async def test_the_fallback_follows_the_listed_schema_order(self, monkeypatch):
+        """#1790: Casa's own card lists the top-level arguments in the order
+        the tool's listed input schema declares them, not alphabetically."""
+        import tool_descriptions
+
+        broker, coord, channel = _fresh_env(monkeypatch)
+        tool = "mcp__plugin_gmail_gmail__send_message"
+        key = _key(tool_name=tool)
+        tool_descriptions._cache[(key.artifact_id, "send_message")] = {
+            "description": None,
+            "inputSchema": {"type": "object", "properties": {
+                "to": {"type": "string"}, "subject": {"type": "string"},
+                "body": {"type": "string"}}}}
+        _key_, handle = _create(
+            coord, channel, key, tool_name=tool,
+            canonical_json=canonical_args_json({"body": "b", "subject": "s", "to": "t"}),
+            display_name="Ellen", plugin="gmail")
+        assert await handle.settled_post() == "posted"
+        text = channel.posts[0][2]
+        assert text.split("\n")[2:] == ["To: t", "Subject: s", "Body: b"]
+
+    async def test_display_order_never_changes_the_binding(self, monkeypatch):
+        """The declared order is display only: the same call, with and without
+        a listed schema, registers the same grant key and the same canonical
+        arguments, and the size measure renders the same canonical JSON."""
+        import authz_grants
+        import tool_descriptions
+
+        rendered: list = []
+        real = authz_grants.render_challenge_message
+
+        def spy(**kw):
+            rendered.append(kw["canonical_json"])
+            return real(**kw)
+
+        monkeypatch.setattr(authz_grants, "render_challenge_message", spy)
+        tool = "mcp__plugin_gmail_gmail__send_message"
+        canonical = canonical_args_json({"body": "b", "subject": "s", "to": "t"})
+        seen = []
+        for cached in (False, True):
+            tool_descriptions._reset_for_tests()
+            broker, coord, channel = _fresh_env(monkeypatch)
+            key = _key(tool_name=tool, args_hash=canonical_args_hash(json.loads(canonical)))
+            if cached:
+                tool_descriptions._cache[(key.artifact_id, "send_message")] = {
+                    "description": None,
+                    "inputSchema": {"type": "object", "properties": {
+                        "to": {"type": "string"}, "subject": {"type": "string"},
+                        "body": {"type": "string"}}}}
+            _key_, handle = _create(coord, channel, key, tool_name=tool,
+                                    canonical_json=canonical, plugin="gmail")
+            meta = coord._entries[key].req.meta
+            seen.append((meta["grant_key"], meta["canonical_args_json"]))
+            assert await handle.settled_post() == "posted"
+        assert seen[0] == seen[1]
+        assert seen[0][0].args_hash == canonical_args_hash(json.loads(canonical))
+        assert rendered == [canonical, canonical]
 
 
 class TestSettledPostClassification:

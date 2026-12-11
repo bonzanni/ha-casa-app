@@ -608,7 +608,7 @@ class TestConsumeAndChallenge:
         assert len(channel.posts) == 1
         (_chat_id, _rid, text, opts) = channel.posts[0]
         assert opts == ("Approve", "Deny")
-        assert text.startswith("🔐 Allow Alex to use p?")
+        assert text.startswith("🔐 Allow Alex to use invoice_reset (p)?")
         assert utf16_len(text) <= 2600
 
 

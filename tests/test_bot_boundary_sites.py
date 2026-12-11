@@ -331,7 +331,7 @@ IDENTITY_SITE_HITS = {
     "agent_home.py": {"provision_agent_home": 1},
     "agent_lane.py": {"Fault": 1},
     "agent_registry.py": {"KnownAgent": 1},
-    "approval_card.py": {"<module>": 1, "_cache_get": 2, "_cache_put": 1, "tool_fallback": 1},
+    "approval_card.py": {"<module>": 1, "_cache_get": 2, "_cache_put": 1, "tool_fallback": 2},
     "ask_retirement.py": {"retirement_headline": 1},
     "authz_grants.py": {
         "ChallengeCoordinator.__init__": 1, "ChallengeCoordinator._after_slot": 1,
@@ -815,7 +815,7 @@ IDENTITY_FUNCTIONS = {
     ("plugin_continuations.py", "_lane_turn"): (SAFE, "a per-(chat, role) concurrency cap, "
                                                       "kept per role by design"),
     ("memory/occurrence.py", "post_key"): (SAFE, "keyed by a Casa-minted tool-use id"),
-    ("approval_card.py", "tool_fallback"): (NOISE, "a card title, not a key"),
+    ("approval_card.py", "tool_fallback"): (NOISE, "two forms of a card title, not a key"),
     ("drivers/turn_progress.py", "<module>"): (NOISE, "progress-line labels and a tool "
                                                       "name, not a key"),
 }

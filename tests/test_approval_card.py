@@ -119,9 +119,9 @@ def test_tool_fallback_of_a_call_without_arguments_shows_the_plugins_description
                        "Revokes Gmail's access at Google. Reconnecting needs a new sign-in.")
     assert len(ents) == 1                               # the title only: the text stays literal
     # Without a description the empty call is shown as before; with arguments
-    # the description is not used.
+    # the description is shown above them (#1788).
     assert render_card(tool_fallback(who="E", plugin="p", args={}))[0].endswith("\n\n{}")
-    assert tool_fallback(who="E", plugin="p", args={"a": "1"}, summary="S").summary == ""
+    assert tool_fallback(who="E", plugin="p", args={"a": 1}, summary="S").summary == "S"
 
 
 def test_tool_fallback_description_is_literal_and_within_budget():
@@ -132,9 +132,9 @@ def test_tool_fallback_description_is_literal_and_within_budget():
     assert utf16_len(tool_fallback(who="E", plugin="p", args={}, summary="y" * 900).summary) == 400
 
 
-def test_tool_fallback_joins_a_scalar_list():
+def test_tool_fallback_quotes_a_scalar_list():
     card = tool_fallback(who="Ellen", plugin="gmail", args={"to": ["a@b.c", "d@e.f"]})
-    assert [(l.label, l.value) for l in card.lines] == [("To", "a@b.c, d@e.f")]
+    assert [(l.label, l.value) for l in card.lines] == [("To", '["a@b.c", "d@e.f"]')]
 
 
 def test_fit_lines_keeps_a_text_within_the_limit_unchanged():
@@ -228,3 +228,104 @@ def test_the_prompt_keeps_bare_numbers_as_numbers():
     and "bottom-left" on another; the facts carried no frame for either."""
     import approval_card
     assert "never turn a bare number" in approval_card.SYSTEM_PROMPT
+
+
+# ---- #1788: the fallback names the tool it approves --------------------------
+
+def test_an_argument_called_tool_never_reads_as_the_approved_tool():
+    card = tool_fallback(who="Ellen", plugin="gmail", tool="allow_reading_always",
+                         args={"tool": "get_message"})
+    assert card.title == "🔐 Allow Ellen to use allow_reading_always (gmail)?"
+    display, ents = render_card(card)
+    assert display.split("\n")[2] == "Tool: get_message"   # a line after the title
+    first = ents[0]
+    assert (first.type, first.offset, first.length) == ("bold", 0, utf16_len(card.title))
+
+
+def test_the_summary_is_shown_on_a_call_with_arguments():
+    card = tool_fallback(who="E", plugin="p", tool="t", args={"a": 1}, summary="S")
+    assert card.summary == "S"
+    assert [(l.label, l.value) for l in card.lines] == [("A", "1")]
+
+
+def test_the_tool_name_in_the_title_is_escaped_and_bounded():
+    card = tool_fallback(who="E", plugin="p", tool="x\u202ey" + "z" * 200, args={"a": 1})
+    assert "\u202e" not in card.title
+    prefix, suffix = "🔐 Allow E to use ", " (p)?"
+    assert card.title.startswith(prefix) and card.title.endswith(suffix)
+    shown = card.title[len(prefix):-len(suffix)]
+    assert shown.startswith("x\\u202ey") and shown.endswith("…")
+    assert utf16_len(shown) <= 64
+
+
+# ---- #1790: declared order, list boundaries, JSON-looking strings -------------
+
+_FULL_CALL = {
+    "action": "move", "calendarId": "primary", "eventId": "e1", "guests": ["a@b.c"],
+    "guests_after": ["a@b.c", "d@e.f"], "marker": "m", "new_end": "2026-12-12T11:00",
+    "new_location": "Room 3", "new_start": "2026-12-12T10:00", "new_timezone": "Europe/Rome",
+    "new_title": "Board", "quiet": False, "start": "2026-12-11T10:00", "title": "Board review",
+    "whole_series": True,
+}
+
+
+def test_declared_order_keeps_what_matters_on_a_full_card():
+    order = ["title", "start", "whole_series", "action", "calendarId", "eventId", "guests",
+             "guests_after", "new_title", "new_start", "new_end", "new_location",
+             "new_timezone", "quiet", "marker"]
+    card = tool_fallback(who="E", plugin="calendar", tool="change_meeting",
+                         args=_FULL_CALL, order=order)
+    labels = [l.label for l in card.lines]
+    assert labels[:3] == ["Title", "Start", "Whole series"]
+    assert len(card.lines) == 13 and card.lines[-1].value == "…and 3 more"
+    assert "Marker" not in labels
+
+
+def test_names_the_schema_does_not_list_come_last_sorted():
+    card = tool_fallback(who="E", plugin="p", tool="t", args={"c": 1, "a": 2, "b": 3},
+                         order=["b"])
+    assert [l.label for l in card.lines] == ["B", "A", "C"]
+
+
+def test_nested_keys_keep_their_sorted_order():
+    card = tool_fallback(who="E", plugin="p", tool="t", args={"outer": {"z": 1, "a": 2}},
+                         order=["outer"])
+    assert [l.label for l in card.lines] == ["Outer › A", "Outer › Z"]
+
+
+def test_list_items_keep_their_boundaries():
+    def text(words):
+        args = {"criteria": {"containWords": words}, "action": {"addLabelIds": ["STARRED"]},
+                "apply_to_existing": True}
+        return render_card(tool_fallback(who="E", plugin="gmail", tool="create_filter",
+                                         args=args))[0]
+    one, two, bare = text(["red, blue"]), text(["red", "blue"]), text("red, blue")
+    assert len({one, two, bare}) == 3
+    assert 'Criteria › Containwords: ["red, blue"]' in one.split("\n")
+    assert 'Criteria › Containwords: ["red", "blue"]' in two.split("\n")
+    assert "Criteria › Containwords: red, blue" in bare.split("\n")
+
+
+def test_a_string_that_reads_as_json_is_quoted():
+    def text(args):
+        return render_card(tool_fallback(who="E", plugin="calendar", tool="t", args=args))[0]
+    keep = text({"eventId": "e1", "change_location": "Room 3", "change_title": None})
+    rename = text({"eventId": "e1", "change_location": "Room 3", "change_title": "null"})
+    assert keep != rename
+    assert "Change title: null" in keep.split("\n")
+    assert 'Change title: "null"' in rename.split("\n")
+    lines = text({"amount": "10", "n": 10, "s": "Board review"}).split("\n")[2:]
+    assert lines == ['Amount: "10"', "N: 10", "S: Board review"]
+
+
+def test_a_literal_escape_never_reads_as_a_control_character():
+    def value(body):
+        return tool_fallback(who="E", plugin="gmail", tool="send_message",
+                             args={"body": body}).lines[0].value
+    newline, literal = value("First\nSecond"), value("First\\u000aSecond")
+    assert newline != literal
+    assert newline == "First\\u000aSecond"
+    # A backslash in front of an escaped code point is kept apart from it too.
+    assert value("a\\\nb") != value("a\\\\u000ab")
+    # Ordinary backslashes, such as a Windows path, are left as they are.
+    assert value("C:\\Users\\ellen") == "C:\\Users\\ellen"

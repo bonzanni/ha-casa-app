@@ -483,6 +483,13 @@ def _fallback_summary(summary: "str | None", canonical_json: str,
     return _first_sentence(description)
 
 
+def _schema_order(schema: object) -> "list[str]":
+    """The top-level argument names in the order the tool's listed input
+    schema declares them (display only), or none."""
+    props = schema.get("properties") if isinstance(schema, dict) else None
+    return list(props) if isinstance(props, dict) else []
+
+
 def render_challenge_message(
     *, tool_name: str, enforcement_role: str, canonical_json: str,
     summary: "str | None" = None, display_name: "str | None" = None,
@@ -1047,9 +1054,10 @@ class ChallengeCoordinator:
                 "arguments": args,
             },
             fallback=approval_card.tool_fallback(
-                who=who, plugin=plugin, args=args,
+                who=who, plugin=plugin, args=args, tool=short,
                 summary=_fallback_summary(summary, canonical_json,
-                                          described.get("description"))),
+                                          described.get("description")),
+                order=_schema_order(described.get("inputSchema"))),
         )
 
     # -- owned setup driver -------------------------------------------------
