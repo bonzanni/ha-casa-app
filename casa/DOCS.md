@@ -1002,9 +1002,18 @@ to the conversation and no tools, in plain words: addresses, amounts, dates,
 file names and versions are shown exactly, technical names are translated. It
 is told to include every recipient, amount, deletion, granted power and secret;
 like any model it can occasionally leave a detail out. If it cannot write the
-card in time (usually 15–20 seconds, at most about 25), Casa posts its own plain card instead: one line per
-argument for a tool call, or the full consent text for an install, webhook,
-callback or event.
+card in time (usually 15–20 seconds, at most about 25), Casa posts its own plain card instead: for a tool
+call, a card naming the tool ("🔐 Allow Ellen to use send_message (gmail)?",
+with the plugin's server too when the plugin runs the same tool on two servers),
+with the plugin's own description of it when there is one, then one line per
+argument; for an
+install, webhook, callback or event, the full consent text.
+
+When Casa could not check a tool call's details against the tool's own list of
+arguments (the plugin has not listed its tools yet, or the call uses a shape
+Casa does not check), the card ends with a ⚠️ line saying so: the tool may
+ignore some of the details shown. A call that names an argument the tool does
+not take, where Casa can check it, is refused before any card reaches you.
 
 The card no longer shows the raw request (the arguments as JSON, the tool's
 internal id, install digests). What you approve is still bound to exactly the
@@ -1222,10 +1231,8 @@ description, to announce the request first ("say which document you are about
 to sign"). Put what the person must check in the call's arguments and in the
 tool's `summary`, where the approval message shows it.
 
-A plugin author can also upgrade the approval prompt's headline to a
-plain-language action sentence (the exact arguments and tool id always
-remain visible below it), by pairing the tool name with a `summary`
-template in the manifest:
+A plugin author can also give a protected tool a plain-language action
+sentence by pairing the tool name with a `summary` template in the manifest:
 
 ```json
 "casa": {
@@ -1235,9 +1242,28 @@ template in the manifest:
 }
 ```
 
-`{period}` is filled in from that call's own arguments, so the prompt reads
-"Alex (finance) wants to: Delete the invoice draft for 2025-05" — the exact
-arguments still always appear below, unabridged.
+`{period}` is filled in from that call's own arguments ("Delete the invoice
+draft for 2025-05"). The model that writes the approval card is given that
+sentence, and Casa's own card, when the model does not answer in time, shows it
+under the title. Neither card shows the raw arguments, and the tool's id
+appears only when the plugin's name for the tool cannot be matched to the call
+one to one, in place of that name and without the summary; the approval still
+binds exactly them.
+
+Casa's own card lists the call's arguments in the order your tool's input
+schema declares them, and shows at most twelve lines, so declare the arguments
+a person must check first in your tool's signature.
+
+A protected call that passes an argument your tool's input schema does not
+declare, at a level Casa can check, is refused before any card is posted, and the agent is
+told the names; a schema that does not set `additionalProperties` counts as
+closed. Casa checks plain typed schemas (objects, arrays, typed values,
+optional values, `#/$defs/<Name>` references as pydantic writes them). For
+unions of objects, other references, pattern
+properties and the like, the card says its details were not checked. The check
+is about names: the card shows the values as the agent sent them. Keep the
+plugin to one stdio server, so Casa can list its tools; otherwise its cards
+say the details were not checked.
 
 ### The result contract: capabilities never pass through the chat
 

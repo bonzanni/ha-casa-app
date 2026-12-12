@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-08-18
+last_reviewed: 2026-12-11
 ---
 
 # Callback delivery
@@ -47,8 +47,17 @@ an anomaly when nothing does.
 only — every consumer is an independent filesystem actor — so each consumer-visible transition
 is an operation whose loser is detectable: `mint` (publish-once `link(2)`), *collect* (rename
 `results/<h>.json` → `.collect-<h>-<uuid>`, read after the rename), and *ack* (rename
-`attempts/<h>.json` → `.ack-<h>`). An ENOENT where casa expected a file reads as the consumer's
-move, and casa converges rather than mislabelling the flow. `mint` also carries the consumer's
+`attempts/<h>.json` → `.ack-<h>`, or, when casa has no attempt for the state yet, create the
+`.ack-<h>` token empty; then unlink the state's `pending/<h>.json` and probe what remains).
+True: the link is closed and nothing of the state remains at ack's probes, durably. False:
+closure could not be confirmed; the consumer acks again (a claim or a result still present is
+one possible reason, an I/O failure another, possibly before the token exists). Ack never
+raises on I/O. A claim that observes the state's `attempts/.ack-<h>` token, or cannot
+rule it out, loses like every other refusal; a claim already past that check can still win.
+These answers rest on one
+fact of the deployment: casa-core is the spool's one owner, and the spool lock serializes its
+claim, publish and passes, so they never interleave. An ENOENT where casa expected a file reads
+as the consumer's move, and casa converges rather than mislabelling the flow. `mint` also carries the consumer's
 own context — it writes `{"v": 2, "meta": <any JSON value>}`, an opaque blob casa stores, echoes
 into the result and attempt records, and never interprets, so a successor process can recognize
 its own flow across lives — together with the mint clock as `minted_ts` (the pending file's
@@ -61,12 +70,12 @@ removal ledger relies on):
 
 | Path | Created by | Mutated by | Deleted by |
 |---|---|---|---|
-| `pending/<h>.json` | consumer (`mint`) | nobody | casa (claim, sweep, ack-teardown) |
+| `pending/<h>.json` | consumer (`mint`) | nobody | casa (claim, sweep, ack-teardown), consumer (ack) |
 | `.claims/<h>` | casa | casa | casa |
 | `results/<h>.json` | casa (publish-once) | nobody | consumer (rename) or casa (sweep, ack-teardown) |
 | `results/.collect-<h>-<uuid>` | consumer (rename) | nobody | casa only — ack-teardown or aged/capped sweep |
 | `attempts/<h>.json` | casa | casa | consumer (ack rename) or casa (age-out, cap, ack) |
-| `attempts/.ack-<h>` | consumer (rename) | nobody | casa, after every artifact is a confirmed ENOENT |
+| `attempts/.ack-<h>` | consumer (ack: rename, or created empty with no attempt) | nobody | casa, after every artifact is a confirmed ENOENT |
 | `.removals/<plugin>-<uuid>.json` | casa | casa | casa (pruned after the note; never age-pruned while un-noted) |
 | `ready.json`, `.index/*` | casa | casa | casa |
 
@@ -196,7 +205,46 @@ What it does not cover: "started" is not "ready". A first bring-up that failed t
 returns from `start_all` not ready, and its notes keep ERROR — the report a channel that never
 becomes ready gets, beside the channel's own bring-up ERROR.
 
+**INV-CB-012**: A claim that observes a consumer's ack token for its state, or cannot establish that there is none, is refused — including a claim of a pending that recovery restored; `ack` returns True only when the state's pending, claim, claim temp and published result are each confirmed absent, durably, returns False on any I/O failure rather than raising, and after it returns True no claim of the state succeeds and no result of it is published.
+
+Enforced on both sides, in this order. `ack` (1) writes its token and fsyncs `attempts/`
+strictly, (2) unlinks the pending and fsyncs `pending/` strictly, also when the pending is
+already gone, so a retry witnesses an earlier unlink (only a missing `pending/` skips this
+step), and (3) probes `.claims/<h>`, the claim temp, `results/<h>.json` and `pending/<h>.json`
+in that order, each with a presence read that never takes an error for absence, and makes a
+confirmed absence in `.claims/` and in `results/` durable with a strict fsync of that
+directory, so a publisher's best-effort claim removal or a consumer's collect racing the probe
+cannot come undone in a power loss. Any I/O failure in these steps — the token, the removal,
+a probe or a strict fsync — answers False: ack again; it may come before the token exists. `CallbackSpool.claim`, under the
+spool lock, (a) refuses the state when `attempts/.ack-<h>` is present or unreadable (a missing
+`attempts/` rules a token out) and then (b) links the pending into `.claims/`. A claim whose
+check (a) runs after step 1 is refused. A claim whose check ran before step 1 can still win by
+linking the pending before step 2 unlinks it; ack then answers from what remains of it at step
+3. A claim that has not linked by step 2 finds no pending and fails. A claim that exists at
+step 3 is therefore seen, or it has already left `.claims/` published or torn down; a publish
+runs only from a live claim and keeps it until its last step, holding the lock the passes
+take, so nothing follows a claim seen absent. A pending recovery restores behind the claim probe stays
+unclaimable and is seen by the pending probe. The refusal is the same neutral loss as every
+other (INV-CB-005); nothing is unlinked on the request path, and the token's teardown retires
+the pending on the next pass.
+
+What it does not cover: a claim already past the token check, which can still win; a result some process of the plugin
+already collected — its `.collect-*` hold is not probed, as the spool cannot recall it; a second
+process running spool passes or publishing over the same root (casa runs one, and the in-flight
+guard of ack consumption relies on the same fact); and a plugin spool directory with no
+`attempts/`, where ack cannot leave a token, which exists only before the first reconcile or
+pass after an upgrade.
+
 ## Failure behavior
+
+**A consumer's ack cannot confirm the link is closed.** It returns False, and the consumer
+acks again. A False from an I/O failure may come before the token exists. Once the token
+stands, the first attempts pass that finds no live claim of the state attempts the teardown
+(the `callback_spool_recovery` job runs every five minutes) and keeps the token for a later
+pass when it ends without confirming a durable teardown (a removal retried within the pass may
+still succeed); a result still present until then can be
+collected. Acking again returns True once nothing of the state remains at the probes
+(INV-CB-012).
 
 **A result write fails.** `done/publish_failed` is recorded before `publish_result` returns, and
 only that proven-durable record authorizes discarding the claim, which keeps the state consumed
@@ -238,7 +286,10 @@ and read *after* it; an ENOENT there is retryable and never ackable, since the a
 visible a moment before the result link lands. Persist the exchange in the consumer's own store
 first, then ack — and **never unlink the held `.collect-*` file**, the flow's crash journal
 until ack-teardown removes it with every other artifact of the hash. A `done` record is acted on
-and acked the same way; acking an `awaiting_redirect` attempt is the abort verb.
+and acked the same way. Ack is the abort verb at any point after mint, whether casa has
+recorded the flow or not. True means the link is closed and nothing of it remains at ack's
+probes, durably. False means closure could not be confirmed: ack again later, and report an
+erase as incomplete until an ack returns True.
 
 **Relying on a nudge alone for durability** is the wrong model: the guarantee lives in the
 attempt ledger every pass re-derives, not in the `kick`. A new result-delivery path

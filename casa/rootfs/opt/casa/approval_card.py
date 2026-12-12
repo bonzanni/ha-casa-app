@@ -24,9 +24,11 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import time
 from collections import OrderedDict
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 
 from telegram import MessageEntity
 
@@ -62,8 +64,10 @@ _FALLBACK_LINES_MAX = 12
 _FALLBACK_CARD_MAX = 2600
 _FALLBACK_DEPTH_MAX = 20
 _FALLBACK_COUNT_CAP = 10_000
-# The plugin's own description shown when a call has no arguments.
+# The plugin's own description of the tool, shown above the argument lines.
 _FALLBACK_SUMMARY_MAX = 400
+# The tool's name in the fallback title.
+_FALLBACK_TOOL_MAX = 64
 # Room kept free for the closing "…and N more" line.
 _CLOSING_LINE_RESERVE = 24
 
@@ -233,9 +237,37 @@ def _is_scalar(value: object) -> bool:
     return not isinstance(value, (dict, list))
 
 
+def _reads_as_json(text: str) -> bool:
+    try:
+        json.loads(text)
+    except (ValueError, RecursionError):
+        return False
+    return True
+
+
+_ESCAPE_LOOKALIKE = re.compile(r"u[0-9a-fA-F]{4}")
+
+
+def _keep_backslashes_apart(text: str) -> str:
+    """*text* with every run of backslashes doubled where it would otherwise
+    run into a ``\\uXXXX`` escape: before literal ``uXXXX`` text, and before
+    a code point the card spells out as one. A literal ``\\u000a`` and a
+    real line break then never read alike; other backslashes stay as typed."""
+    def double(m: "re.Match[str]") -> str:
+        end = m.end()
+        nxt = text[end:end + 1]
+        if _ESCAPE_LOOKALIKE.match(text, end) or (nxt and is_unsafe_text(nxt)):
+            return m.group() * 2
+        return m.group()
+    return re.sub(r"\\+", double, text)
+
+
 def _scalar_text(value: object) -> str:
-    if isinstance(value, str):
-        return value
+    """A string as it is, unless its text is itself JSON (``"null"``,
+    ``"10"``, ``"[1]"``): that one is quoted, so it never reads as the value
+    it spells. Every other value in its JSON form."""
+    if isinstance(value, str) and not _reads_as_json(value):
+        return _keep_backslashes_apart(value)
     return json.dumps(value, ensure_ascii=False)
 
 
@@ -265,12 +297,26 @@ def _children(value: object):
     return [(str(i + 1), v) for i, v in enumerate(value)]
 
 
-def _leaves(args: dict):
-    """Yield ``(path, text)`` for every leaf of *args*, depth first in
+def _top_level(args: dict, order: "Sequence[str]") -> list:
+    """The top-level (path part, child) pairs: the names in *order* first, in
+    its sequence, then the rest sorted."""
+    named = [str(k) for k in dict.fromkeys(order) if k in args]
+    first = set(named)
+    return ([(k, args[k]) for k in named]
+            + [kv for kv in _children(args) if kv[0] not in first])
+
+
+def _leaves(args: dict, order: "Sequence[str]" = ()):
+    """Yield ``(path, text)`` for every leaf of *args*, depth first: the top
+    level in declared *order* (see :func:`_top_level`), every level below in
     canonical order. Iterative (an explicit stack), so argument depth never
     reaches the interpreter's recursion limit; a container deeper than the
-    cap is one "…" leaf."""
-    stack = [((), args, 0)]
+    cap is one "…" leaf. A list of plain values is one leaf in JSON form, so
+    its items keep their boundaries."""
+    if not args:
+        yield (), "{}"
+        return
+    stack = [((part,), child, 1) for part, child in reversed(_top_level(args, order))]
     while stack:
         path, value, depth = stack.pop()
         if _is_scalar(value):
@@ -280,7 +326,7 @@ def _leaves(args: dict):
         elif not value:
             yield path, "{}" if isinstance(value, dict) else "[]"
         elif isinstance(value, list) and all(_is_scalar(v) for v in value):
-            yield path, ", ".join(_scalar_text(v) for v in value)
+            yield path, json.dumps(value, ensure_ascii=False)
         else:
             for part, child in reversed(_children(value)):
                 stack.append((path + (part,), child, depth + 1))
@@ -300,29 +346,37 @@ def _fit_summary(summary: "str | None", room: int) -> str:
     return text[:utf16_prefix_end(text, 0, room - 1)] + "…"
 
 
-def tool_fallback(*, who: str, plugin: str, args: dict,
-                  summary: "str | None" = None) -> Card:
+def tool_fallback(*, who: str, plugin: str, args: dict, tool: str = "",
+                  summary: "str | None" = None, order: "Sequence[str]" = ()) -> Card:
     """Card Casa writes itself from a tool call's arguments, within fixed
-    budgets, naming how many lines it left out. A call with no arguments at
-    all shows *summary* -- the plugin's own one-line description of the
-    tool -- instead of an empty argument line."""
-    title = f"🔐 Allow {_clean(who)} to use {_clean(plugin)}?"
-    if isinstance(args, dict) and not args and summary:
-        text = _fit_summary(summary, _FALLBACK_CARD_MAX - utf16_len(title) - 2)
-        if text:
-            return Card(title=title, summary=text)
+    budgets, naming how many lines it left out. Its title names the *tool*
+    being approved and the plugin; *summary* -- the plugin's own one-line
+    description of the tool -- sits above the argument lines whenever there
+    is one. Top-level arguments follow *order* (the tool's declared order),
+    then the rest sorted. Display only: the grant binds the canonical
+    arguments, whatever this shows."""
+    if tool:
+        name = escape_unsafe_text(_clean(tool))
+        if utf16_len(name) > _FALLBACK_TOOL_MAX:
+            name = name[:utf16_prefix_end(name, 0, _FALLBACK_TOOL_MAX - 1)] + "…"
+        title = f"🔐 Allow {_clean(who)} to use {name} ({_clean(plugin)})?"
+    else:
+        title = f"🔐 Allow {_clean(who)} to use {_clean(plugin)}?"
+    text = _fit_summary(summary, _FALLBACK_CARD_MAX - utf16_len(title) - 2)
+    if isinstance(args, dict) and not args and text:
+        return Card(title=title, summary=text)
     lines: list[CardLine] = []
-    used = utf16_len(title)
+    used = utf16_len(title) + (2 + utf16_len(text) if text else 0)
     full = False
     left = 0
-    for path, text in _leaves(args if isinstance(args, dict) else {}):
+    for path, value in _leaves(args if isinstance(args, dict) else {}, order):
         if full:
             left += 1
             if left >= _FALLBACK_COUNT_CAP:
                 break
             continue
         label = _fit_label(" › ".join(_label_part(p) for p in path))
-        line = CardLine(label, _fit_value(text))
+        line = CardLine(label, _fit_value(value))
         # The line's own rendered cost: separator, label + ": " and value.
         cost = 2 if not lines else 1
         cost += utf16_len(line.value) + (utf16_len(label) + 2 if label else 0)
@@ -336,7 +390,7 @@ def tool_fallback(*, who: str, plugin: str, args: dict,
     if left:
         more = f"{left}+" if left >= _FALLBACK_COUNT_CAP else str(left)
         lines.append(CardLine("", f"…and {more} more"))
-    return Card(title=title, lines=tuple(lines))
+    return Card(title=title, summary=text, lines=tuple(lines))
 
 
 # --- the model call ----------------------------------------------------------
@@ -382,6 +436,9 @@ class CardRequest:
     fallback: Card
     title: str | None = None
     budget_s: float = BUDGET_S
+    # A line Casa adds below whatever card is returned, model-written or
+    # fallback, marked and unlabelled; "" for none. Never shown to the model.
+    note: str = ""
 
 
 def _cut_text(text: str, cap: int) -> str:
@@ -601,10 +658,14 @@ async def write_card(req: CardRequest) -> Card:
     the fallback. The budget is ``BUDGET_S`` (15 s); when it expires the model call is
     cancelled and the SDK shuts its process down before the fallback is returned:
     usually about five seconds, up to about ten when the process has to be killed.
-    The fallback therefore arrives after about 15-20 s, at most about 25 s."""
+    The fallback therefore arrives after about 15-20 s, at most about 25 s.
+    ``req.note``, when set, is the last line of whichever card is returned."""
     try:
-        return await _write(req)
+        card = await _write(req)
     except Exception as exc:  # noqa: BLE001 -- an approval must never fail for want of a nicer card
         logger.warning("approval card could not be written (%s: %s); using the fallback",
                        type(exc).__name__, exc)
-        return req.fallback
+        card = req.fallback
+    if req.note:
+        card = replace(card, lines=card.lines + (CardLine("", req.note, sensitive=True),))
+    return card

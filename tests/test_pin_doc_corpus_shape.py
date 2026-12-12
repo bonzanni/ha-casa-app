@@ -882,9 +882,12 @@ PLUGIN_SHARD_RANGES = {
 # resolve a plain binding structurally (#1736): its INV-PLUG-005 and
 # INV-PLUG-007 bindings name the test classes their methods live in, and
 # nothing else changed.
+# The plugin-authorization row was re-pinned when the authorization hook
+# began to refuse a call naming an argument its tool does not declare
+# (#1791): it defines INV-PLUG-064 with its bindings and covers the hook.
 PLUGIN_SHARD_ROW_DIGESTS = {
     "architecture/plugin-authorization.md":
-        "ab26a8701adec420900037b4b845e0762f4b9f800294e8c77fa2bfb3529ef87f",
+        "2453107745aab6a894a04b1a6f3331bf5818d0e78bf9ee133ce2efb955ac707d",
     "architecture/plugin-delivered-files.md":
         "06be628ad8c9cd6134135f26b8eb4c8e5934a528e1946133b419997878f9328e",
     "architecture/plugin-delivered-slots.md":

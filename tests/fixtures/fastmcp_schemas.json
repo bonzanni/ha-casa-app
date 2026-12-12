@@ -1,0 +1,1510 @@
+{
+ "send": {
+  "$defs": {
+   "Payload": {
+    "properties": {
+     "recipient": {
+      "title": "Recipient",
+      "type": "string"
+     },
+     "attachment_paths": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Attachment Paths"
+     }
+    },
+    "required": [
+     "recipient"
+    ],
+    "title": "Payload",
+    "type": "object"
+   }
+  },
+  "properties": {
+   "payload": {
+    "$ref": "#/$defs/Payload"
+   }
+  },
+  "required": [
+   "payload"
+  ],
+  "title": "sendArguments",
+  "type": "object"
+ },
+ "plain_union": {
+  "$defs": {
+   "File": {
+    "properties": {
+     "channel": {
+      "const": "file",
+      "title": "Channel",
+      "type": "string"
+     },
+     "recipient": {
+      "title": "Recipient",
+      "type": "string"
+     },
+     "attachment_paths": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Attachment Paths",
+      "type": "array"
+     }
+    },
+    "required": [
+     "channel",
+     "recipient"
+    ],
+    "title": "File",
+    "type": "object"
+   },
+   "Mail": {
+    "properties": {
+     "channel": {
+      "const": "mail",
+      "title": "Channel",
+      "type": "string"
+     },
+     "recipient": {
+      "title": "Recipient",
+      "type": "string"
+     }
+    },
+    "required": [
+     "channel",
+     "recipient"
+    ],
+    "title": "Mail",
+    "type": "object"
+   }
+  },
+  "properties": {
+   "payload": {
+    "anyOf": [
+     {
+      "$ref": "#/$defs/Mail"
+     },
+     {
+      "$ref": "#/$defs/File"
+     }
+    ],
+    "title": "Payload"
+   }
+  },
+  "required": [
+   "payload"
+  ],
+  "title": "plain_unionArguments",
+  "type": "object"
+ },
+ "disc_union": {
+  "$defs": {
+   "File": {
+    "properties": {
+     "channel": {
+      "const": "file",
+      "title": "Channel",
+      "type": "string"
+     },
+     "recipient": {
+      "title": "Recipient",
+      "type": "string"
+     },
+     "attachment_paths": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Attachment Paths",
+      "type": "array"
+     }
+    },
+    "required": [
+     "channel",
+     "recipient"
+    ],
+    "title": "File",
+    "type": "object"
+   },
+   "Mail": {
+    "properties": {
+     "channel": {
+      "const": "mail",
+      "title": "Channel",
+      "type": "string"
+     },
+     "recipient": {
+      "title": "Recipient",
+      "type": "string"
+     }
+    },
+    "required": [
+     "channel",
+     "recipient"
+    ],
+    "title": "Mail",
+    "type": "object"
+   }
+  },
+  "properties": {
+   "payload": {
+    "discriminator": {
+     "mapping": {
+      "file": "#/$defs/File",
+      "mail": "#/$defs/Mail"
+     },
+     "propertyName": "channel"
+    },
+    "oneOf": [
+     {
+      "$ref": "#/$defs/Mail"
+     },
+     {
+      "$ref": "#/$defs/File"
+     }
+    ],
+    "title": "Payload"
+   }
+  },
+  "required": [
+   "payload"
+  ],
+  "title": "disc_unionArguments",
+  "type": "object"
+ },
+ "retitle": {
+  "properties": {
+   "change_title": {
+    "anyOf": [
+     {
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null,
+    "title": "Change Title"
+   }
+  },
+  "title": "retitleArguments",
+  "type": "object"
+ },
+ "shapes": {
+  "$defs": {
+   "Item": {
+    "properties": {
+     "name": {
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "title": "Item",
+    "type": "object"
+   }
+  },
+  "properties": {
+   "opt": {
+    "anyOf": [
+     {
+      "$ref": "#/$defs/Item"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null
+   },
+   "many": {
+    "default": [],
+    "items": {
+     "$ref": "#/$defs/Item"
+    },
+    "title": "Many",
+    "type": "array"
+   },
+   "by_key": {
+    "additionalProperties": {
+     "$ref": "#/$defs/Item"
+    },
+    "default": {},
+    "title": "By Key",
+    "type": "object"
+   },
+   "free": {
+    "additionalProperties": true,
+    "default": {},
+    "title": "Free",
+    "type": "object"
+   }
+  },
+  "title": "shapesArguments",
+  "type": "object"
+ },
+ "gmail": {
+  "allow_reading": {
+   "properties": {
+    "arguments": {
+     "additionalProperties": true,
+     "title": "Arguments",
+     "type": "object"
+    },
+    "tool": {
+     "title": "Tool",
+     "type": "string"
+    }
+   },
+   "required": [
+    "tool",
+    "arguments"
+   ],
+   "title": "allow_readingArguments",
+   "type": "object"
+  },
+  "allow_reading_always": {
+   "properties": {
+    "arguments": {
+     "additionalProperties": true,
+     "title": "Arguments",
+     "type": "object"
+    },
+    "tool": {
+     "title": "Tool",
+     "type": "string"
+    }
+   },
+   "required": [
+    "tool",
+    "arguments"
+   ],
+   "title": "allow_reading_alwaysArguments",
+   "type": "object"
+  },
+  "create_filter": {
+   "$defs": {
+    "FilterAction": {
+     "additionalProperties": false,
+     "description": "A set of actions to perform on a message.",
+     "properties": {
+      "addLabelIds": {
+       "description": "List of label IDs to add to the message (e.g. user label IDs or system labels such as 'STARRED'). Use label IDs, not label names. A filter can add at most one user label and one CATEGORY_* label; use separate filters for more labels.",
+       "items": {
+        "type": "string"
+       },
+       "title": "Addlabelids",
+       "type": "array"
+      },
+      "removeLabelIds": {
+       "description": "List of labels to remove from the message (e.g. 'INBOX' to auto-archive / skip the inbox).",
+       "items": {
+        "type": "string"
+       },
+       "title": "Removelabelids",
+       "type": "array"
+      }
+     },
+     "title": "FilterAction",
+     "type": "object"
+    },
+    "FilterCriteria": {
+     "additionalProperties": false,
+     "description": "Matching criteria for the filter.",
+     "properties": {
+      "containWords": {
+       "description": "Optional. Words that the message must contain. Cannot be set when `query` is set.",
+       "items": {
+        "type": "string"
+       },
+       "title": "Containwords",
+       "type": "array"
+      },
+      "doesNotContainWords": {
+       "description": "Optional. Words that the message must not contain. Cannot be set when `query` is set.",
+       "items": {
+        "type": "string"
+       },
+       "title": "Doesnotcontainwords",
+       "type": "array"
+      },
+      "from": {
+       "description": "Optional. The sender's display name or email address. Combining a display name with a bracketed email address (the RFC 5322 \"Name\" plus angle-bracketed address format) is NOT supported by this tool.",
+       "title": "From",
+       "type": "string"
+      },
+      "hasAttachment": {
+       "description": "Optional. Whether the message has any attachment.",
+       "title": "Hasattachment",
+       "type": "boolean"
+      },
+      "query": {
+       "description": "Optional. A Gmail search query, in the same syntax as the Gmail search box, that messages must match. Use it only for conditions that the other criteria cannot express, such as boolean `AND` across words (e.g. `hello world` or `hello AND world`), multi-sender or multi-recipient `OR` matching (e.g. `from:(a@example.com OR b@example.com)`), search operators like `filename:`, `list:`, `deliveredto:`, `rfc822msgid:`, `category:`, or `-from:`, exact phrases in double quotes, or cross-field `OR` expressions (e.g. `from:a@example.com OR subject:hello`). For plain keywords that are OR-matched, use `containWords` instead. Mutually exclusive with `containWords` and `doesNotContainWords` (cannot be set together with either field). Can be combined with the other criteria fields (`from`, `to`, `subject`, `hasAttachment`, `size`, and `sizeComparison`), in which case all specified criteria are combined using AND.",
+       "title": "Query",
+       "type": "string"
+      },
+      "size": {
+       "description": "Optional. The size of the entire RFC822 message in bytes. Must be specified together with `sizeComparison`.",
+       "title": "Size",
+       "type": "integer"
+      },
+      "sizeComparison": {
+       "description": "Optional. How the message size in bytes should be in relation to the `size` field. Must be specified together with `size`.",
+       "enum": [
+        "SIZE_COMPARISON_UNSPECIFIED",
+        "SMALLER",
+        "LARGER"
+       ],
+       "title": "Sizecomparison",
+       "type": "string"
+      },
+      "subject": {
+       "description": "Optional. Case-insensitive phrase found in the message's subject.",
+       "title": "Subject",
+       "type": "string"
+      },
+      "to": {
+       "description": "Optional. The recipient's display name or email address. Combining a display name with a bracketed email address (the RFC 5322 \"Name\" plus angle-bracketed address format) is NOT supported by this tool.",
+       "title": "To",
+       "type": "string"
+      }
+     },
+     "title": "FilterCriteria",
+     "type": "object"
+    }
+   },
+   "properties": {
+    "action": {
+     "$ref": "#/$defs/FilterAction",
+     "description": "Required. The action to perform on matching messages."
+    },
+    "apply_to_existing": {
+     "default": false,
+     "title": "Apply To Existing",
+     "type": "boolean"
+    },
+    "criteria": {
+     "$ref": "#/$defs/FilterCriteria",
+     "description": "Required. The criteria for matching messages."
+    },
+    "label_name": {
+     "default": "",
+     "title": "Label Name",
+     "type": "string"
+    }
+   },
+   "required": [
+    "criteria",
+    "action"
+   ],
+   "title": "create_filterArguments",
+   "type": "object"
+  },
+  "delete_filter": {
+   "properties": {
+    "description": {
+     "title": "Description",
+     "type": "string"
+    },
+    "filter_id": {
+     "title": "Filter Id",
+     "type": "string"
+    }
+   },
+   "required": [
+    "filter_id",
+    "description"
+   ],
+   "title": "delete_filterArguments",
+   "type": "object"
+  },
+  "delete_label": {
+   "properties": {
+    "name": {
+     "title": "Name",
+     "type": "string"
+    }
+   },
+   "required": [
+    "name"
+   ],
+   "title": "delete_labelArguments",
+   "type": "object"
+  },
+  "erase_gmail": {
+   "properties": {},
+   "title": "erase_gmailArguments",
+   "type": "object"
+  },
+  "erase_gmail_data": {
+   "properties": {},
+   "title": "erase_gmail_dataArguments",
+   "type": "object"
+  },
+  "forward": {
+   "properties": {
+    "attachment_paths": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Attachment Paths"
+    },
+    "bcc": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Optional. The blind carbon copy recipients of the email. Each string MUST be a valid plain email address (e.g., \"user@example.com\").",
+     "title": "Bcc"
+    },
+    "cc": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Optional. The carbon copy recipients of the email. Each string MUST be a valid plain email address (e.g., \"user@example.com\").",
+     "title": "Cc"
+    },
+    "forwardText": {
+     "default": "",
+     "description": "Optional. Plain text comments to add before the forwarded message. Do NOT format this field with Markdown (such as headers `#`, bold `**`, bullet points `*`, or tables `|`). If formatted rich text is desired, use `htmlBody` instead. If `htmlBody` is also provided, this field is treated as the plain-text alternative.",
+     "title": "Forwardtext",
+     "type": "string"
+    },
+    "htmlBody": {
+     "default": "",
+     "description": "Optional. The HTML content of the comments to add before the forwarded message. If provided, this will be used as the rich-text version of the forward comments. Use this field (with valid HTML tags such as `p`, `b`, `ul`, `li`, `h1`) whenever rich text formatting is needed.",
+     "title": "Htmlbody",
+     "type": "string"
+    },
+    "includeSignature": {
+     "default": false,
+     "description": "Optional. Whether to append the user's configured Gmail web signature to the forwarded message. Defaults to false.",
+     "title": "Includesignature",
+     "type": "boolean"
+    },
+    "messageId": {
+     "description": "Required. The unique identifier of the message to forward. A specific `messageId` is required to forward, which can be obtained by retrieving the thread via `get_thread`.",
+     "title": "Messageid",
+     "type": "string"
+    },
+    "request_id": {
+     "default": "",
+     "title": "Request Id",
+     "type": "string"
+    },
+    "to": {
+     "description": "Required. The primary recipients of the email. Each string MUST be a valid plain email address (e.g., \"user@example.com\").",
+     "items": {
+      "type": "string"
+     },
+     "title": "To",
+     "type": "array"
+    }
+   },
+   "required": [
+    "messageId",
+    "to"
+   ],
+   "title": "forwardArguments",
+   "type": "object"
+  },
+  "reply": {
+   "properties": {
+    "attachment_paths": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Attachment Paths"
+    },
+    "bcc": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Optional. The blind carbon copy recipients of the email reply. Each string MUST be a valid plain email address (e.g., \"user@example.com\").",
+     "title": "Bcc"
+    },
+    "body": {
+     "default": "",
+     "description": "Optional. The plain text body content of the reply. Do NOT format this field with Markdown (such as headers `#`, bold `**`, bullet points `*`, or tables `|`). If formatted rich text is desired, use `htmlBody` instead. If `htmlBody` is also provided, this field is treated as the plain-text alternative. If `htmlBody` is not provided, then `body` is required.",
+     "title": "Body",
+     "type": "string"
+    },
+    "cc": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Optional. The carbon copy recipients of the email reply; the reply is copied to exactly these, and to no one when empty. Each string MUST be a valid plain email address (e.g., \"user@example.com\").",
+     "title": "Cc"
+    },
+    "from_address": {
+     "default": "",
+     "title": "From Address",
+     "type": "string"
+    },
+    "htmlBody": {
+     "default": "",
+     "description": "Optional. The HTML content of the reply. If provided, this will be used as the rich-text version of the email. Use this field (with valid HTML tags such as `p`, `b`, `ul`, `li`, `h1`) whenever rich text formatting is needed. If `body` is not provided, then `htmlBody` is required.",
+     "title": "Htmlbody",
+     "type": "string"
+    },
+    "includeSignature": {
+     "default": false,
+     "description": "Optional. Whether to append the user's configured Gmail web signature to the reply. Defaults to false.",
+     "title": "Includesignature",
+     "type": "boolean"
+    },
+    "messageId": {
+     "description": "Required. The unique identifier of the message to reply to. If you want to reply to an existing thread, first retrieve the thread via `get_thread` to find the `messageId` of the last message in the thread. Pass that `messageId` here to ensure proper threading.",
+     "title": "Messageid",
+     "type": "string"
+    },
+    "request_id": {
+     "default": "",
+     "title": "Request Id",
+     "type": "string"
+    },
+    "to": {
+     "description": "Required. The primary recipients of the email reply; Google's default reply recipients are never used. Each string MUST be a valid plain email address (e.g., \"user@example.com\").",
+     "items": {
+      "type": "string"
+     },
+     "title": "To",
+     "type": "array"
+    }
+   },
+   "required": [
+    "messageId",
+    "to"
+   ],
+   "title": "replyArguments",
+   "type": "object"
+  },
+  "send_message": {
+   "properties": {
+    "attachment_paths": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Attachment Paths"
+    },
+    "bcc": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Optional. The blind carbon copy recipients of the email. Each string MUST be a valid plain email address (e.g., \"user@example.com\").",
+     "title": "Bcc"
+    },
+    "body": {
+     "default": "",
+     "description": "Optional. The plain text body content of the email. Do NOT format this field with Markdown (such as headers `#`, bold `**`, bullet points `*`, or tables `|`). If formatted rich text is desired, use `htmlBody` instead. If `htmlBody` is also provided, this field is treated as the plain-text alternative.",
+     "title": "Body",
+     "type": "string"
+    },
+    "cc": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Optional. The carbon copy recipients of the email. Each string MUST be a valid plain email address (e.g., \"user@example.com\").",
+     "title": "Cc"
+    },
+    "from_address": {
+     "default": "",
+     "title": "From Address",
+     "type": "string"
+    },
+    "htmlBody": {
+     "default": "",
+     "description": "Optional. The HTML content of the email. If provided, this will be used as the rich-text version of the email. Use this field (with valid HTML tags such as `p`, `b`, `ul`, `li`, `h1`) whenever rich text formatting is needed.",
+     "title": "Htmlbody",
+     "type": "string"
+    },
+    "includeSignature": {
+     "default": false,
+     "description": "Optional. Whether to append the user's configured Gmail web signature to the email. Defaults to false.",
+     "title": "Includesignature",
+     "type": "boolean"
+    },
+    "replyThreadId": {
+     "default": "",
+     "description": "Optional. The unique identifier of the thread to send this message in. If provided, the sent message will be threaded under the specified thread. Compatible with all scopes including send-only (gmail.send).",
+     "title": "Replythreadid",
+     "type": "string"
+    },
+    "replyToMessageId": {
+     "default": "",
+     "description": "Optional. The unique identifier of the message to reply to. If provided, this message will be threaded in reply to the specified message. Note: Resolving a message by ID requires read permissions (e.g., 'gmail.modify' or 'gmail.compose'). If the caller only has send-only permissions ('gmail.send'), use `replyThreadId` instead.",
+     "title": "Replytomessageid",
+     "type": "string"
+    },
+    "request_id": {
+     "default": "",
+     "title": "Request Id",
+     "type": "string"
+    },
+    "subject": {
+     "description": "Required. The subject line of the email.",
+     "title": "Subject",
+     "type": "string"
+    },
+    "to": {
+     "description": "Required. The primary recipients of the email. Each string MUST be a valid plain email address (e.g., \"user@example.com\").",
+     "items": {
+      "type": "string"
+     },
+     "title": "To",
+     "type": "array"
+    }
+   },
+   "required": [
+    "to",
+    "subject"
+   ],
+   "title": "send_messageArguments",
+   "type": "object"
+  }
+ },
+ "google_calendar": {
+  "block_time": {
+   "additionalProperties": false,
+   "properties": {
+    "action": {
+     "const": "Block time: Google may decline meetings in this time",
+     "description": "Write exactly the value named in this tool's description; it is what the approval card leads with.",
+     "title": "Action",
+     "type": "string"
+    },
+    "description": {
+     "default": "",
+     "description": "Notes for the entry; may be empty.",
+     "title": "Description",
+     "type": "string"
+    },
+    "end": {
+     "title": "End",
+     "type": "string"
+    },
+    "kind": {
+     "description": "Out of office or Focus time.",
+     "enum": [
+      "Out of office",
+      "Focus time"
+     ],
+     "title": "Kind",
+     "type": "string"
+    },
+    "location": {
+     "default": "",
+     "description": "Where it takes place; may be empty.",
+     "title": "Location",
+     "type": "string"
+    },
+    "start": {
+     "title": "Start",
+     "type": "string"
+    },
+    "title": {
+     "default": "",
+     "description": "The block's title; leave empty for the kind's name.",
+     "title": "Title",
+     "type": "string"
+    },
+    "with_timeZone": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Optional. The time zone the event should be created in, as an IANA Time Zone Database name (for example, `America/Los_Angeles`). Only use this parameter if the user explicitly states a time zone, but always set it when they do, even if that time zone looks like the user's own. Otherwise leave it unset: the server resolves the user's time zone automatically.",
+     "title": "With Timezone"
+    }
+   },
+   "required": [
+    "action",
+    "kind",
+    "start",
+    "end"
+   ],
+   "title": "block_timeArguments",
+   "type": "object"
+  },
+  "cancel_meeting": {
+   "additionalProperties": false,
+   "properties": {
+    "action": {
+     "description": "The first value for one meeting or one date. The whole-series value, with the series' own ID, for every date of a series; any current_ value is then the series' own, as get_event on that ID gives it.",
+     "enum": [
+      "Cancel meeting",
+      "Cancel whole series, including dates changed separately and their guests"
+     ],
+     "title": "Action",
+     "type": "string"
+    },
+    "calendarId": {
+     "default": "",
+     "description": "The calendar's ID; leave empty for your primary calendar.",
+     "title": "Calendarid",
+     "type": "string"
+    },
+    "current_guests": {
+     "description": "The guests' addresses exactly as you read them; an empty list if it had none.",
+     "items": {
+      "type": "string"
+     },
+     "title": "Current Guests",
+     "type": "array"
+    },
+    "current_start": {
+     "description": "The entry's start exactly as you read it: a date for an all-day entry, else a date and time.",
+     "title": "Current Start",
+     "type": "string"
+    },
+    "current_title": {
+     "description": "The entry's title exactly as you read it; empty if it had none.",
+     "title": "Current Title",
+     "type": "string"
+    },
+    "eventId": {
+     "description": "The entry's ID as list_events, search_events or get_event gave it; an occurrence of a series has its own ID.",
+     "title": "Eventid",
+     "type": "string"
+    },
+    "quiet": {
+     "default": false,
+     "description": "True to send no mail about this; the people on the entry still see the change in their calendars.",
+     "title": "Quiet",
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "action",
+    "eventId",
+    "current_title",
+    "current_start",
+    "current_guests"
+   ],
+   "title": "cancel_meetingArguments",
+   "type": "object"
+  },
+  "change_meeting": {
+   "additionalProperties": false,
+   "properties": {
+    "action": {
+     "description": "The first value for one meeting or one date. The whole-series value, with the series' own ID, for every date of a series; any current_ value is then the series' own, as get_event on that ID gives it.",
+     "enum": [
+      "Change meeting",
+      "Change whole series, including dates changed separately and their guests"
+     ],
+     "title": "Action",
+     "type": "string"
+    },
+    "add_guests": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Addresses to invite to this meeting; they get an invitation.",
+     "title": "Add Guests"
+    },
+    "calendarId": {
+     "default": "",
+     "description": "The calendar's ID; leave empty for your primary calendar.",
+     "title": "Calendarid",
+     "type": "string"
+    },
+    "change_description": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "The new notes; leave out to keep them, an empty string to clear them.",
+     "title": "Change Description"
+    },
+    "change_end": {
+     "default": "",
+     "description": "The new end; leave empty to keep it. When change_start is given too, an empty end is not kept: it moves with the start, so pass the current end to keep it fixed. For a whole series: the first date's new end.",
+     "title": "Change End",
+     "type": "string"
+    },
+    "change_location": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "The new place; leave out to keep it, an empty string to clear it.",
+     "title": "Change Location"
+    },
+    "change_start": {
+     "default": "",
+     "description": "The new start; leave empty to keep it. Given without change_end, Google keeps the entry's length, so its end moves too. For a whole series: the first date's new start.",
+     "title": "Change Start",
+     "type": "string"
+    },
+    "change_title": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "The new title; leave out to keep it, an empty string to clear it.",
+     "title": "Change Title"
+    },
+    "current_guests": {
+     "description": "The guests' addresses exactly as you read them; an empty list if it had none.",
+     "items": {
+      "type": "string"
+     },
+     "title": "Current Guests",
+     "type": "array"
+    },
+    "current_start": {
+     "description": "The entry's start exactly as you read it: a date for an all-day entry, else a date and time.",
+     "title": "Current Start",
+     "type": "string"
+    },
+    "current_title": {
+     "description": "The entry's title exactly as you read it; empty if it had none.",
+     "title": "Current Title",
+     "type": "string"
+    },
+    "drop_guests": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Addresses to take off this meeting; they get a cancellation.",
+     "title": "Drop Guests"
+    },
+    "eventId": {
+     "description": "The entry's ID as list_events, search_events or get_event gave it; an occurrence of a series has its own ID.",
+     "title": "Eventid",
+     "type": "string"
+    },
+    "quiet": {
+     "default": false,
+     "description": "True to send no mail about this; the people on the entry still see the change in their calendars.",
+     "title": "Quiet",
+     "type": "boolean"
+    },
+    "with_addGoogleMeetUrl": {
+     "anyOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Optional. If true, creates or updates a Google Meet URL for the event. Ignored if Meet is disabled.",
+     "title": "With Addgooglemeeturl"
+    },
+    "with_addedAttachments": {
+     "anyOf": [
+      {
+       "items": {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Optional. File attachments to add to the event. Takes: a list of {\"fileUrl\": string (Required. URL link to the attachment.), \"title\": string (Optional. Attachment title.)}.",
+     "title": "With Addedattachments"
+    },
+    "with_allDay": {
+     "anyOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Optional. Changes the event to all-day. Set this to true when the user asks to move the event to one or more whole days, with `change_start` on the first day and `change_end` on the day after the last day. If set, `change_start`/`change_end` must also be provided. For `OUT_OF_OFFICE` and `FOCUS_TIME` events, leave this unset and use midnight-to-midnight times.",
+     "title": "With Allday"
+    },
+    "with_availability": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Optional. Whether the event blocks time on the calendar. Takes: \"AVAILABILITY_UNSPECIFIED\" | \"AVAILABILITY_BUSY\" | \"AVAILABILITY_FREE\".",
+     "title": "With Availability"
+    },
+    "with_colorId": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Optional. New color of the event. For a list of color IDs, refer to the documentation of the Event resource.",
+     "title": "With Colorid"
+    },
+    "with_googleMeetUrl": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Optional. Allows attaching an existing Google Meet URL or meeting ID to the event. Overrides the value of `with_addGoogleMeetUrl`.",
+     "title": "With Googlemeeturl"
+    },
+    "with_guestPermissions": {
+     "anyOf": [
+      {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Optional. Guest permission settings for this event. Takes: {\"guestsCanInviteOthers\": boolean (Optional. Whether guests can invite others.), \"guestsCanModify\": boolean (Optional. Whether guests can modify the event.), \"guestsCanSeeGuests\": boolean (Optional. Whether guests can see other guests.)}.",
+     "title": "With Guestpermissions"
+    },
+    "with_overrideReminders": {
+     "anyOf": [
+      {
+       "items": {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Optional. If set, replaces all existing reminders for the event. Takes: a list of {\"method\": string (Required. Delivery method. Possible values are: * `email` - Reminders are sent via email. * `popup` - Reminders are sent via a UI popup.), \"minutes\": integer (Required. Minutes in advance that the reminder is triggered.)}.",
+     "title": "With Overridereminders"
+    },
+    "with_removedAttachmentFileUrls": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Optional. File attachments to remove from the event.",
+     "title": "With Removedattachmentfileurls"
+    },
+    "with_timeZone": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Optional. The time zone the event should be updated to, as an IANA Time Zone Database name (for example, `America/Los_Angeles`). Only use this parameter if the user explicitly states a time zone, but always set it when they do, even if that time zone looks like the user's own. Otherwise leave it unset: the server resolves the user's time zone automatically.",
+     "title": "With Timezone"
+    },
+    "with_useDefaultReminders": {
+     "anyOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Optional. Whether to use the default reminders for the event. If true, the event will use default reminders (and clear override reminders). Cannot be set to true if `with_overrideReminders` are specified. If set to false and `with_overrideReminders` is empty or unset, all reminders are removed.",
+     "title": "With Usedefaultreminders"
+    },
+    "with_visibility": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Optional. New visibility of the event. Possible values are: - `default` - Uses the default visibility for events on the calendar. Default value. - `public` - Event details are visible to all readers of the calendar. - `private` - The event is private and only event attendees may view event details.",
+     "title": "With Visibility"
+    }
+   },
+   "required": [
+    "action",
+    "eventId",
+    "current_title",
+    "current_start",
+    "current_guests"
+   ],
+   "title": "change_meetingArguments",
+   "type": "object"
+  },
+  "erase_google_calendar": {
+   "additionalProperties": false,
+   "properties": {},
+   "title": "erase_google_calendarArguments",
+   "type": "object"
+  },
+  "erase_google_calendar_data": {
+   "additionalProperties": false,
+   "properties": {},
+   "title": "erase_google_calendar_dataArguments",
+   "type": "object"
+  },
+  "respond_to_event": {
+   "additionalProperties": false,
+   "properties": {
+    "calendarId": {
+     "default": "",
+     "description": "The calendar's ID; leave empty for your primary calendar.",
+     "title": "Calendarid",
+     "type": "string"
+    },
+    "current_organiser": {
+     "description": "The entry's `answer_to` address exactly as you read it; the answer goes to them.",
+     "title": "Current Organiser",
+     "type": "string"
+    },
+    "current_start": {
+     "description": "The entry's start exactly as you read it: a date for an all-day entry, else a date and time.",
+     "title": "Current Start",
+     "type": "string"
+    },
+    "current_title": {
+     "description": "The entry's title exactly as you read it; empty if it had none.",
+     "title": "Current Title",
+     "type": "string"
+    },
+    "eventId": {
+     "description": "The entry's ID as list_events, search_events or get_event gave it; an occurrence of a series has its own ID.",
+     "title": "Eventid",
+     "type": "string"
+    },
+    "note": {
+     "default": "",
+     "description": "A short note to the organiser with your answer; may be empty, which keeps the note of an earlier answer.",
+     "title": "Note",
+     "type": "string"
+    },
+    "quiet": {
+     "default": false,
+     "description": "True to send no mail about this; the people on the entry still see the change in their calendars.",
+     "title": "Quiet",
+     "type": "boolean"
+    },
+    "response": {
+     "description": "Your answer: accept, decline or maybe.",
+     "enum": [
+      "accept",
+      "decline",
+      "maybe"
+     ],
+     "title": "Response",
+     "type": "string"
+    },
+    "whole_series": {
+     "default": false,
+     "description": "True, with the series' own ID, to act on every date of a series; any current_ value is then the series' own, as get_event on that ID gives it. Leave false for one occurrence.",
+     "title": "Whole Series",
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "response",
+    "eventId",
+    "current_title",
+    "current_start",
+    "current_organiser"
+   ],
+   "title": "respond_to_eventArguments",
+   "type": "object"
+  },
+  "send_invitation": {
+   "additionalProperties": false,
+   "properties": {
+    "action": {
+     "const": "Send invitation",
+     "description": "Write exactly the value named in this tool's description; it is what the approval card leads with.",
+     "title": "Action",
+     "type": "string"
+    },
+    "calendarId": {
+     "default": "",
+     "description": "The calendar's ID; leave empty for your primary calendar.",
+     "title": "Calendarid",
+     "type": "string"
+    },
+    "description": {
+     "default": "",
+     "description": "Notes for the entry; may be empty.",
+     "title": "Description",
+     "type": "string"
+    },
+    "end": {
+     "description": "When it ends, written like the start. For a whole day, with with_allDay true: the day after the last day.",
+     "title": "End",
+     "type": "string"
+    },
+    "guests": {
+     "description": "The guests' addresses: for a new meeting those to invite, for an existing one the list exactly as you read it.",
+     "items": {
+      "type": "string"
+     },
+     "title": "Guests",
+     "type": "array"
+    },
+    "location": {
+     "default": "",
+     "description": "Where it takes place; may be empty.",
+     "title": "Location",
+     "type": "string"
+    },
+    "quiet": {
+     "default": false,
+     "description": "True to send no mail about this; the people on the entry still see the change in their calendars.",
+     "title": "Quiet",
+     "type": "boolean"
+    },
+    "repeat": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Optional. Recurrence rules as `RRULE`, `RDATE`, or `EXDATE` strings (per RFC 5545).",
+     "title": "Repeat"
+    },
+    "start": {
+     "description": "When it starts: a local date and time with no UTC offset unless the user named one (2026-12-21T10:00:00). For a whole day, also set with_allDay true and start on the first day.",
+     "title": "Start",
+     "type": "string"
+    },
+    "title": {
+     "description": "The title of the new entry.",
+     "title": "Title",
+     "type": "string"
+    },
+    "with_addGoogleMeetUrl": {
+     "anyOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Optional. Create and add a Google Meet URL. Default: `false`.",
+     "title": "With Addgooglemeeturl"
+    },
+    "with_allDay": {
+     "anyOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Optional. Whether the event spans the entire day. If true, start/end times are treated as midnight. Set this to true when the user asks for one or more whole days (for example, \"all day\" or \"block out the entire day on Monday\"), with `start` on the first day and `end` on the day after the last day. Do NOT limit a whole day to working hours. For `OUT_OF_OFFICE` and `FOCUS_TIME`, leave this unset and use midnight-to-midnight times.",
+     "title": "With Allday"
+    },
+    "with_attachments": {
+     "anyOf": [
+      {
+       "items": {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Optional. File attachments. Takes: a list of {\"fileUrl\": string (Required. URL link to the attachment.), \"title\": string (Optional. Attachment title.)}.",
+     "title": "With Attachments"
+    },
+    "with_availability": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Optional. Availability setting. Takes: \"AVAILABILITY_UNSPECIFIED\" | \"AVAILABILITY_BUSY\" | \"AVAILABILITY_FREE\".",
+     "title": "With Availability"
+    },
+    "with_colorId": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Optional. The color of the event. For a list of color IDs, refer to the documentation of the Event resource.",
+     "title": "With Colorid"
+    },
+    "with_googleMeetUrl": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Optional. Specific Google Meet URL or meeting ID. Overrides `with_addGoogleMeetUrl`.",
+     "title": "With Googlemeeturl"
+    },
+    "with_guestPermissions": {
+     "anyOf": [
+      {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Optional. Guest permissions. Takes: {\"guestsCanInviteOthers\": boolean (Optional. Whether guests can invite others.), \"guestsCanModify\": boolean (Optional. Whether guests can modify the event.), \"guestsCanSeeGuests\": boolean (Optional. Whether guests can see other guests.)}.",
+     "title": "With Guestpermissions"
+    },
+    "with_overrideReminders": {
+     "anyOf": [
+      {
+       "items": {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Optional. Reminders override calendar defaults. Takes: a list of {\"method\": string (Required. Delivery method. Possible values are: * `email` - Reminders are sent via email. * `popup` - Reminders are sent via a UI popup.), \"minutes\": integer (Required. Minutes in advance that the reminder is triggered.)}.",
+     "title": "With Overridereminders"
+    },
+    "with_timeZone": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Optional. The time zone the event should be created in, as an IANA Time Zone Database name (for example, `America/Los_Angeles`). Only use this parameter if the user explicitly states a time zone, but always set it when they do, even if that time zone looks like the user's own. Otherwise leave it unset: the server resolves the user's time zone automatically.",
+     "title": "With Timezone"
+    },
+    "with_useDefaultReminders": {
+     "anyOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Optional. Whether to use the default reminders for the event. If true, the event will use default reminders. Cannot be set to true if `with_overrideReminders` are specified. If set to false and `with_overrideReminders` is empty or unset, the event will have no reminders. Defaults to `false` if `with_overrideReminders` is set, otherwise defaults to `true`.",
+     "title": "With Usedefaultreminders"
+    },
+    "with_visibility": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Optional. Visibility of the event. Possible values are: - `default` - Uses the default visibility for events on the calendar. Default value. - `public` - The event is public and event details are visible to all readers of the calendar. - `private` - Only event attendees may view event details.",
+     "title": "With Visibility"
+    }
+   },
+   "required": [
+    "action",
+    "title",
+    "start",
+    "end",
+    "guests"
+   ],
+   "title": "send_invitationArguments",
+   "type": "object"
+  }
+ }
+}

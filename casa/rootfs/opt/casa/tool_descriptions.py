@@ -1,15 +1,18 @@
 """The real descriptions of protected plugin tools, listed ahead of time.
 
 An approval card is written by a model that is better for knowing what the tool
-says about itself: its MCP description and input schema. Those come from the
-plugin's own server, which is never started on the approval path. Instead, when a
-role's plugins are resolved, :func:`schedule_fill` lists each protected-tool plugin's
-tools in the background and keeps the protected ones here, under the artifact id
-they were listed from, so a replacement artifact never reads another's entry.
+says about itself: its MCP description and input schema, and the schema is also what
+a protected call's argument names are checked against. Those come from the plugin's
+own server, listed ahead of time: when a role's plugins are resolved,
+:func:`schedule_fill` lists each protected-tool plugin's tools in the background and
+keeps the protected ones here, under the artifact id they were listed from, so a
+replacement artifact never reads another's entry.
 
 The cache is a small in-memory dict. A miss is normal (not listed yet, a server that
-would not list, a plugin with several servers) and the card simply goes without.
-Nothing here ever raises into its caller.
+would not list, a plugin with several servers). On a miss the approval path may wait
+a little for the listing (:func:`described`): one already in flight, or one that is
+due again after a failure. It never starts anything a session build would not, and
+never calls a tool. Nothing here ever raises into its caller.
 """
 
 from __future__ import annotations
@@ -25,6 +28,9 @@ logger = logging.getLogger(__name__)
 # given up on after MAX_ATTEMPTS failures in one process.
 RETRY_AFTER_S = 300.0
 MAX_ATTEMPTS = 3
+# How long a protected call waits for its tool's listing before its card goes
+# without a checked schema.
+WAIT_S = 10.0
 
 _loop: "asyncio.AbstractEventLoop | None" = None
 _cache: dict[tuple[str, str], dict] = {}
@@ -32,6 +38,8 @@ _listed: set[str] = set()          # artifact ids listed, being listed, or given
 _attempts: dict[str, int] = {}     # artifact id -> failed listings so far
 _failed_at: dict[str, float] = {}  # artifact id -> monotonic time of its last failure
 _tasks: set["asyncio.Task"] = set()  # strong references while a fill is in flight
+_inflight: dict[str, "asyncio.Task"] = {}  # artifact id -> its listing in flight
+_plugins: dict[str, object] = {}     # artifact id -> its resolved plugin, for a due retry
 
 
 def bind_loop(loop: asyncio.AbstractEventLoop) -> None:
@@ -64,36 +72,78 @@ def schedule_fill(resolution) -> None:
 
 
 def _start(resolution) -> None:
-    """On the loop: one task per resolved plugin that declares protected tools and has
-    one stdio server to ask."""
+    """On the loop: one listing per resolved plugin that declares protected tools and
+    has one stdio server to ask."""
     try:
-        from plugin_continuations import sweep_server
-        from plugin_store import StoreError, manifest_protected_tools
         for rp in getattr(resolution, "plugins", None) or []:
-            aid = rp.artifact_id
-            if aid in _listed:
-                continue
-            failed = _failed_at.get(aid)
-            if failed is not None and time.monotonic() - failed < RETRY_AFTER_S:
-                continue
-            try:
-                names = [e["name"] for e in manifest_protected_tools(rp.manifest)]
-            except StoreError:
-                continue
-            if not names:
-                continue
-            server = sweep_server(rp)
-            if server is None:
-                _listed.add(aid)          # settled: not re-read, not logged again
-                logger.info("tool descriptions: %s (artifact_id=%s) not listed: it has no "
-                            "single stdio server", rp.name, aid)
-                continue
-            _listed.add(aid)
-            task = asyncio.get_running_loop().create_task(_fill(rp, server, names))
-            _tasks.add(task)
-            task.add_done_callback(_tasks.discard)
+            _start_one(rp)
     except Exception:  # noqa: BLE001 — never into the caller's loop callback
         logger.info("tool descriptions: scheduling failed", exc_info=True)
+
+
+def _start_one(rp) -> "asyncio.Task | None":
+    """Start *rp*'s listing on the running loop when it is due: not listed, not
+    being listed, not given up on, and past the cooldown of its last failure."""
+    from plugin_continuations import sweep_server
+    from plugin_store import StoreError, manifest_protected_tools
+    aid = rp.artifact_id
+    if aid in _listed:
+        return None
+    failed = _failed_at.get(aid)
+    if failed is not None and time.monotonic() - failed < RETRY_AFTER_S:
+        return None
+    try:
+        names = [e["name"] for e in manifest_protected_tools(rp.manifest)]
+    except StoreError:
+        return None
+    if not names:
+        return None
+    server = sweep_server(rp)
+    if server is None:
+        _listed.add(aid)          # settled: not re-read, not logged again
+        logger.info("tool descriptions: %s (artifact_id=%s) not listed: it has no "
+                    "single stdio server", rp.name, aid)
+        return None
+    _listed.add(aid)
+    _plugins[aid] = rp
+    task = asyncio.get_running_loop().create_task(_fill(rp, server, names))
+    _tasks.add(task)
+    _inflight[aid] = task
+
+    def _done(t: "asyncio.Task") -> None:
+        _tasks.discard(t)
+        if _inflight.get(aid) is t:
+            del _inflight[aid]
+
+    task.add_done_callback(_done)
+    return task
+
+
+async def described(artifact_id: str, tool: str, *,
+                    wait_s: "float | None" = None) -> "dict | None":
+    """:func:`get`, but on a miss wait up to *wait_s* (default ``WAIT_S``) for this
+    artifact's listing in flight, or start one that is due (the same cooldown and
+    attempt cap as :func:`schedule_fill`). The listing is shielded: a caller that
+    stops waiting leaves it running, so the next call finds it cached. Never raises
+    (cancellation of the caller excepted)."""
+    entry = get(artifact_id, tool)
+    if entry is not None or _loop is None:
+        return entry
+    try:
+        if asyncio.get_running_loop() is not _loop:
+            return None
+        task = _inflight.get(artifact_id)
+        if task is None and artifact_id in _plugins:
+            task = _start_one(_plugins[artifact_id])
+        if task is None:
+            return None
+        await asyncio.wait_for(asyncio.shield(task),
+                               WAIT_S if wait_s is None else wait_s)
+    except asyncio.CancelledError:
+        raise
+    except Exception:  # noqa: BLE001 — a listing that is late or failed is a miss
+        pass
+    return get(artifact_id, tool)
 
 
 async def _fill(rp, server: dict, names: list[str]) -> None:
@@ -127,3 +177,5 @@ def _reset_for_tests() -> None:
     _attempts.clear()
     _failed_at.clear()
     _tasks.clear()
+    _inflight.clear()
+    _plugins.clear()

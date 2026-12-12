@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+import authz_grants
+
 from authz_grants import (
     DEFAULT_GRANT_TTL_S,
     GRANTS,
@@ -22,6 +24,7 @@ from authz_grants import (
     GrantStore,
     _CHALLENGE_MAX_CHARS,
     _challenge_retired_text,
+    _undeclared_args,
     canonical_args_hash,
     canonical_args_json,
     render_challenge_message,
@@ -969,6 +972,8 @@ class TestChallengeAtomicRegistration:
         assert len(replies) == 1
         card = approval_card.card_from_reply(_CARD_REPLY, who="Alex")
         text, entities = approval_card.render_card(card)
+        # Nothing was listed for the tool: Casa's unchecked line closes the card.
+        text += "\n⚠️ " + authz_grants.UNCHECKED_NOTE
         assert len(channel.posts) == 1
         assert channel.posts[0][2] == text
         assert text.startswith("🔐 Allow Alex to reset invoice INV-1?")
@@ -980,8 +985,8 @@ class TestChallengeAtomicRegistration:
         self, monkeypatch,
     ):
         """No model card (the call fails) ⇒ Casa's own card, titled with the
-        display name and the plugin, one line per argument; never the tool id
-        or the canonical JSON."""
+        display name, the declared tool and the plugin, one line per argument;
+        never the full tool id or the canonical JSON."""
         broker, coord, channel = _fresh_env(monkeypatch)
         canonical = '{"amount":10,"id":"INV-1"}'
         key, handle = _create(
@@ -994,9 +999,10 @@ class TestChallengeAtomicRegistration:
         assert len(channel.posts) == 1
         text = channel.posts[0][2]
         assert text == (
-            "🔐 Allow Alex to use lantern-invoice?\n\n"
+            "🔐 Allow Alex to use invoice_reset (lantern-invoice)?\n\n"
             "Amount: 10\n"
-            "Id: INV-1"
+            "Id: INV-1\n"
+            "⚠️ " + authz_grants.UNCHECKED_NOTE
         )
         assert channel.posts[0][3] == ("Approve", "Deny")
         assert "mcp__" not in text and canonical not in text
@@ -1021,8 +1027,9 @@ class TestChallengeAtomicRegistration:
             summary="Revokes Gmail's access at Google and deletes the stored sign-in.")
         assert await handle.settled_post() == "posted"
         assert channel.posts[-1][2] == (
-            "🔐 Allow Ellen to use gmail?\n\n"
-            "Revokes Gmail's access at Google and deletes the stored sign-in.")
+            "🔐 Allow Ellen to use erase_gmail (gmail)?\n\n"
+            "Revokes Gmail's access at Google and deletes the stored sign-in.\n\n"
+            "⚠️ " + authz_grants.UNCHECKED_NOTE)
 
         broker, coord, channel = _fresh_env(monkeypatch)
         key = _key(tool_name="mcp__plugin_bank_bank__delete_all_data")
@@ -1034,7 +1041,8 @@ class TestChallengeAtomicRegistration:
             canonical_json="{}", display_name="Alex", plugin="bank")
         assert await handle.settled_post() == "posted"
         text = channel.posts[-1][2]
-        assert text == "🔐 Allow Alex to use bank?\n\nErase the entire local ledger."
+        assert text == ("🔐 Allow Alex to use delete_all_data (bank)?\n\n"
+                        "Erase the entire local ledger.")
         assert "{}" not in text
 
     async def test_cached_description_reaches_the_model(self, monkeypatch):
@@ -1158,6 +1166,174 @@ class TestChallengeAtomicRegistration:
         assert handle.refused == "args_too_large"
         assert channel.posts == []
         assert key not in coord._entries
+
+
+    async def test_two_tools_with_the_same_arguments_get_different_fallback_cards(self):
+        """#1788: Gmail's one-time read and its 90-day grant take the same
+        arguments. Casa's own card names the declared tool in its title and
+        carries each tool's own description, so the two never read alike."""
+        import approval_card
+
+        args = {"tool": "get_message", "arguments": {"messageId": "18c0abc"}}
+        canonical = canonical_args_json(args)
+        summaries = {
+            "allow_reading": "Let the assistant read an email from an outside sender ({tool})",
+            "allow_reading_always": (
+                "Let the assistant read mail from outside senders with {tool} for "
+                "about 90 days (Google keeps this permission; it is not shown in Casa)"),
+        }
+        texts = {}
+        for tool, summary in summaries.items():
+            full = f"mcp__plugin_gmail_gmail__{tool}"
+            req = ChallengeCoordinator._tool_card_request(
+                _key(tool_name=full), tool_name=full, canonical_json=canonical,
+                enforcement_role="assistant", summary=summary, display_name="Ellen",
+                plugin="gmail", declared_tool=tool)
+            texts[tool] = approval_card.render_card(req.fallback)[0]
+        assert texts["allow_reading"] != texts["allow_reading_always"]
+        for tool, text in texts.items():
+            assert text.split("\n")[0] == f"🔐 Allow Ellen to use {tool} (gmail)?"
+        assert "90 days" in texts["allow_reading_always"]
+        assert "90 days" not in texts["allow_reading"]
+
+    async def test_a_tool_on_two_servers_of_one_plugin_is_named_with_its_server(self):
+        """A protected name the plugin serves from two of its servers is two
+        tools: each card names the server it runs on, Casa's own card and the
+        facts the model writes from alike."""
+        import approval_card
+
+        canonical = canonical_args_json({"id": "post-1"})
+        texts, facts = [], []
+        for server in ("draft", "live"):
+            full = f"mcp__plugin_p_{server}__publish"
+            req = ChallengeCoordinator._tool_card_request(
+                _key(tool_name=full), tool_name=full, canonical_json=canonical,
+                enforcement_role="assistant", summary=None, display_name="Ellen",
+                plugin="p", declared_tool="publish", server=server)
+            texts.append(approval_card.render_card(req.fallback)[0].split("\n")[0])
+            facts.append(req.facts)
+        assert texts == ["🔐 Allow Ellen to use publish (p, draft server)?",
+                         "🔐 Allow Ellen to use publish (p, live server)?"]
+        assert [f["server"] for f in facts] == ["draft", "live"]
+
+    async def test_a_tool_whose_name_is_not_one_to_one_is_named_by_its_runtime_id(self):
+        """When the declared spelling does not map one to one to the runtime
+        id, the card names the call by that id, and shows neither the
+        plugin's summary nor a description or schema listed under the
+        declared spelling: they may belong to another tool."""
+        import approval_card
+        import tool_descriptions
+
+        full = "mcp__plugin_p_live__invoice_reset"
+        key = _key(tool_name=full)
+        tool_descriptions._cache[(key.artifact_id, "invoice.reset")] = {
+            "description": "Reset the draft invoice.",
+            "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}}}
+        req = ChallengeCoordinator._tool_card_request(
+            key, tool_name=full, canonical_json='{"id":"INV-1"}',
+            enforcement_role="assistant", summary="Reset {id}", display_name="Ellen",
+            plugin="p", declared_tool="invoice.reset", exact=False)
+        text = approval_card.render_card(req.fallback)[0]
+        assert text.split("\n")[0] == f"🔐 Allow Ellen to use {full}?"
+        assert "Reset" not in text and req.note == authz_grants.UNCHECKED_NOTE
+        assert req.facts["tool"] == full
+        assert req.facts["tool_description"] is None and req.facts["input_schema"] is None
+        assert req.facts["what_the_plugin_says_it_does"] is None
+
+    async def test_a_reference_casa_does_not_follow_leaves_the_card_unchecked(self):
+        import tool_descriptions
+
+        for schema in (_EMPTY_TOKEN_REF, _NESTED_ID_REF):
+            key = _key(tool_name="mcp__plugin_p_s__store_row")
+            tool_descriptions._cache[(key.artifact_id, "store_row")] = {
+                "description": None, "inputSchema": schema}
+            req = ChallengeCoordinator._tool_card_request(
+                key, tool_name="mcp__plugin_p_s__store_row",
+                canonical_json='{"row":{"count":1}}', enforcement_role="assistant",
+                summary=None, display_name="Ellen", plugin="p", declared_tool="store_row")
+            assert req.note == authz_grants.UNCHECKED_NOTE
+
+    async def test_the_fallback_follows_the_listed_schema_order(self, monkeypatch):
+        """#1790: Casa's own card lists the top-level arguments in the order
+        the tool's listed input schema declares them, not alphabetically."""
+        import tool_descriptions
+
+        broker, coord, channel = _fresh_env(monkeypatch)
+        tool = "mcp__plugin_gmail_gmail__send_message"
+        key = _key(tool_name=tool)
+        tool_descriptions._cache[(key.artifact_id, "send_message")] = {
+            "description": None,
+            "inputSchema": {"type": "object", "properties": {
+                "to": {"type": "string"}, "subject": {"type": "string"},
+                "body": {"type": "string"}}}}
+        _key_, handle = _create(
+            coord, channel, key, tool_name=tool,
+            canonical_json=canonical_args_json({"body": "b", "subject": "s", "to": "t"}),
+            display_name="Ellen", plugin="gmail")
+        assert await handle.settled_post() == "posted"
+        text = channel.posts[0][2]
+        assert text.split("\n")[2:] == ["To: t", "Subject: s", "Body: b"]
+
+    async def test_display_order_never_changes_the_binding(self, monkeypatch):
+        """The declared order is display only: the same call, with and without
+        a listed schema, registers the same grant key and the same canonical
+        arguments, and the size measure renders the same canonical JSON."""
+        import authz_grants
+        import tool_descriptions
+
+        rendered: list = []
+        real = authz_grants.render_challenge_message
+
+        def spy(**kw):
+            rendered.append(kw["canonical_json"])
+            return real(**kw)
+
+        monkeypatch.setattr(authz_grants, "render_challenge_message", spy)
+        tool = "mcp__plugin_gmail_gmail__send_message"
+        canonical = canonical_args_json({"body": "b", "subject": "s", "to": "t"})
+        seen = []
+        for cached in (False, True):
+            tool_descriptions._reset_for_tests()
+            broker, coord, channel = _fresh_env(monkeypatch)
+            key = _key(tool_name=tool, args_hash=canonical_args_hash(json.loads(canonical)))
+            if cached:
+                tool_descriptions._cache[(key.artifact_id, "send_message")] = {
+                    "description": None,
+                    "inputSchema": {"type": "object", "properties": {
+                        "to": {"type": "string"}, "subject": {"type": "string"},
+                        "body": {"type": "string"}}}}
+            _key_, handle = _create(coord, channel, key, tool_name=tool,
+                                    canonical_json=canonical, plugin="gmail")
+            meta = coord._entries[key].req.meta
+            seen.append((meta["grant_key"], meta["canonical_args_json"]))
+            assert await handle.settled_post() == "posted"
+        assert seen[0] == seen[1]
+        assert seen[0][0].args_hash == canonical_args_hash(json.loads(canonical))
+        assert rendered == [canonical, canonical]
+
+
+    async def test_a_card_for_unchecked_arguments_says_so(self):
+        """#1791: Casa adds its own line to the card whenever the call's
+        details could not be checked against the tool's listed schema."""
+        import authz_grants
+        import tool_descriptions
+
+        def request(canonical):
+            return ChallengeCoordinator._tool_card_request(
+                _key(tool_name="mcp__plugin_p_s__invoice_reset"),
+                tool_name="mcp__plugin_p_s__invoice_reset", canonical_json=canonical,
+                enforcement_role="finance", summary=None, display_name="Alex",
+                plugin="p", declared_tool="invoice_reset")
+
+        assert request('{"amount":10,"id":"INV-1"}').note == authz_grants.UNCHECKED_NOTE
+        # With no schema, a call without arguments is not checked either.
+        assert request("{}").note == authz_grants.UNCHECKED_NOTE
+        tool_descriptions._cache[("artifact-abc", "invoice_reset")] = {
+            "description": None,
+            "inputSchema": {"type": "object", "properties": {
+                "id": {"type": "string"}, "amount": {"type": "integer"}}}}
+        assert request('{"amount":10,"id":"INV-1"}').note == ""
+        assert request("{}").note == ""
 
 
 class TestSettledPostClassification:
@@ -2046,3 +2222,286 @@ def test_resident_doctrine_scopes_a_denial_to_one_call(resident):
         selected = select_markdown_sections(
             doctrine, ("Core doctrine", surface), exclude=surfaces)
         assert _DENIAL_SCOPE_RULE in re.sub(r"\s+", " ", selected), surface
+
+
+# ---------------------------------------------------------------------------
+# #1791: the names a protected call carries, checked against the listed schema
+# ---------------------------------------------------------------------------
+
+# Input schemas exactly as FastMCP (mcp 1.28.1) lists them for the tools of a
+# probe server: send(payload: Payload), a plain and a discriminated Mail | File
+# union, retitle(change_title: str | None) and shapes(opt: Item | None,
+# many: list[Item], by_key: dict[str, Item], free: dict); and, under "gmail"
+# and "google_calendar", the protected tools of those two plugins as their
+# servers list them.
+_FASTMCP = json.loads(
+    (Path(__file__).parent / "fixtures" / "fastmcp_schemas.json").read_text())
+
+# Gmail's create_filter, shaped as its server lists it (descriptions dropped).
+_CREATE_FILTER = {
+    "$defs": {
+        "FilterAction": {"additionalProperties": False, "type": "object", "properties": {
+            "addLabelIds": {"items": {"type": "string"}, "type": "array"},
+            "removeLabelIds": {"items": {"type": "string"}, "type": "array"}}},
+        "FilterCriteria": {"additionalProperties": False, "type": "object", "properties": {
+            "from": {"type": "string"}, "to": {"type": "string"},
+            "subject": {"type": "string"}, "query": {"type": "string"},
+            "containWords": {"items": {"type": "string"}, "type": "array"},
+            "doesNotContainWords": {"items": {"type": "string"}, "type": "array"},
+            "hasAttachment": {"type": "boolean"}, "size": {"type": "integer"},
+            "sizeComparison": {"enum": ["SMALLER", "LARGER"], "type": "string"}}}},
+    "properties": {
+        "criteria": {"$ref": "#/$defs/FilterCriteria", "description": "Required."},
+        "action": {"$ref": "#/$defs/FilterAction", "description": "Required."},
+        "apply_to_existing": {"default": False, "type": "boolean"},
+        "label_name": {"default": "", "type": "string"}},
+    "required": ["criteria", "action"], "type": "object"}
+
+
+def _obj(**props):
+    return {"type": "object", "properties": props}
+
+
+_STR, _INT = {"type": "string"}, {"type": "integer"}
+_OPT_STR = {"anyOf": [_STR, {"type": "null"}], "default": None}
+
+
+def _defs(defs, **props):
+    return {"$defs": defs, "type": "object", "properties": props}
+
+
+_NUM, _NULL = {"type": "number"}, {"type": "null"}
+
+
+# Two valid local references a validator resolves elsewhere than a naive
+# walk: an empty pointer token, and a path that crosses a nested resource.
+_EMPTY_TOKEN_REF = {
+    "$defs": {"": {"$defs": {"Row": {"type": "object", "patternProperties": {"^c": _INT}}}},
+              "$defs": {"Row": _obj(count=_INT)}},
+    "type": "object", "properties": {"row": {"$ref": "#/$defs//$defs/Row"}}}
+_NESTED_ID_REF = {
+    "$defs": {"Bundle": {"$id": "https://example.com/bundle",
+                         "$defs": {"Entry": {"$ref": "#/$defs/Row"},
+                                   "Row": {"type": "object",
+                                           "patternProperties": {"^c": _INT}}}},
+              "Row": _obj(count=_INT)},
+    "type": "object", "properties": {"row": {"$ref": "#/$defs/Bundle/$defs/Entry"}}}
+
+
+def _sample(root, node, full):
+    """Arguments a model could send for *node*: every declared name when
+    *full*, else only the required ones."""
+    while "$ref" in node:
+        node = root["$defs"][node["$ref"].rsplit("/", 1)[1]]
+    for comb in ("anyOf", "oneOf", "allOf"):
+        if comb in node:
+            branch = next(b for b in node[comb] if b.get("type") != "null")
+            return _sample(root, branch, full)
+    if "enum" in node:
+        return node["enum"][0]
+    kind = node.get("type")
+    if kind == "object":
+        props = node.get("properties", {})
+        return {k: _sample(root, props[k], full)
+                for k in (props if full else node.get("required", []))}
+    if kind == "array":
+        return [_sample(root, node.get("items", _STR), full)]
+    return {"integer": 1, "number": 1.5, "boolean": True}.get(kind, "x")
+
+
+def _deep_schema():
+    return {"$defs": {"N": {"type": "object", "properties": {
+        "n": {"$ref": "#/$defs/N"}, "leaf": _STR}}}, "$ref": "#/$defs/N"}
+
+
+def _nested(levels):
+    value: dict = {"leaf": "x"}
+    for _ in range(levels):
+        value = {"n": value}
+    return value
+
+
+class TestUndeclaredArgs:
+    """``_undeclared_args`` is a positive rule: ``[]`` (checked) only where
+    every part of the call is modelled and declared, the undeclared paths
+    (refused) where a modelled level carries a name the schema does not
+    declare, and ``None`` (not checked) for anything else."""
+
+    @pytest.mark.parametrize("args, schema", [
+        ({"a": 1}, None),
+        ({"a": 1}, "not a schema"),
+        ({"a": 1}, {}),
+        ({"a": 1}, {"type": "object", "properties": ["a"]}),
+        ({"a": 1}, _obj(a={})),
+        ({"a": 1}, _obj(a={"enum": [1]})),
+        ({"a": 1}, _obj(a={"type": ["integer", "null"]})),
+        ({"payload": '{"recipient":"alice","attachments":["invoice.pdf"]}'},
+         _FASTMCP["send"]),
+        ({"t": "null"}, _obj(t=_OPT_STR)),
+        ({"t": "[1]"}, _obj(t=_OPT_STR)),
+        ({"t": "{}"}, _obj(t=_OPT_STR)),
+        ({"change_title": "null"}, _FASTMCP["retitle"]),
+        ({"payload": {"channel": "mail", "recipient": "alice"}}, _FASTMCP["plain_union"]),
+        ({"payload": {"channel": "mail", "recipient": "alice"}}, _FASTMCP["disc_union"]),
+        ({"a": 1}, _obj(a={"allOf": [_INT, _INT]})),
+        ({"a": {"x": 1}}, _obj(a={"type": "object", "patternProperties": {"^x": _INT}})),
+        ({"a": [1]}, _obj(a={"type": "array", "prefixItems": [_INT]})),
+        ({"a": 1}, _obj(a={"type": "integer", "if": _INT, "then": _INT})),
+        ({"a": {"x": 1}}, _obj(a={"type": "object", "properties": {"x": _INT},
+                                  "unevaluatedProperties": False})),
+        ({"a": {"x": 1}}, _obj(a={"type": "object"})),
+        ({"a": [1]}, _obj(a={"type": "array"})),
+        ({"a": 1}, _obj(a={"$ref": "https://example.com/schema#/a"})),
+        ({"a": 1}, {"$defs": {"A": {"$ref": "#/$defs/B"}, "B": {"$ref": "#/$defs/A"}},
+                    "type": "object", "properties": {"a": {"$ref": "#/$defs/A"}}}),
+        ({"a": 1}, _obj(a={"$ref": "#/$defs/missing"})),
+        (_nested(21), _deep_schema()),
+        ({"a": list(range(10_001))}, _obj(a={"type": "array", "items": _INT})),
+    ])
+    def test_not_checked(self, args, schema):
+        assert _undeclared_args(args, schema) is None
+
+    @pytest.mark.parametrize("args, schema", [
+        ({}, None),                                                    # no schema
+        ({}, "not a schema"),
+        ({"a": 1.5}, _obj(a=_INT)),                                    # number is not integer
+        ({"a": True}, _obj(a=_INT)),                                   # boolean is not integer
+        ({"a": 1}, _defs({"A": _INT}, a={"$ref": "x/$defs/A"})),       # not a local pointer
+        ({"a": 1}, _defs({"A": _INT}, a={"$ref": "#/$defs/A",          # $ref with
+                                         "if": _INT, "then": _INT})),  # unmodelled siblings
+        ({"a": [1]}, _obj(a={"type": "array", "items": _INT, "prefixItems": [_INT]})),
+        ({"a": []}, _obj(a={"type": "array", "items": [_INT]})),
+        ({"a": 1, "b": 2}, dict(_obj(a=_INT), additionalProperties="no")),
+        ({"a": 3}, _obj(a={"anyOf": [_INT, _NULL], "not": _STR})),
+        ({"a": 3}, _obj(a={"anyOf": [_INT, True]})),
+        ({"a": {"x": 1}, "b": None}, _obj(a={"type": "object"}, b=_OPT_STR)),
+        ({"a": None}, _obj(a={"anyOf": [_INT, _STR]})),
+        ({"a": None}, _obj(a={"anyOf": [_INT, {"type": "null", "not": _INT}]})),
+        ({"a": 3}, _obj(a={"anyOf": [_INT, {"type": "string", "not": _INT}]})),
+        ({"a": True}, _obj(a={"anyOf": [_INT, _STR]})),
+        ({"a": 3}, _obj(a={"anyOf": _INT})),                           # not a list
+        ({"a": 3}, _obj(a={"anyOf": 3})),
+        ({"a": 3}, _obj(a={"anyOf": [_INT, {"type": "object"}]})),     # integer or object
+        ({"a": 3}, _obj(a={"anyOf": [_INT, _obj(x=_INT)]})),
+        # a $ref under a nested $id resolves against that resource, not the root
+        ({"a": {"count": 1}}, _defs(
+            {"Row": _obj(count=_INT)},
+            a={"$id": "https://example.com/inner", "$ref": "#/$defs/Row",
+               "$defs": {"Row": {"type": "object", "patternProperties": {"^c": _INT}}}})),
+        ({"a": {"count": 1}}, _defs(
+            {"Inner": {"$id": "https://example.com/inner", "$ref": "#/$defs/Row",
+                       "$defs": {"Row": {"type": "object",
+                                         "patternProperties": {"^c": _INT}}}},
+             "Row": _obj(count=_INT)},
+            a={"$ref": "#/$defs/Inner"})),
+        # only "#/$defs/<one plain name>" is followed
+        ({"a": 1}, _defs({"a/b": _INT}, a={"$ref": "#/$defs/a~1b"})),
+        ({"a": 1}, _defs({"a~b": _INT}, a={"$ref": "#/$defs/a~0b"})),
+        ({"a": 1}, _defs({"a/b": _INT}, a={"$ref": "#/$defs/a/b"})),
+        ({"a": 1}, _defs({"a~1b": _INT}, a={"$ref": "#/$defs/a~1b"})),
+        ({"a": 1}, _defs({"": _INT}, a={"$ref": "#/$defs/"})),
+        ({"a": 1}, _defs({"A": _INT}, a={"$ref": "#/$defz/A"})),
+        ({"a": 1}, _defs({"A": _INT, "B": {"anyOf": [{"$id": "https://example.com/b"}]}},
+                         a={"$ref": "#/$defs/A"})),
+        ({"a": 1}, {"definitions": {"A": _INT}, "type": "object",
+                    "properties": {"a": {"$ref": "#/definitions/A"}}}),
+        ({"a": 1}, _defs({"A": _obj(b=_INT)}, a={"$ref": "#/$defs/A/properties/b"})),
+        ({"row": {"count": 1}}, _EMPTY_TOKEN_REF),
+        ({"row": {"count": 1}}, _NESTED_ID_REF),
+        # a percent-encoded fragment names "field name", not "field%20name"
+        ({"a": {"count": 1}}, _defs(
+            {"field name": {"type": "object", "patternProperties": {"^c": _INT}},
+             "field%20name": _obj(count=_INT)},
+            a={"$ref": "#/$defs/field%20name"})),
+    ])
+    def test_not_checked_at_the_edges_of_what_is_modelled(self, args, schema):
+        assert _undeclared_args(args, schema) is None
+
+    @pytest.mark.parametrize("args, schema", [
+        ({}, {"type": "object", "properties": {}, "required": []}),
+        ({"opt": {"name": "x"}}, _FASTMCP["shapes"]),
+        ({"opt": None}, _FASTMCP["shapes"]),
+        ({"many": [{"name": "y"}], "by_key": {"k": {"name": "n"}}}, _FASTMCP["shapes"]),
+        ({"free": {"anything": {"deep": [1]}}}, _FASTMCP["shapes"]),
+        ({"payload": {"recipient": "a", "attachment_paths": ["invoice.pdf"]}},
+         _FASTMCP["send"]),
+        ({"a": 3}, _obj(a={"anyOf": [_INT, _STR]})),
+        ({"a": "x"}, _obj(a={"anyOf": [_INT, _STR]})),
+        ({"t": "3"}, _obj(t=_OPT_STR)),
+        ({"t": None}, _obj(t=_OPT_STR)),
+        ({"change_title": "Board review"}, _FASTMCP["retitle"]),
+        ({"change_title": None}, _FASTMCP["retitle"]),
+        ({"t": "null"}, _obj(t=_STR)),
+        (_nested(5), _deep_schema()),
+        ({"a": list(range(100))}, _obj(a={"type": "array", "items": _INT})),
+    ])
+    def test_checked(self, args, schema):
+        assert _undeclared_args(args, schema) == []
+
+    @pytest.mark.parametrize("args, schema", [
+        ({"a": 3}, _obj(a=_NUM)),                                      # an integer is a number
+        ({"a": 1.5}, _obj(a=_NUM)),
+        ({"a": 3}, _obj(a={"oneOf": [_INT, _NULL]})),
+        ({"a": 3}, _obj(a={"allOf": [_INT]})),
+        ({"a": 3}, _obj(a={"anyOf": [_NUM, _STR]})),
+        ({}, {"type": "object"}),
+        ({"a": 1}, dict(_defs({"A": _INT}, a={"$ref": "#/$defs/A"}),
+                        **{"$id": "https://example.com/root"})),  # a root $id
+    ])
+    def test_checked_at_the_edges_of_what_is_modelled(self, args, schema):
+        assert _undeclared_args(args, schema) == []
+
+    def test_the_refusal_escapes_and_bounds_what_it_names(self):
+        long = "x" * 70
+        paths = sorted(["bad\nname", long] + [f"u{i:02d}" for i in range(9)])
+        declared = {f"d{i:02d}": _INT for i in range(41)}
+        text = authz_grants._deny_undeclared("send", paths, _obj(**declared))
+        shown = text.split(" does not take ", 1)[1].split(", so it would", 1)[0]
+        assert shown.split(", ") == [
+            "bad\\u000aname", "u00", "u01", "u02", "u03", "u04", "u05", "u06", "u07",
+            "u08", "…"]
+        assert "\n" not in text
+        listed = text.split("arguments are: ", 1)[1].split(". Call it", 1)[0]
+        assert listed.split(", ") == [f"d{i:02d}" for i in range(40)] + ["…"]
+        lone = authz_grants._deny_undeclared("send", [long], _obj())
+        assert ("x" * 63 + "…, so it would") in lone and ("x" * 64) not in lone
+
+    @pytest.mark.parametrize("plugin, tool", [
+        (plugin, tool) for plugin in ("gmail", "google_calendar")
+        for tool in _FASTMCP[plugin]])
+    def test_the_real_plugins_schemas_are_checked(self, plugin, tool):
+        schema = _FASTMCP[plugin][tool]
+        for full in (False, True):
+            assert _undeclared_args(_sample(schema, schema, full), schema) == [], full
+
+    def test_a_single_all_of_branch_is_walked(self):
+        schema = _defs({"X": _obj(x=_INT)}, a={"allOf": [{"$ref": "#/$defs/X"}]})
+        assert _undeclared_args({"a": {"x": 1, "y": 2}}, schema) == ["a › y"]
+
+    def test_the_names_a_tool_would_never_receive_are_listed_sorted(self):
+        call = {"opt": {"name": "x", "nmae": 1},
+                "many": [{"name": "y"}, {"name": "z", "extra": 2}],
+                "by_key": {"k": {"name": "n", "bad": 3}},
+                "free": {"anything": {"deep": 1}}}
+        assert _undeclared_args(call, _FASTMCP["shapes"]) == [
+            "by_key › k › bad", "many › 2 › extra", "opt › nmae"]
+
+    def test_an_undeclared_name_beside_an_unmodelled_part_is_still_refused(self):
+        schema = _obj(a={}, b=_INT)
+        assert _undeclared_args({"a": 1, "b": 2, "zz": 3}, schema) == ["zz"]
+
+    def test_an_absent_and_a_false_additional_properties_both_close_a_level(self):
+        for schema in (_obj(a=_INT), dict(_obj(a=_INT), additionalProperties=False)):
+            assert _undeclared_args({"a": 1, "b": 2}, schema) == ["b"]
+
+    def test_text_nested_past_the_parser_limit_never_raises(self):
+        deep = "[" * 100_000 + "]" * 100_000
+        assert _undeclared_args({"t": deep}, _obj(t=_OPT_STR)) == []
+
+    def test_a_create_filter_call_is_checked_and_a_typo_is_refused(self):
+        call = {"criteria": {"from": "a@b.c", "containWords": ["red", "blue"],
+                             "sizeComparison": "LARGER", "size": 10},
+                "action": {"addLabelIds": ["STARRED"]}, "apply_to_existing": True}
+        assert _undeclared_args(call, _CREATE_FILTER) == []
+        typo = {"criteria": {"containwords": ["red"]}, "action": {"addLabelIds": ["STARRED"]}}
+        assert _undeclared_args(typo, _CREATE_FILTER) == ["criteria › containwords"]

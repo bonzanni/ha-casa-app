@@ -331,7 +331,7 @@ IDENTITY_SITE_HITS = {
     "agent_home.py": {"provision_agent_home": 1},
     "agent_lane.py": {"Fault": 1},
     "agent_registry.py": {"KnownAgent": 1},
-    "approval_card.py": {"<module>": 1, "_cache_get": 2, "_cache_put": 1, "tool_fallback": 1},
+    "approval_card.py": {"<module>": 1, "_cache_get": 2, "_cache_put": 1, "tool_fallback": 2},
     "ask_retirement.py": {"retirement_headline": 1},
     "authz_grants.py": {
         "ChallengeCoordinator.__init__": 1, "ChallengeCoordinator._after_slot": 1,
@@ -340,7 +340,8 @@ IDENTITY_SITE_HITS = {
         "ChallengeCoordinator._make_finish_hook._finish": 1,
         "ChallengeCoordinator._maybe_remove": 2, "ChallengeCoordinator.cancel_matching": 1,
         "ChallengeCoordinator.get_or_create": 2, "ChallengeCoordinator.live_kinds": 1,
-        "ChallengeCoordinator.register_challenge": 3, "GrantIdentity": 2, "GrantKey": 2,
+        "ChallengeCoordinator.register_challenge": 3,
+        "ChallengeCoordinator._tool_card_request": 1, "GrantIdentity": 2, "GrantKey": 2,
         "_live_operator_identity": 2, "make_resident_authz_hook": 1,
         "make_resident_authz_hook._hook._authorize": 1,
     },
@@ -591,7 +592,8 @@ IDENTITY_SITE_HITS = {
     "stored_calls.py": {"resolve_stored_call": 1},
     "task_model.py": {"Requester": 1},
     "tokens.py": {"format_turn_summary": 1},
-    "tool_descriptions.py": {"<module>": 1, "_fill": 1, "get": 1},
+    "tool_descriptions.py": {"<module>": 2, "_fill": 1, "_start_one": 1, "_start_one._done": 2,
+                             "described": 1, "get": 1},
     "tools.py": {
         "DelegatedOutput": 1, "DelegationCeilingExceeded.__init__": 1,
         "_apply_erasure_to_disclosure": 2, "_bounded_str_list": 1, "_bundle_seq_failure": 1,
@@ -761,6 +763,8 @@ IDENTITY_FUNCTIONS = {
         NOISE, "a call's arguments"),
     ("authz_grants.py", "ChallengeCoordinator._make_finish_hook._finish"): (
         NOISE, "an outcome field"),
+    ("authz_grants.py", "ChallengeCoordinator._tool_card_request"): (
+        NOISE, "a card title's plugin label, not a key"),
     ("authz_grants.py", "_live_operator_identity"): (NOISE, "a docstring"),
     ("authz_grants.py", "make_resident_authz_hook"): (NOISE, "a signature"),
     ("authz_grants.py", "make_resident_authz_hook._hook._authorize"): (NOISE, "a signature"),
@@ -815,7 +819,7 @@ IDENTITY_FUNCTIONS = {
     ("plugin_continuations.py", "_lane_turn"): (SAFE, "a per-(chat, role) concurrency cap, "
                                                       "kept per role by design"),
     ("memory/occurrence.py", "post_key"): (SAFE, "keyed by a Casa-minted tool-use id"),
-    ("approval_card.py", "tool_fallback"): (NOISE, "a card title, not a key"),
+    ("approval_card.py", "tool_fallback"): (NOISE, "two forms of a card title, not a key"),
     ("drivers/turn_progress.py", "<module>"): (NOISE, "progress-line labels and a tool "
                                                       "name, not a key"),
 }

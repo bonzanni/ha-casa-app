@@ -21,6 +21,8 @@ outcomes are driven END-TO-END through the real coordinator.
 from __future__ import annotations
 
 import asyncio
+import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -568,7 +570,9 @@ class TestConsumeAndChallenge:
         assert text == (
             "🔐 Allow Alex to delete the May 2025 invoice draft?\n\n"
             "The draft is removed; issued invoices stay.\n\n"
-            "Period: 2025-05"
+            "Period: 2025-05\n"
+            # Nothing was listed for the tool, so its details went unchecked.
+            "⚠️ " + authz_grants.UNCHECKED_NOTE
         )
         assert "mcp__" not in text
         assert '{"period":"2025-05"}' not in text
@@ -608,8 +612,274 @@ class TestConsumeAndChallenge:
         assert len(channel.posts) == 1
         (_chat_id, _rid, text, opts) = channel.posts[0]
         assert opts == ("Approve", "Deny")
-        assert text.startswith("🔐 Allow Alex to use p?")
+        assert text.startswith("🔐 Allow Alex to use invoice_reset (p)?")
         assert utf16_len(text) <= 2600
+
+
+# ===========================================================================
+# #1791: names the tool would never receive are refused before any card
+# ===========================================================================
+
+_FASTMCP = json.loads(
+    (Path(__file__).parent / "fixtures" / "fastmcp_schemas.json").read_text())
+_SCHEMA = {"type": "object", "properties": {"id": {"type": "string"},
+                                            "amount": {"type": "integer"}}}
+_TYPO = {"id": "INV-1", "amout": 10}
+
+
+def _list_schema(schema):
+    """The tool's input schema, as the plugin's own listing put it in the cache."""
+    import tool_descriptions
+    tool_descriptions._cache[(ARTIFACT, "invoice_reset")] = {
+        "description": None, "inputSchema": schema}
+
+
+def _has_note(text: str) -> bool:
+    return text.endswith("\n⚠️ " + authz_grants.UNCHECKED_NOTE)
+
+
+class TestUndeclaredArguments:
+    @pytest.fixture(autouse=True)
+    def _short_wait(self, monkeypatch):
+        import tool_descriptions
+        tool_descriptions._reset_for_tests()
+        monkeypatch.setattr(tool_descriptions, "WAIT_S", 0.05)
+
+    def _env(self, monkeypatch, store=None):
+        broker, coord, channel = _fresh_coord(monkeypatch)
+        deps = AuthzDeps(channel=channel, grants=store or GrantStore(),
+                         challenges=coord)
+        return coord, channel, _mk_hook(deps=deps)
+
+    async def test_an_undeclared_argument_is_refused_before_any_card(self, monkeypatch):
+        """Pins INV-PLUG-064."""
+        _list_schema(_SCHEMA)
+        coord, channel, hook = self._env(monkeypatch)
+        with _OriginCtx(_origin()):
+            reason = _deny_reason(await _call(hook, tool_input=_TYPO))
+        assert "amout" in reason and "id, amount" in reason
+        assert channel.posts == [] and coord._entries == {}
+
+    async def test_a_nested_undeclared_argument_is_refused_before_any_card(
+            self, monkeypatch):
+        """Pins INV-PLUG-064."""
+        _list_schema(_FASTMCP["send"])
+        coord, channel, hook = self._env(monkeypatch)
+        call = {"payload": {"recipient": "a", "attachments": ["invoice.pdf"]}}
+        with _OriginCtx(_origin()):
+            reason = _deny_reason(await _call(hook, tool_input=call))
+        assert "payload › attachments" in reason
+        assert channel.posts == [] and coord._entries == {}
+
+    async def test_a_grant_approved_for_undeclared_arguments_is_never_consumed(
+            self, monkeypatch):
+        """Pins INV-PLUG-064: a grant approved while nothing was listed is
+        left alone once the listing shows the call names an undeclared
+        argument; it expires at its TTL."""
+        store = GrantStore()
+        key = _expected_key(_TYPO)
+        store.mint(key)
+        _list_schema(_SCHEMA)
+        coord, channel, hook = self._env(monkeypatch, store)
+        with _OriginCtx(_origin()):
+            reason = _deny_reason(await _call(hook, tool_input=_TYPO))
+        assert "amout" in reason and channel.posts == []
+        assert store.consume(key) is True
+
+    async def test_a_call_waits_for_the_listing_in_flight_and_is_checked(
+            self, monkeypatch):
+        """Pins INV-PLUG-064."""
+        import tool_descriptions
+        tool_descriptions.bind_loop(asyncio.get_running_loop())
+        monkeypatch.setattr(tool_descriptions, "WAIT_S", 1.0)
+
+        async def listing():
+            await asyncio.sleep(0.05)
+            _list_schema(_SCHEMA)
+
+        tool_descriptions._inflight[ARTIFACT] = asyncio.ensure_future(listing())
+        coord, channel, hook = self._env(monkeypatch)
+        with _OriginCtx(_origin()):
+            reason = _deny_reason(await _call(hook, tool_input=_TYPO))
+        assert "amout" in reason and channel.posts == []
+
+    async def test_with_no_listed_schema_through_challenge_and_retry_the_card_says_it_was_not_checked(
+            self, monkeypatch):
+        """Pins INV-PLUG-064: with no schema to be had, the card says its
+        details were not checked, and the operator's approval of that card
+        is consumed by the retry."""
+        import tool_descriptions
+        store = GrantStore()
+        coord, channel, hook = self._env(monkeypatch, store)
+        with _OriginCtx(_origin()):
+            first = await _call(hook, tool_input=_TYPO)
+            await _settle()
+            assert _deny_reason(first) == _DENY_POSTED
+            assert len(channel.posts) == 1 and _has_note(channel.posts[0][2])
+            store.mint(_expected_key(_TYPO))
+            assert await _call(hook, tool_input=_TYPO) == {}
+        assert tool_descriptions._cache == {}
+
+    async def test_a_json_encoded_object_is_not_checked(self, monkeypatch):
+        """Pins INV-PLUG-064: an object sent as JSON text where the schema
+        declares an object is not certified as checked."""
+        _list_schema(_FASTMCP["send"])
+        coord, channel, hook = self._env(monkeypatch)
+        call = {"payload": '{"recipient":"alice","attachments":["invoice.pdf"]}'}
+        with _OriginCtx(_origin()):
+            out = await _call(hook, tool_input=call)
+            await _settle()
+        assert _deny_reason(out) == _DENY_POSTED
+        assert len(channel.posts) == 1 and _has_note(channel.posts[0][2])
+
+    async def test_a_union_of_object_branches_is_not_checked(self, monkeypatch):
+        """Pins INV-PLUG-064: which branch of a union the tool's validator
+        picks decides what it drops, so such a call is not checked."""
+        call = {"payload": {"channel": "mail", "recipient": "alice",
+                            "attachment_paths": ["invoice.pdf"]}}
+        for name in ("plain_union", "disc_union"):
+            _list_schema(_FASTMCP[name])
+            coord, channel, hook = self._env(monkeypatch)
+            with _OriginCtx(_origin()):
+                out = await _call(hook, tool_input=call)
+                await _settle()
+            assert _deny_reason(out) == _DENY_POSTED, name
+            assert len(channel.posts) == 1 and _has_note(channel.posts[0][2]), name
+
+    async def test_the_schema_is_found_under_the_tools_declared_name(self, monkeypatch):
+        """Pins INV-PLUG-064: a tool declared ``invoice.reset`` runs as
+        ``invoice_reset``; its listing is cached under the declared name, so a
+        typo is refused before any card, with the grant left alone."""
+        import tool_descriptions
+        protected = {TOOL: dict(PROTECTED[TOOL], tool="invoice.reset")}
+        tool_descriptions._cache[(ARTIFACT, "invoice.reset")] = {
+            "description": None, "inputSchema": _SCHEMA}
+        store = GrantStore()
+        store.mint(_expected_key(_TYPO))
+        broker, coord, channel = _fresh_coord(monkeypatch)
+        hook = _mk_hook(protected=protected, deps=AuthzDeps(
+            channel=channel, grants=store, challenges=coord))
+        with _OriginCtx(_origin()):
+            reason = _deny_reason(await _call(hook, tool_input=_TYPO))
+        assert "invoice.reset does not take amout" in reason
+        assert channel.posts == [] and coord._entries == {}
+        assert store.consume(_expected_key(_TYPO)) is True
+
+    async def test_a_tool_on_two_servers_gets_a_card_naming_its_server(self, monkeypatch):
+        names = {"draft": "mcp__plugin_p_draft__publish",
+                 "live": "mcp__plugin_p_live__publish"}
+        protected = {full: dict(PROTECTED[TOOL], tool="publish", server=server)
+                     for server, full in names.items()}
+        for server, full in names.items():
+            coord, channel, _hook = self._env(monkeypatch)
+            hook = _mk_hook(protected=protected, deps=AuthzDeps(
+                channel=channel, grants=GrantStore(), challenges=coord,
+                display_name="Ellen"))
+            with _OriginCtx(_origin()):
+                out = await _call(hook, tool_name=full, tool_input={"id": "1"})
+                await _settle()
+            assert _deny_reason(out) == _DENY_POSTED
+            assert channel.posts[0][2].startswith(
+                f"🔐 Allow Ellen to use publish (p, {server} server)?")
+
+    @pytest.mark.parametrize("servers, tool, calls", [
+        ({"reports.v1": {"command": "x"}, "reports_v1": {"command": "y"}}, "count",
+         ["mcp__plugin_p_reports_v1__count"]),
+        ({"draft": {"command": "x"}, "live": {"command": "y"}}, "invoice.reset",
+         ["mcp__plugin_p_draft__invoice_reset", "mcp__plugin_p_live__invoice_reset"]),
+    ])
+    async def test_a_name_that_is_not_one_to_one_is_carded_by_its_runtime_id(
+            self, monkeypatch, tmp_path, servers, tool, calls):
+        """Two servers that sanitize to one segment, or a declared spelling the
+        runtime id does not carry: the card names the runtime id that runs,
+        without the plugin's summary, and the call stays protected."""
+        from plugin_grants import protected_map
+        from plugin_registry import ResolutionResult, ResolvedPlugin
+        (tmp_path / ".mcp.json").write_text(json.dumps({"mcpServers": servers}))
+        rp = ResolvedPlugin(name="p", artifact_id=ARTIFACT, path=str(tmp_path),
+                            version="1.0.0", manifest={"casa": {"protectedTools": [
+                                {"name": tool, "summary": "Reset the books"}]}})
+        protected = protected_map(ResolutionResult(registry_valid=True, plugins=[rp]))
+        for full in calls:
+            coord, channel, _hook = self._env(monkeypatch)
+            hook = _mk_hook(protected=protected, deps=AuthzDeps(
+                channel=channel, grants=GrantStore(), challenges=coord,
+                display_name="Ellen"))
+            with _OriginCtx(_origin()):
+                out = await _call(hook, tool_name=full, tool_input={"id": "1"})
+                await _settle()
+            assert _deny_reason(out) == _DENY_POSTED
+            text = channel.posts[0][2]
+            assert text.split("\n")[0] == f"🔐 Allow Ellen to use {full}?"
+            assert "Reset the books" not in text and _has_note(text)
+
+    async def test_an_ordinary_two_server_tool_keeps_its_friendly_title(
+            self, monkeypatch, tmp_path):
+        from plugin_grants import protected_map
+        from plugin_registry import ResolutionResult, ResolvedPlugin
+        (tmp_path / ".mcp.json").write_text(json.dumps({"mcpServers": {
+            "draft": {"command": "x"}, "live": {"command": "y"}}}))
+        rp = ResolvedPlugin(name="p", artifact_id=ARTIFACT, path=str(tmp_path),
+                            version="1.0.0", manifest={"casa": {"protectedTools": [
+                                "publish"]}})
+        protected = protected_map(ResolutionResult(registry_valid=True, plugins=[rp]))
+        coord, channel, _hook = self._env(monkeypatch)
+        hook = _mk_hook(protected=protected, deps=AuthzDeps(
+            channel=channel, grants=GrantStore(), challenges=coord, display_name="Ellen"))
+        with _OriginCtx(_origin()):
+            await _call(hook, tool_name="mcp__plugin_p_live__publish", tool_input={"id": "1"})
+            await _settle()
+        assert channel.posts[0][2].split("\n")[0] == (
+            "🔐 Allow Ellen to use publish (p, live server)?")
+
+    async def test_a_listing_that_does_not_land_in_time_leaves_the_card_unchecked(
+            self, monkeypatch):
+        import tool_descriptions
+        tool_descriptions.bind_loop(asyncio.get_running_loop())
+
+        async def slow():
+            await asyncio.sleep(1)
+            _list_schema(_SCHEMA)
+
+        task = asyncio.ensure_future(slow())
+        tool_descriptions._inflight[ARTIFACT] = task
+        coord, channel, hook = self._env(monkeypatch)
+        try:
+            with _OriginCtx(_origin()):
+                out = await _call(hook, tool_input=_TYPO)
+                await _settle()
+            assert _deny_reason(out) == _DENY_POSTED
+            assert len(channel.posts) == 1 and _has_note(channel.posts[0][2])
+            assert not task.done()               # shielded: the listing goes on
+        finally:
+            task.cancel()
+
+    async def test_without_a_listed_schema_the_call_is_challenged_as_before(
+            self, monkeypatch):
+        coord, channel, hook = self._env(monkeypatch)
+        with _OriginCtx(_origin()):
+            out = await _call(hook, tool_input={"id": "INV-1", "amount": 10})
+            await _settle()
+        assert _deny_reason(out) == _DENY_POSTED
+        assert len(channel.posts) == 1 and _has_note(channel.posts[0][2])
+
+    async def test_a_schema_that_accepts_other_names_lets_them_through(self, monkeypatch):
+        _list_schema(dict(_SCHEMA, additionalProperties=True))
+        coord, channel, hook = self._env(monkeypatch)
+        with _OriginCtx(_origin()):
+            out = await _call(hook, tool_input=_TYPO)
+            await _settle()
+        assert _deny_reason(out) == _DENY_POSTED
+        assert len(channel.posts) == 1 and not _has_note(channel.posts[0][2])
+
+    async def test_declared_arguments_reach_the_challenge(self, monkeypatch):
+        _list_schema(_SCHEMA)
+        coord, channel, hook = self._env(monkeypatch)
+        with _OriginCtx(_origin()):
+            out = await _call(hook, tool_input={"id": "INV-1", "amount": 10})
+            await _settle()
+        assert _deny_reason(out) == _DENY_POSTED
+        assert len(channel.posts) == 1 and not _has_note(channel.posts[0][2])
 
 
 # ===========================================================================

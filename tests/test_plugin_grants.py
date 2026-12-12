@@ -283,7 +283,8 @@ def test_protected_map_single_server(tmp_path):
 
 def test_protected_map_expands_across_two_declared_servers(tmp_path):
     """A bare tool name protects that tool on EVERY server the plugin
-    declares."""
+    declares, and each entry names its server for the approval card (a
+    plugin with one server carries none)."""
     rp = _artifact(
         tmp_path, "multi", {"alpha": {"command": "x"}, "beta": {"command": "y"}},
         manifest={"casa": {"protectedTools": ["do_thing"]}},
@@ -293,12 +294,36 @@ def test_protected_map_expands_across_two_declared_servers(tmp_path):
         "mcp__plugin_multi_alpha__do_thing": {"artifact_id": "a" * 64,
                                               "summary": None,
                                               "plugin": "multi",
-                                              "tool": "do_thing"},
+                                              "tool": "do_thing",
+                                              "server": "alpha"},
         "mcp__plugin_multi_beta__do_thing": {"artifact_id": "a" * 64,
                                              "summary": None,
                                              "plugin": "multi",
-                                             "tool": "do_thing"},
+                                             "tool": "do_thing",
+                                             "server": "beta"},
     }
+
+
+@pytest.mark.parametrize("servers, tool, ids", [
+    # two servers whose names sanitize to one segment: one runtime id, two servers
+    ({"reports.v1": {"command": "x"}, "reports_v1": {"command": "y"}}, "count",
+     ["mcp__plugin_p_reports_v1__count"]),
+    # a declared spelling the runtime id does not carry: the server may serve
+    # another tool under that id
+    ({"draft": {"command": "x"}, "live": {"command": "y"}}, "invoice.reset",
+     ["mcp__plugin_p_draft__invoice_reset", "mcp__plugin_p_live__invoice_reset"]),
+])
+def test_protected_map_marks_a_name_that_does_not_map_one_to_one(
+        tmp_path, servers, tool, ids):
+    """The card may name a tool by its declared spelling and server only when
+    that spelling maps one to one to the runtime id; otherwise the entry says
+    so, and stays protected."""
+    rp = _artifact(tmp_path, "p", servers,
+                   manifest={"casa": {"protectedTools": [tool]}})
+    out = protected_map(ResolutionResult(registry_valid=True, plugins=[rp]))
+    assert sorted(out) == ids
+    for entry in out.values():
+        assert entry["exact"] is False and "server" not in entry
 
 
 def test_protected_map_sanitizes_segments(tmp_path):
@@ -307,9 +332,10 @@ def test_protected_map_sanitizes_segments(tmp_path):
         manifest={"casa": {"protectedTools": ["do the thing"]}})
     res = ResolutionResult(registry_valid=True, plugins=[rp])
     assert protected_map(res) == {
+        # "do the thing" is not the runtime id's own spelling: not one to one
         "mcp__plugin_weird-name_srv_one_two__do_the_thing":
             {"artifact_id": "0" * 64, "summary": None, "plugin": "weird-name",
-             "tool": "do the thing"},
+             "tool": "do the thing", "exact": False},
     }
 
 

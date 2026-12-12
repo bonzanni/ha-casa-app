@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.397.0] - 2026-12-11
+
+### Changed
+
+- When Casa writes an approval card itself because the card-writing model did not answer in time, it now lists the request's details in the order the plugin's tool declares them, so a plugin can keep what you need to check at the top. It still shows at most twelve lines and says how many it left out (#1790).
+
+### Fixed
+
+- Casa's own approval card now names the tool you are approving (and its server, when a plugin runs the same tool on two servers) and shows the plugin's description of it when there is one. When the plugin's name for a tool cannot be matched to the call one to one, the card names the call by Casa's internal tool id instead. Before, two different actions of one plugin, such as reading one email and granting a permission Google keeps for 90 days, could get identical cards (#1788).
+- Casa's own approval card now renders a list of plain values as JSON, with string items quoted, so one item that contains a comma no longer looks like two items, and puts quotes around text that would otherwise read as an empty value or a number, such as a meeting renamed to "null". Text that contains a backslash followed by `u` and four characters (for example `\u000a`) no longer looks like a line break Casa escaped (#1790).
+- A protected call that passes an argument the tool does not take is now refused before any card is posted, at any level Casa can check against the tool's own list of arguments, and the agent is told which names were refused and which top-level arguments the tool takes. Where Casa cannot check (the tool's list is not available yet, or the call uses a shape Casa does not check), the card now says so: the tool may ignore some of the details shown (#1791).
+- A plugin that withdraws a sign-in link it created now closes it at once: the link stops working straight away, and the plugin is told whether the closure is confirmed, so it can try again when it is not. A link whose closure could not be confirmed may still work until the plugin tries again (#1789).
+
 ## [0.396.1] - 2026-12-11
 
 ### Fixed

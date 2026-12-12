@@ -2416,7 +2416,7 @@ class TestReloadUpdatesDisplayName:
             grants=GrantStore(), display_name=deps2.display_name, plugin="p")
         assert await handle.settled_post() == "posted"
         assert len(posts) == 1
-        assert posts[0].startswith("🔐 Allow Ellen-2 to use p?")
+        assert posts[0].startswith("🔐 Allow Ellen-2 to use invoice_reset (p)?")
 
 
 class TestRestartToSwapGuardCascades:

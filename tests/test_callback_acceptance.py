@@ -771,7 +771,7 @@ async def test_publish_failure_records_the_outcome_and_still_redirects(
 # ---------------------------------------------------------------------------
 
 
-async def test_witness_chain_at_every_consumer_crash_point(facility):
+async def test_witness_chain_at_every_consumer_crash_point(facility, monkeypatch):
     """Spec §7's load-bearing ordering, walked explicitly.
 
     A conforming consumer NEVER unlinks its hold: it collects, commits to its
@@ -826,6 +826,27 @@ async def test_witness_chain_at_every_consumer_crash_point(facility):
     await facility.casa_pass()
     assert facility.artifacts(plugin, h4) == set(), \
         "the receipt supersedes the record: full teardown, nothing owed"
+
+    # -- crash point 5: an abort, after its token and before its unlink -----
+    # (#1789) The consumer withdraws a link nobody opened; its ack dies after
+    # writing the receipt token, so the pending is still on disk.
+    state5 = _fresh_state()
+    h5 = callback_spool.state_hash(state5)
+    facility.mint(plugin, state5, meta={"kind": "witness"})
+
+    def crash(fd, what):
+        raise callback_spool.FsyncFailed(5, "crash after the token")
+
+    with monkeypatch.context() as m:
+        m.setattr(callback_spool, "_fsync_strict", crash)
+        assert callback_spool.ack(facility.plugin_dir(plugin), h5) is False
+    assert facility.artifacts(plugin, h5) == {"pending", "ack_token"}
+    assert (await _browser_redirect(facility, eff, state5)).status == 303
+    assert facility.artifacts(plugin, h5) == {"pending", "ack_token"}, \
+        "the token refuses the claim: no result, the pending left for the pass"
+    await facility.casa_pass()
+    assert facility.artifacts(plugin, h5) == set(), "the boot pass kills the link"
+    assert facility.spool.claim(plugin, h5, now=time.time()) is None
 
     # The property, stated over the whole walk: at NO point was the flow's
     # witness set empty while an open question remained.

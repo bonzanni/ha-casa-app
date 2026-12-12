@@ -17,6 +17,7 @@ tests/test_agent_plugin_binding.py (Task 7), not here.
 """
 from __future__ import annotations
 
+import collections
 import dataclasses
 import json
 import logging
@@ -539,7 +540,12 @@ def protected_map(resolution) -> dict[str, dict]:
     ``artifact_id`` exactly as before (NO grant/GrantKey/enforcement
     change); ``summary``, ``plugin`` (the plugin's runtime name) and ``tool``
     (the tool name as declared, before sanitizing) are display-only, threaded
-    to the operator's approval card.
+    to the operator's approval card; so is ``server``, present only when the
+    plugin declares more than one server, naming the one the entry runs on.
+    ``exact`` is present, and false, when the declared spelling does not map
+    one to one to the runtime id (a declared name sanitizing changes, or two
+    declared tools or servers that sanitize alike): the card then names the
+    call by its runtime id. The tool stays protected either way.
 
     Namespacing reuses the grant-derivation sanitization
     (``mcp__plugin_<plugin>_<server>__<tool>``); a BARE tool name expands
@@ -575,15 +581,26 @@ def protected_map(resolution) -> dict[str, dict]:
         # the authz hook matches these full tool names against what the SDK
         # actually calls, which is namespaced on the manifest name.
         plugin_seg = sanitize_segment(runtime_name(rp))
+        server_segs = collections.Counter(sanitize_segment(s) for s in servers)
+        tool_segs = collections.Counter(sanitize_segment(t["name"]) for t in entries)
         for tool_entry in entries:
             tool_seg = sanitize_segment(tool_entry["name"])
             for server in servers:
-                full = (f"mcp__plugin_{plugin_seg}_"
-                        f"{sanitize_segment(server)}__{tool_seg}")
+                server_seg = sanitize_segment(server)
+                full = f"mcp__plugin_{plugin_seg}_{server_seg}__{tool_seg}"
                 out[full] = {"artifact_id": rp.artifact_id,
                              "summary": tool_entry["summary"],
                              "plugin": runtime_name(rp),
                              "tool": tool_entry["name"]}
+                # The card may name the tool as declared only when that
+                # spelling IS the runtime id's tool segment and no other
+                # declared tool or server shares the id: a server can serve
+                # an undeclared tool whose name sanitizes the same.
+                if (tool_seg != tool_entry["name"] or tool_segs[tool_seg] > 1
+                        or server_segs[server_seg] > 1):
+                    out[full]["exact"] = False
+                elif len(servers) > 1:
+                    out[full]["server"] = server   # two tools, one name
     return out
 
 

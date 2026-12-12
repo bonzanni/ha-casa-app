@@ -280,3 +280,29 @@ def test_the_terminal_reduction_stays_valid_json_when_escaping_expands_the_text(
 def test_lone_surrogates_do_not_reach_the_model():
     out = approval_card.facts_json({"arguments": {"body": "a\ud800b"}})
     out.encode("utf-8")                                              # must not raise
+
+
+async def test_write_card_adds_the_request_note_to_any_card(monkeypatch):
+    """#1791: the request's note is the last line of whatever card is
+    returned -- model-written, timeout fallback or exception fallback -- as a
+    marked line with no label (no bold entity of its own)."""
+    note = "Casa could not check these details."
+    req = replace(REQ, note=note)
+    expected = CardLine("", note, True)
+
+    monkeypatch.setattr(approval_card, "_ask", Stub())
+    card = await write_card(req)
+    assert card.action and card.lines[-1] == expected
+
+    clear_cache()
+    monkeypatch.setattr(approval_card, "_ask", Stub(hang=True))
+    card = await write_card(replace(req, budget_s=0.05))
+    assert card.lines[:-1] == FALLBACK.lines and card.lines[-1] == expected
+
+    async def boom(system, user):
+        raise RuntimeError("backend down")
+    monkeypatch.setattr(approval_card, "_ask", boom)
+    card = await write_card(req)
+    assert card.lines[:-1] == FALLBACK.lines and card.lines[-1] == expected
+    text, ents = approval_card.render_card(card)
+    assert text.endswith("\n⚠️ " + note) and len(ents) == 2      # title + "To:"

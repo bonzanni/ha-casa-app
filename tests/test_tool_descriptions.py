@@ -365,3 +365,80 @@ async def test_in_flight_tasks_are_held_until_done(monkeypatch, tmp_path):
     gate[rp.path].set()
     await _drain()
     assert td._tasks == set()
+
+
+# ---- described: the approval path's bounded wait -------------------------------
+
+_SEND = [{"name": "send", "description": "d", "inputSchema": {"type": "object"}}]
+
+
+@pytest.mark.asyncio
+async def test_described_waits_for_the_listing_in_flight(monkeypatch, tmp_path):
+    rp = _plugin(tmp_path, "mail", "a1" * 32, ["send"])
+    gate = {rp.path: asyncio.Event()}
+    _fake_list(monkeypatch, {rp.path: _SEND}, gate=gate)
+    td.bind_loop(asyncio.get_running_loop())
+    td.schedule_fill(_resolution(rp))
+    await asyncio.sleep(0)
+    asyncio.get_running_loop().call_later(0.05, gate[rp.path].set)
+    got = await td.described("a1" * 32, "send", wait_s=2.0)
+    assert got == {"description": "d", "inputSchema": {"type": "object"}}
+
+
+@pytest.mark.asyncio
+async def test_described_gives_up_after_its_wait_and_the_listing_still_lands(
+        monkeypatch, tmp_path):
+    rp = _plugin(tmp_path, "mail", "a2" * 32, ["send"])
+    gate = {rp.path: asyncio.Event()}
+    _fake_list(monkeypatch, {rp.path: _SEND}, gate=gate)
+    td.bind_loop(asyncio.get_running_loop())
+    td.schedule_fill(_resolution(rp))
+    await asyncio.sleep(0)
+    assert await td.described("a2" * 32, "send", wait_s=0.05) is None
+    gate[rp.path].set()                  # the listing was never cancelled
+    await _drain()
+    assert td.get("a2" * 32, "send") is not None
+
+
+@pytest.mark.asyncio
+async def test_described_starts_a_due_listing_after_a_failure(monkeypatch, tmp_path):
+    rp = _plugin(tmp_path, "mail", "a3" * 32, ["send"])
+    seen = _fake_list(monkeypatch, {rp.path: RuntimeError("down")})
+    td.bind_loop(asyncio.get_running_loop())
+    td.schedule_fill(_resolution(rp))
+    await asyncio.sleep(0)
+    await _drain()
+    td._failed_at["a3" * 32] -= td.RETRY_AFTER_S + 1    # the cooldown has passed
+    seen2 = _fake_list(monkeypatch, {rp.path: _SEND})
+    got = await td.described("a3" * 32, "send", wait_s=2.0)
+    assert len(seen) == 1 and len(seen2) == 1
+    assert got is not None
+
+
+@pytest.mark.asyncio
+async def test_described_starts_nothing_inside_the_cooldown_or_after_giving_up(
+        monkeypatch, tmp_path):
+    rp = _plugin(tmp_path, "mail", "a4" * 32, ["send"])
+    seen = _fake_list(monkeypatch, {rp.path: RuntimeError("down")})
+    td.bind_loop(asyncio.get_running_loop())
+    td.schedule_fill(_resolution(rp))
+    await asyncio.sleep(0)
+    await _drain()
+    assert await td.described("a4" * 32, "send", wait_s=2.0) is None
+    assert len(seen) == 1                                # inside the cooldown
+    for _ in range(td.MAX_ATTEMPTS - 1):
+        td._failed_at["a4" * 32] -= td.RETRY_AFTER_S + 1
+        assert await td.described("a4" * 32, "send", wait_s=2.0) is None
+    assert len(seen) == td.MAX_ATTEMPTS
+    td._failed_at["a4" * 32] -= td.RETRY_AFTER_S + 1     # given up: never again
+    assert await td.described("a4" * 32, "send", wait_s=2.0) is None
+    assert len(seen) == td.MAX_ATTEMPTS
+
+
+@pytest.mark.asyncio
+async def test_described_without_a_bound_loop_is_get(monkeypatch, tmp_path):
+    seen = _fake_list(monkeypatch, {})
+    assert await td.described("a5" * 32, "send", wait_s=2.0) is None
+    td._cache[("a5" * 32, "send")] = {"description": "d", "inputSchema": None}
+    assert await td.described("a5" * 32, "send") == {"description": "d", "inputSchema": None}
+    assert seen == []
