@@ -241,7 +241,8 @@ pass after an upgrade.
 acks again. A False from an I/O failure may come before the token exists. Once the token
 stands, the first attempts pass that finds no live claim of the state attempts the teardown
 (the `callback_spool_recovery` job runs every five minutes) and keeps the token for a later
-pass when a removal or its durability check fails; a result still present until then can be
+pass when it ends without confirming a durable teardown (a removal retried within the pass may
+still succeed); a result still present until then can be
 collected. Acking again returns True once nothing of the state remains at the probes
 (INV-CB-012).
 

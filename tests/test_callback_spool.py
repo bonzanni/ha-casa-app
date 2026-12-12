@@ -4192,6 +4192,27 @@ def _minted(spool, state):
     return state_hash(state)
 
 
+def test_a_failed_fsync_of_a_new_ack_token_is_not_settled(spool, monkeypatch):
+    """Pins INV-CB-012: the token ack creates (no attempt yet) is fsynced
+    strictly; a failure of that file's sync alone answers False, and the
+    retry, once the fault clears, closes the link."""
+    h = _minted(spool, "abort-token-fsync")
+    real = os.fsync
+    failed = []
+
+    def fail_token(fd):
+        if os.readlink(f"/proc/self/fd/{fd}").endswith(f"{cs.ACK_PREFIX}{h}"):
+            failed.append(fd)
+            raise OSError(errno.EIO, "injected")
+        return real(fd)
+
+    monkeypatch.setattr(cs.os, "fsync", fail_token)
+    assert cs.ack(_pdir(spool), h) is False
+    assert failed, "the token file's own fsync was reached"
+    monkeypatch.setattr(cs.os, "fsync", real)
+    assert cs.ack(_pdir(spool), h) is True
+
+
 def test_an_ack_does_not_settle_while_a_claim_temp_remains(spool):
     """Pins INV-CB-012: the claim temp is one of ack's probes."""
     h = _minted(spool, "abort-claim-temp")

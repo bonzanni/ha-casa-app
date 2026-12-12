@@ -124,7 +124,9 @@ Anything else — a union of object branches, a discriminator, `patternPropertie
 `prefixItems`, conditionals, an untyped or multi-typed node, a value whose JSON type differs
 from the declared one (an object sent as JSON text), a string whose text is JSON null, an
 array or an object anywhere but under a bare `{"type": "string"}` (a server may decode it),
-past 20 levels or 10,000 nodes — is "not checked". A name found undeclared at a modelled
+past 20 levels or 10,000 nodes — is "not checked". This covers the values the walk visits: a
+value that `additionalProperties: true` admits is not visited, so names inside it are not
+checked and it adds no note. A name found undeclared at a modelled
 level is refused even when another part is not checked. The deny is an instruction
 (`_deny_undeclared`): the tool, the names it does not take, its top-level arguments, and that
 nothing was asked or approved. `ChallengeCoordinator._tool_card_request` runs the same check

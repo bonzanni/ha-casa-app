@@ -128,7 +128,8 @@ top-level arguments come in the order the tool's listed input schema declares th
 does not list after them, sorted; nested keys are sorted. A list of plain values renders as
 JSON, with string items quoted, so `["red, blue"]` and `["red", "blue"]` never read alike; a
 string whose text is itself JSON is shown in quotes (`"null"`, `"10"`), so it never reads as
-the value it spells; any other string is shown as it is. Each value's unsafe code points are
+the value it spells; any other string is shown as it is. Serialized JSON keeps its own JSON
+escapes (a line break in a list item shows as `\n`); any unsafe code point that remains is
 escaped as `\uXXXX`, a run of backslashes that would run into such an escape is doubled (so
 a literal `\u000a` in a value never reads as an escaped line break), and a value over 160
 units is cut to its first 120 with its length named. At most twelve lines and 2,600 units,

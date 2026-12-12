@@ -388,10 +388,12 @@ def _retire_marker_entry(name: str, dir_fd: int) -> bool:
     return _marker_lstat(name, dir_fd) is None   # True only on confirmed ENOENT
 
 
-def _write_new_file(name: str, dir_fd: int, data: bytes) -> None:
+def _write_new_file(name: str, dir_fd: int, data: bytes, *,
+                    strict: bool = False) -> None:
     """Create *name* exclusively (0600), write it whole, fsync it. Raises on
     any failure, leaving no partially-visible final name (the caller only ever
-    publishes an already-fsynced inode by link)."""
+    publishes an already-fsynced inode by link). The fsync is best effort
+    unless *strict*, which raises :class:`FsyncFailed` instead."""
     fd = os.open(name, _NEW_FILE_FLAGS, FILE_MODE, dir_fd=dir_fd)
     try:
         # The requested mode is only ever narrowed by the umask, never
@@ -400,7 +402,7 @@ def _write_new_file(name: str, dir_fd: int, data: bytes) -> None:
         view = memoryview(data)
         while view:
             view = view[os.write(fd, view):]
-        _fsync(fd, "staged file")
+        (_fsync_strict if strict else _fsync)(fd, "staged file")
     finally:
         os.close(fd)
 
@@ -833,7 +835,8 @@ def ack(plugin_dir: Path | str, state_hash_hex: str) -> bool:
        token is refused (:meth:`CallbackSpool.claim`); a claim already past
        that check can still win. The first attempts pass that finds no live
        claim attempts the teardown of every artifact of the state, and keeps
-       the token for a later pass when a removal or its sync fails. A missing
+       the token for a later pass when it ends without confirming a durable
+       teardown (a removal retried within the pass may still succeed). A missing
        ``attempts/`` (a torn-down or pre-upgrade plugin dir) skips this step.
     2. **Close the link.** ``pending/<h>.json`` is unlinked and ``pending/``
        fsynced strictly, also when the pending is already gone, so a retry
@@ -880,7 +883,7 @@ def _ack(root: Path, state_hash_hex: str) -> bool:
                 os.rename(pending, token, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
             except FileNotFoundError:
                 try:
-                    _write_new_file(token, dir_fd, b"")
+                    _write_new_file(token, dir_fd, b"", strict=True)
                 except FileExistsError:
                     pass         # already acked — still witness it
             _fsync_strict(dir_fd, ATTEMPTS_DIR)
