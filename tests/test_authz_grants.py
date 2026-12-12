@@ -2466,6 +2466,12 @@ class TestUndeclaredArgs:
         lone = authz_grants._deny_undeclared("send", [long], _obj())
         assert ("x" * 63 + "…, so it would") in lone and ("x" * 64) not in lone
 
+    def test_the_refusal_says_it_for_one_name_and_them_for_several(self):
+        one = authz_grants._deny_undeclared("send", ["priority"], _obj(to=_STR))
+        assert "does not take priority, so it would never receive it. " in one
+        two = authz_grants._deny_undeclared("send", ["a", "b"], _obj(to=_STR))
+        assert "does not take a, b, so it would never receive them. " in two
+
     @pytest.mark.parametrize("plugin, tool", [
         (plugin, tool) for plugin in ("gmail", "google_calendar")
         for tool in _FASTMCP[plugin]])

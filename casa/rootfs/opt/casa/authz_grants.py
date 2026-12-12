@@ -720,7 +720,8 @@ def _deny_undeclared(tool: str, paths: "list[str]", schema: object) -> str:
         listed += ", …"
     return (
         f"not executed: {name(tool)} does not take {shown}, so it would never "
-        f"receive them. Its top-level arguments are: {listed or '(none)'}. Call it "
+        f"receive {'it' if len(paths) == 1 else 'them'}. Its top-level arguments "
+        f"are: {listed or '(none)'}. Call it "
         "again with the declared names; nothing was asked or approved.")
 
 

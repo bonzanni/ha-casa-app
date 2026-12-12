@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.397.1] - 2026-12-12
+
+### Fixed
+
+- When Casa refuses a protected call because it names one argument the tool does not take, its message to the assistant now says the tool "would never receive it" instead of "them" (#1791).
+
 ## [0.397.0] - 2026-12-11
 
 ### Changed
