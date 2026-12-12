@@ -831,26 +831,28 @@ def ack(plugin_dir: Path | str, state_hash_hex: str) -> bool:
        call whose rename succeeded and whose fsync failed leaves the source
        absent, and the retry must witness it. A claim that observes the
        token is refused (:meth:`CallbackSpool.claim`); a claim already past
-       that check can still win. The next attempts pass that finds no live
-       claim tears every artifact of the state down. A missing
+       that check can still win. The first attempts pass that finds no live
+       claim attempts the teardown of every artifact of the state, and keeps
+       the token for a later pass when a removal or its sync fails. A missing
        ``attempts/`` (a torn-down or pre-upgrade plugin dir) skips this step.
     2. **Close the link.** ``pending/<h>.json`` is unlinked and ``pending/``
        fsynced strictly, also when the pending is already gone, so a retry
        witnesses an earlier unlink. Only a missing ``pending/`` skips this
-       step; any other failure to open it or to unlink raises.
+       step.
     3. **Answer from the probes.** ``.claims/<h>``, the claim temp,
        ``results/<h>.json`` and ``pending/<h>.json`` are probed in that
        order, each for a CONFIRMED absence (a missing directory counts as
-       absent); a confirmed absence of the result name is made durable by a
-       strict fsync of ``results/``. ``True``: the link is closed and nothing
-       of the state remains at the probes, durably. ``False``: closure could
-       not be confirmed; ack again later (a claim or a result still present
-       is one possible reason). The token stands either way. The consumer's
-       own ``results/.collect-<h>-*`` hold is not probed: the token retires
-       it on a later pass.
+       absent); a confirmed absence in ``.claims/`` and in ``results/`` is
+       made durable by a strict fsync of that directory. The consumer's own
+       ``results/.collect-<h>-*`` hold is not probed: the token retires it on
+       a later pass.
 
-    ``FsyncFailed`` and any ``OSError`` other than a missing directory or
-    file PROPAGATE: the ack is not settled, ack again.
+    ``True``: the link is closed and nothing of the state remains at the
+    probes, durably. ``False``: closure could not be confirmed; ack again. A
+    claim or a result still present is one reason; any I/O failure (an
+    ``OSError``, ``FsyncFailed`` included, in the token, the removal, a probe
+    or a sync) is another, and may come before the token exists. ack never
+    raises on I/O.
 
     The answer relies on casa's one spool owner (casa-core), whose claim,
     publish and passes are serialized by the spool lock: a publish runs only
@@ -859,7 +861,13 @@ def ack(plugin_dir: Path | str, state_hash_hex: str) -> bool:
     """
     if not _is_hash(state_hash_hex):
         raise ValueError("malformed state hash")
-    root = Path(plugin_dir)
+    try:
+        return _ack(Path(plugin_dir), state_hash_hex)
+    except OSError:              # FsyncFailed included: not confirmed, ack again
+        return False
+
+
+def _ack(root: Path, state_hash_hex: str) -> bool:
     pending = f"{state_hash_hex}.json"
     token = f"{ACK_PREFIX}{state_hash_hex}"
     try:
@@ -891,25 +899,23 @@ def ack(plugin_dir: Path | str, state_hash_hex: str) -> bool:
             _fsync_strict(dir_fd, PENDING_DIR)
         finally:
             os.close(dir_fd)
-    return all(_confirmed_absent(root / sub, name, witness=sub == RESULTS_DIR)
-               for sub, name in (
-                   (CLAIMS_DIR, state_hash_hex),
-                   (CLAIMS_DIR, f"{TEMP_PREFIX}{state_hash_hex}"),
-                   (RESULTS_DIR, pending), (PENDING_DIR, pending)))
+    return (_confirmed_absent(root / CLAIMS_DIR,
+                              (state_hash_hex, f"{TEMP_PREFIX}{state_hash_hex}"))
+            and _confirmed_absent(root / RESULTS_DIR, (pending,))
+            and _confirmed_absent(root / PENDING_DIR, (pending,), witness=False))
 
 
-def _confirmed_absent(directory: Path, name: str, *, witness: bool = False) -> bool:
-    """True only on a confirmed ENOENT of *name* (or of *directory* itself).
-    With *witness*, the directory is then fsynced strictly, so an absence a
-    consumer's unsynced rename caused cannot be undone by a power loss."""
+def _confirmed_absent(directory: Path, names: tuple, *, witness: bool = True) -> bool:
+    """True only on a confirmed ENOENT of every one of *names* (or of
+    *directory* itself). With *witness*, the directory is then fsynced
+    strictly, so an absence another actor's unsynced rename or unlink caused
+    cannot be undone by a power loss."""
     try:
         dir_fd = os.open(directory, _DIR_FLAGS)
     except FileNotFoundError:
         return True
-    except OSError:
-        return False
     try:
-        if _marker_lstat(name, dir_fd) is not None:
+        if any(_marker_lstat(name, dir_fd) is not None for name in names):
             return False
         if witness:
             _fsync_strict(dir_fd, directory.name)

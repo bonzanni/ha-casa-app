@@ -51,7 +51,8 @@ is an operation whose loser is detectable: `mint` (publish-once `link(2)`), *col
 `.ack-<h>` token empty; then unlink the state's `pending/<h>.json` and probe what remains).
 True: the link is closed and nothing of the state remains at ack's probes, durably. False:
 closure could not be confirmed; the consumer acks again (a claim or a result still present is
-one possible reason). A claim that observes the state's `attempts/.ack-<h>` token, or cannot
+one possible reason, an I/O failure another, possibly before the token exists). Ack never
+raises on I/O. A claim that observes the state's `attempts/.ack-<h>` token, or cannot
 rule it out, loses like every other refusal; a claim already past that check can still win.
 These answers rest on one
 fact of the deployment: casa-core is the spool's one owner, and the spool lock serializes its
@@ -204,16 +205,17 @@ What it does not cover: "started" is not "ready". A first bring-up that failed t
 returns from `start_all` not ready, and its notes keep ERROR — the report a channel that never
 becomes ready gets, beside the channel's own bring-up ERROR.
 
-**INV-CB-012**: A claim that observes a consumer's ack token for its state, or cannot establish that there is none, is refused — including a claim of a pending that recovery restored; `ack` returns True only when the state's pending, claim, claim temp and published result are each confirmed absent, durably, and after it returns True no claim of the state succeeds and no result of it is published.
+**INV-CB-012**: A claim that observes a consumer's ack token for its state, or cannot establish that there is none, is refused — including a claim of a pending that recovery restored; `ack` returns True only when the state's pending, claim, claim temp and published result are each confirmed absent, durably, returns False on any I/O failure rather than raising, and after it returns True no claim of the state succeeds and no result of it is published.
 
 Enforced on both sides, in this order. `ack` (1) writes its token and fsyncs `attempts/`
 strictly, (2) unlinks the pending and fsyncs `pending/` strictly, also when the pending is
 already gone, so a retry witnesses an earlier unlink (only a missing `pending/` skips this
 step), and (3) probes `.claims/<h>`, the claim temp, `results/<h>.json` and `pending/<h>.json`
 in that order, each with a presence read that never takes an error for absence, and makes a
-confirmed absence of the result name durable with a strict fsync of `results/`, so a
-consumer's collect racing the probe cannot come undone in a power loss. A failed fsync
-(`FsyncFailed`) or any other I/O error raises: ack again. `CallbackSpool.claim`, under the
+confirmed absence in `.claims/` and in `results/` durable with a strict fsync of that
+directory, so a publisher's best-effort claim removal or a consumer's collect racing the probe
+cannot come undone in a power loss. Any I/O failure in these steps — the token, the removal,
+a probe or a strict fsync — answers False: ack again; it may come before the token exists. `CallbackSpool.claim`, under the
 spool lock, (a) refuses the state when `attempts/.ack-<h>` is present or unreadable (a missing
 `attempts/` rules a token out) and then (b) links the pending into `.claims/`. A claim whose
 check (a) runs after step 1 is refused. A claim whose check ran before step 1 can still win by
@@ -235,11 +237,13 @@ pass after an upgrade.
 
 ## Failure behavior
 
-**A consumer's ack cannot confirm the link is closed.** It returns False, or raises on an I/O
-fault; the token stands either way. The first attempts pass that finds no live claim of the
-state tears the flow down (the `callback_spool_recovery` job runs every five minutes); a
-result still present until then can be collected. Acking again returns True once nothing of
-the state remains at the probes (INV-CB-012).
+**A consumer's ack cannot confirm the link is closed.** It returns False, and the consumer
+acks again. A False from an I/O failure may come before the token exists. Once the token
+stands, the first attempts pass that finds no live claim of the state attempts the teardown
+(the `callback_spool_recovery` job runs every five minutes) and keeps the token for a later
+pass when a removal or its durability check fails; a result still present until then can be
+collected. Acking again returns True once nothing of the state remains at the probes
+(INV-CB-012).
 
 **A result write fails.** `done/publish_failed` is recorded before `publish_result` returns, and
 only that proven-durable record authorizes discarding the claim, which keeps the state consumed

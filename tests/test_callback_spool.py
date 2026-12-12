@@ -2176,11 +2176,11 @@ def test_ack_is_idempotent_on_enoent(spool):
     assert (_attempts(spool) / f".ack-{never}").exists()
 
 
-def test_ack_fsync_failure_propagates(spool, monkeypatch):
+def test_ack_fsync_failure_is_not_settled(spool, monkeypatch):
     """The ack witness must be crash-durable (spec §7): an fsync failure of
-    the attempts dir RAISES to the caller — the consumer must not treat an
-    unwitnessed ack as settled. (The rename may already have happened; that
-    is fine — the next ack call re-witnesses.)"""
+    the attempts dir answers False — the consumer must not treat an
+    unwitnessed ack as settled, and acks again. (The rename may already have
+    happened; that is fine — the next ack call re-witnesses.)"""
     now = time.time()
     h = state_hash("ack-unwitnessed")
     assert spool.write_attempt(PLUGIN, h, _attempt_rec(h, now)) is True
@@ -2189,8 +2189,7 @@ def test_ack_fsync_failure_propagates(spool, monkeypatch):
         raise cs.FsyncFailed(errno.EIO, "injected")
 
     monkeypatch.setattr(cs, "_fsync_strict", boom)
-    with pytest.raises(cs.FsyncFailed):
-        cs.ack(_pdir(spool), h)
+    assert cs.ack(_pdir(spool), h) is False
 
 
 def test_ack_retried_after_a_lost_witness_rewitnesses_the_rename(
@@ -2214,15 +2213,15 @@ def test_ack_retried_after_a_lost_witness_rewitnesses_the_rename(
 
     monkeypatch.setattr(cs, "_fsync_strict", fail_first)
 
-    with pytest.raises(cs.FsyncFailed):
-        cs.ack(_pdir(spool), h)
+    assert cs.ack(_pdir(spool), h) is False
     assert (_attempts(spool) / f".ack-{h}").exists(), "the rename DID happen"
 
     assert cs.ack(_pdir(spool), h) is True
 
-    # attempts/ (the failed first call), then attempts/, pending/ and results/
-    # on the retry: both ENOENT arms witness, and so does the result probe.
-    assert calls["n"] == 4, "the ENOENT arms fsync — True means witnessed"
+    # attempts/ (the failed first call), then attempts/, pending/, .claims/
+    # and results/ on the retry: both ENOENT arms witness, and so do the
+    # claim and result probes.
+    assert calls["n"] == 5, "the ENOENT arms fsync — True means witnessed"
 
 
 def test_strict_write_proves_the_plugin_parent_durable_on_every_call(
@@ -4193,6 +4192,17 @@ def _minted(spool, state):
     return state_hash(state)
 
 
+def test_an_ack_does_not_settle_while_a_claim_temp_remains(spool):
+    """Pins INV-CB-012: the claim temp is one of ack's probes."""
+    h = _minted(spool, "abort-claim-temp")
+    temp = _claims(spool) / f"{cs.TEMP_PREFIX}{h}"
+    temp.parent.mkdir(exist_ok=True)
+    temp.write_bytes(b"")
+    assert cs.ack(_pdir(spool), h) is False
+    temp.unlink()
+    assert cs.ack(_pdir(spool), h) is True
+
+
 def test_an_ack_before_any_pass_kills_the_link_at_once(spool):
     """Pins INV-CB-012."""
     h = _minted(spool, "abort-early")
@@ -4237,7 +4247,8 @@ def test_a_pickup_racing_the_ack_probe_is_made_durable_before_true(spool, monkey
     """Pins INV-CB-012: the consumer's collect renames the result after ack's
     last directory sync and before its result probe. The rename is not yet
     durable, and a power loss would bring the result back, so ack must sync
-    results/ itself before it answers True; when that sync fails it raises."""
+    results/ itself before it answers True; when that sync fails it answers
+    False."""
     h, _claim = _publish(spool, "abort-raced")
     real = cs._fsync_strict
     synced: list = []
@@ -4263,15 +4274,84 @@ def test_a_pickup_racing_the_ack_probe_is_made_durable_before_true(spool, monkey
             cs.collect(_pdir(spool), h2)
 
     monkeypatch.setattr(cs, "_fsync_strict", collect_then_fail_results)
-    with pytest.raises(cs.FsyncFailed):
-        cs.ack(_pdir(spool), h2)
+    assert cs.ack(_pdir(spool), h2) is False
 
 
-def test_an_ack_that_cannot_unlink_or_open_pending_raises_and_a_retry_settles(
+def test_a_claim_absence_is_made_durable_before_true(spool, monkeypatch):
+    """Pins INV-CB-012: a publisher's last .claims/ sync is best effort, so
+    ack syncs .claims/ itself once the claim and its temp are confirmed
+    absent, and answers False when that sync fails."""
+    h, _claim = _publish(spool, "abort-claim-witness")
+    cs.collect(_pdir(spool), h)
+    real = cs._fsync_strict
+    synced: list = []
+
+    def spy(fd, what):
+        real(fd, what)
+        synced.append(what)
+
+    monkeypatch.setattr(cs, "_fsync_strict", spy)
+    assert cs.ack(_pdir(spool), h) is True
+    assert cs.CLAIMS_DIR in synced
+
+    h2, _claim2 = _publish(spool, "abort-claim-witness-fails")
+    cs.collect(_pdir(spool), h2)
+
+    def fail_claims(fd, what):
+        if what == cs.CLAIMS_DIR:
+            raise cs.FsyncFailed(errno.EIO, "injected")
+        real(fd, what)
+
+    monkeypatch.setattr(cs, "_fsync_strict", fail_claims)
+    assert cs.ack(_pdir(spool), h2) is False
+
+
+@pytest.mark.parametrize("fault", ["attempts-open", "token-write", "pending-open",
+                                   "pending-unlink", "probe-open", "probe-lstat"])
+def test_ack_never_raises_on_io_and_a_retry_settles(spool, monkeypatch, fault):
+    """Pins INV-CB-012: any I/O failure in ack — the token, the pending's
+    removal, a probe or a strict sync — answers False ("ack again"), never
+    an exception, and the retry closes the link once the fault clears."""
+    h = _minted(spool, f"abort-io-{fault}")
+    real_open, real_unlink = os.open, os.unlink
+    real_write, real_lstat = cs._write_new_file, cs._marker_lstat
+
+    def fail_open(suffix):
+        def opener(path, *a, **kw):
+            if str(path).endswith(suffix):
+                raise OSError(errno.EMFILE, "injected")
+            return real_open(path, *a, **kw)
+        return opener
+
+    def denied(path, *a, **kw):
+        if str(path).endswith(f"{h}.json"):
+            raise PermissionError(errno.EACCES, "injected")
+        return real_unlink(path, *a, **kw)
+
+    def no_write(*a, **kw):
+        raise OSError(errno.ENOSPC, "injected")
+
+    def no_lstat(*a, **kw):
+        return cs._LSTAT_ERROR      # a failed read: presence unknown
+
+    patch = {"attempts-open": (cs.os, "open", fail_open(cs.ATTEMPTS_DIR)),
+             "token-write": (cs, "_write_new_file", no_write),
+             "pending-open": (cs.os, "open", fail_open(cs.PENDING_DIR)),
+             "pending-unlink": (cs.os, "unlink", denied),
+             "probe-open": (cs.os, "open", fail_open(cs.RESULTS_DIR)),
+             "probe-lstat": (cs, "_marker_lstat", no_lstat)}[fault]
+    with monkeypatch.context() as m:
+        m.setattr(*patch)
+        assert cs.ack(_pdir(spool), h) is False
+    assert cs.ack(_pdir(spool), h) is True
+    assert not (_pending(spool) / f"{h}.json").exists()
+
+
+def test_an_ack_that_cannot_unlink_or_open_pending_is_not_settled(
         spool, monkeypatch):
     """Pins INV-CB-012: only a missing pending/ skips the unlink and its sync.
-    Any other failure to open pending/ or to unlink the pending raises, and
-    the retry, once the fault clears, closes the link."""
+    Any other failure to open pending/ or to unlink the pending answers
+    False, and the retry, once the fault clears, closes the link."""
     h = _minted(spool, "abort-unlink-fault")
     real_unlink, real_open = os.unlink, os.open
 
@@ -4281,8 +4361,7 @@ def test_an_ack_that_cannot_unlink_or_open_pending_raises_and_a_retry_settles(
         return real_unlink(path, *a, **kw)
 
     monkeypatch.setattr(cs.os, "unlink", denied)
-    with pytest.raises(PermissionError):
-        cs.ack(_pdir(spool), h)
+    assert cs.ack(_pdir(spool), h) is False
     assert (_pending(spool) / f"{h}.json").exists()
     monkeypatch.setattr(cs.os, "unlink", real_unlink)
 
@@ -4292,8 +4371,7 @@ def test_an_ack_that_cannot_unlink_or_open_pending_raises_and_a_retry_settles(
         return real_open(path, *a, **kw)
 
     monkeypatch.setattr(cs.os, "open", no_fds)
-    with pytest.raises(OSError):
-        cs.ack(_pdir(spool), h)
+    assert cs.ack(_pdir(spool), h) is False
     monkeypatch.setattr(cs.os, "open", real_open)
     assert cs.ack(_pdir(spool), h) is True
     assert not (_pending(spool) / f"{h}.json").exists()
@@ -4453,7 +4531,7 @@ def test_a_token_without_an_attempt_is_consumed_by_the_next_pass(spool):
     assert spool.list_attempts(PLUGIN) == []
 
 
-def test_an_unlink_witness_failure_propagates(spool, monkeypatch):
+def test_an_unlink_witness_failure_is_not_settled(spool, monkeypatch):
     h = _minted(spool, "abort-unwitnessed")
     real = cs._fsync_strict
 
@@ -4463,13 +4541,11 @@ def test_an_unlink_witness_failure_propagates(spool, monkeypatch):
         return real(fd, what)
 
     monkeypatch.setattr(cs, "_fsync_strict", fail_pending)
-    with pytest.raises(cs.FsyncFailed):
-        cs.ack(_pdir(spool), h)
+    assert cs.ack(_pdir(spool), h) is False
     assert _token(spool, h).exists()
     # The retry finds the pending gone; it must still witness pending/ before
-    # it answers, so with the fault still there it raises again.
-    with pytest.raises(cs.FsyncFailed):
-        cs.ack(_pdir(spool), h)
+    # it answers, so with the fault still there it answers False again.
+    assert cs.ack(_pdir(spool), h) is False
     monkeypatch.setattr(cs, "_fsync_strict", real)
     assert cs.ack(_pdir(spool), h) is True
 

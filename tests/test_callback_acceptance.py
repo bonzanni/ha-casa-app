@@ -839,8 +839,7 @@ async def test_witness_chain_at_every_consumer_crash_point(facility, monkeypatch
 
     with monkeypatch.context() as m:
         m.setattr(callback_spool, "_fsync_strict", crash)
-        with pytest.raises(callback_spool.FsyncFailed):
-            callback_spool.ack(facility.plugin_dir(plugin), h5)
+        assert callback_spool.ack(facility.plugin_dir(plugin), h5) is False
     assert facility.artifacts(plugin, h5) == {"pending", "ack_token"}
     assert (await _browser_redirect(facility, eff, state5)).status == 303
     assert facility.artifacts(plugin, h5) == {"pending", "ack_token"}, \
