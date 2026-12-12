@@ -1245,18 +1245,21 @@ sentence by pairing the tool name with a `summary` template in the manifest:
 `{period}` is filled in from that call's own arguments ("Delete the invoice
 draft for 2025-05"). The model that writes the approval card is given that
 sentence, and Casa's own card, when the model does not answer in time, shows it
-under the title. Neither card shows the raw arguments or the tool's id; the
-approval still binds exactly them.
+under the title. Neither card shows the raw arguments, and the tool's id
+appears only when the plugin's name for the tool cannot be matched to the call
+one to one, in place of that name and without the summary; the approval still
+binds exactly them.
 
 Casa's own card lists the call's arguments in the order your tool's input
 schema declares them, and shows at most twelve lines, so declare the arguments
 a person must check first in your tool's signature.
 
 A protected call that passes an argument your tool's input schema does not
-declare, at any depth, is refused before any card is posted, and the agent is
+declare, at a level Casa can check, is refused before any card is posted, and the agent is
 told the names; a schema that does not set `additionalProperties` counts as
 closed. Casa checks plain typed schemas (objects, arrays, typed values,
-optional values, references into `$defs`). For unions of objects, pattern
+optional values, `#/$defs/<Name>` references as pydantic writes them). For
+unions of objects, other references, pattern
 properties and the like, the card says its details were not checked. The check
 is about names: the card shows the values as the agent sent them. Keep the
 plugin to one stdio server, so Casa can list its tools; otherwise its cards

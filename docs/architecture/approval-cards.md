@@ -33,8 +33,9 @@ soon as it is written, with one exception: a protected tool call's card raised o
 answers in the card's own chat is posted after that turn's reply, within a deadline counted
 from the registration ([`plugin-authorization.md`](plugin-authorization.md), INV-PLUG-061).
 The raw request —
-the canonical JSON, the full tool id, the digests — is not on the posted card; the approval
-binds exactly those all the same.
+the canonical JSON, the full tool id, the digests — is not on the posted card, except the full
+tool id in Casa's own title for a declared name that does not map one to one to the call
+(INV-PLUG-063); the approval binds exactly those all the same.
 
 **A separate model writes the card from the request's facts** (`approval_card.write_card`).
 It is one query with no tools and no session (`_ask`: built-in tools removed, Bash, Task,

@@ -1240,6 +1240,19 @@ class TestChallengeAtomicRegistration:
         assert req.facts["tool_description"] is None and req.facts["input_schema"] is None
         assert req.facts["what_the_plugin_says_it_does"] is None
 
+    async def test_a_reference_casa_does_not_follow_leaves_the_card_unchecked(self):
+        import tool_descriptions
+
+        for schema in (_EMPTY_TOKEN_REF, _NESTED_ID_REF):
+            key = _key(tool_name="mcp__plugin_p_s__store_row")
+            tool_descriptions._cache[(key.artifact_id, "store_row")] = {
+                "description": None, "inputSchema": schema}
+            req = ChallengeCoordinator._tool_card_request(
+                key, tool_name="mcp__plugin_p_s__store_row",
+                canonical_json='{"row":{"count":1}}', enforcement_role="assistant",
+                summary=None, display_name="Ellen", plugin="p", declared_tool="store_row")
+            assert req.note == authz_grants.UNCHECKED_NOTE
+
     async def test_the_fallback_follows_the_listed_schema_order(self, monkeypatch):
         """#1790: Casa's own card lists the top-level arguments in the order
         the tool's listed input schema declares them, not alphabetically."""
@@ -2218,7 +2231,9 @@ def test_resident_doctrine_scopes_a_denial_to_one_call(resident):
 # Input schemas exactly as FastMCP (mcp 1.28.1) lists them for the tools of a
 # probe server: send(payload: Payload), a plain and a discriminated Mail | File
 # union, retitle(change_title: str | None) and shapes(opt: Item | None,
-# many: list[Item], by_key: dict[str, Item], free: dict).
+# many: list[Item], by_key: dict[str, Item], free: dict); and, under "gmail"
+# and "google_calendar", the protected tools of those two plugins as their
+# servers list them.
 _FASTMCP = json.loads(
     (Path(__file__).parent / "fixtures" / "fastmcp_schemas.json").read_text())
 
@@ -2256,6 +2271,42 @@ def _defs(defs, **props):
 
 
 _NUM, _NULL = {"type": "number"}, {"type": "null"}
+
+
+# Two valid local references a validator resolves elsewhere than a naive
+# walk: an empty pointer token, and a path that crosses a nested resource.
+_EMPTY_TOKEN_REF = {
+    "$defs": {"": {"$defs": {"Row": {"type": "object", "patternProperties": {"^c": _INT}}}},
+              "$defs": {"Row": _obj(count=_INT)}},
+    "type": "object", "properties": {"row": {"$ref": "#/$defs//$defs/Row"}}}
+_NESTED_ID_REF = {
+    "$defs": {"Bundle": {"$id": "https://example.com/bundle",
+                         "$defs": {"Entry": {"$ref": "#/$defs/Row"},
+                                   "Row": {"type": "object",
+                                           "patternProperties": {"^c": _INT}}}},
+              "Row": _obj(count=_INT)},
+    "type": "object", "properties": {"row": {"$ref": "#/$defs/Bundle/$defs/Entry"}}}
+
+
+def _sample(root, node, full):
+    """Arguments a model could send for *node*: every declared name when
+    *full*, else only the required ones."""
+    while "$ref" in node:
+        node = root["$defs"][node["$ref"].rsplit("/", 1)[1]]
+    for comb in ("anyOf", "oneOf", "allOf"):
+        if comb in node:
+            branch = next(b for b in node[comb] if b.get("type") != "null")
+            return _sample(root, branch, full)
+    if "enum" in node:
+        return node["enum"][0]
+    kind = node.get("type")
+    if kind == "object":
+        props = node.get("properties", {})
+        return {k: _sample(root, props[k], full)
+                for k in (props if full else node.get("required", []))}
+    if kind == "array":
+        return [_sample(root, node.get("items", _STR), full)]
+    return {"integer": 1, "number": 1.5, "boolean": True}.get(kind, "x")
 
 
 def _deep_schema():
@@ -2343,6 +2394,20 @@ class TestUndeclaredArgs:
                                          "patternProperties": {"^c": _INT}}}},
              "Row": _obj(count=_INT)},
             a={"$ref": "#/$defs/Inner"})),
+        # only "#/$defs/<one plain name>" is followed
+        ({"a": 1}, _defs({"a/b": _INT}, a={"$ref": "#/$defs/a~1b"})),
+        ({"a": 1}, _defs({"a~b": _INT}, a={"$ref": "#/$defs/a~0b"})),
+        ({"a": 1}, _defs({"a/b": _INT}, a={"$ref": "#/$defs/a/b"})),
+        ({"a": 1}, _defs({"a~1b": _INT}, a={"$ref": "#/$defs/a~1b"})),
+        ({"a": 1}, _defs({"": _INT}, a={"$ref": "#/$defs/"})),
+        ({"a": 1}, _defs({"A": _INT}, a={"$ref": "#/$defz/A"})),
+        ({"a": 1}, _defs({"A": _INT, "B": {"anyOf": [{"$id": "https://example.com/b"}]}},
+                         a={"$ref": "#/$defs/A"})),
+        ({"a": 1}, {"definitions": {"A": _INT}, "type": "object",
+                    "properties": {"a": {"$ref": "#/definitions/A"}}}),
+        ({"a": 1}, _defs({"A": _obj(b=_INT)}, a={"$ref": "#/$defs/A/properties/b"})),
+        ({"row": {"count": 1}}, _EMPTY_TOKEN_REF),
+        ({"row": {"count": 1}}, _NESTED_ID_REF),
         # a percent-encoded fragment names "field name", not "field%20name"
         ({"a": {"count": 1}}, _defs(
             {"field name": {"type": "object", "patternProperties": {"^c": _INT}},
@@ -2376,9 +2441,6 @@ class TestUndeclaredArgs:
     @pytest.mark.parametrize("args, schema", [
         ({"a": 3}, _obj(a=_NUM)),                                      # an integer is a number
         ({"a": 1.5}, _obj(a=_NUM)),
-        ({"a": 1}, _defs({"a/b": _INT}, a={"$ref": "#/$defs/a~1b"})),  # JSON pointer escapes
-        ({"a": 1}, _defs({"a~b": _INT}, a={"$ref": "#/$defs/a~0b"})),
-        ({"a": 1}, _defs({"a~1b": _INT}, a={"$ref": "#/$defs/a~01b"})),
         ({"a": 3}, _obj(a={"oneOf": [_INT, _NULL]})),
         ({"a": 3}, _obj(a={"allOf": [_INT]})),
         ({"a": 3}, _obj(a={"anyOf": [_NUM, _STR]})),
@@ -2403,6 +2465,14 @@ class TestUndeclaredArgs:
         assert listed.split(", ") == [f"d{i:02d}" for i in range(40)] + ["…"]
         lone = authz_grants._deny_undeclared("send", [long], _obj())
         assert ("x" * 63 + "…, so it would") in lone and ("x" * 64) not in lone
+
+    @pytest.mark.parametrize("plugin, tool", [
+        (plugin, tool) for plugin in ("gmail", "google_calendar")
+        for tool in _FASTMCP[plugin]])
+    def test_the_real_plugins_schemas_are_checked(self, plugin, tool):
+        schema = _FASTMCP[plugin][tool]
+        for full in (False, True):
+            assert _undeclared_args(_sample(schema, schema, full), schema) == [], full
 
     def test_a_single_all_of_branch_is_walked(self):
         schema = _defs({"X": _obj(x=_INT)}, a={"allOf": [{"$ref": "#/$defs/X"}]})

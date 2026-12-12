@@ -92,7 +92,8 @@ tool's input schema is listed, a name it does not declare at a level Casa checks
 a card, since the hook refuses such a call first; when the call could not be checked — no
 listed schema, even for a call without arguments, or a part of it Casa does not check — the
 card says so in a line of Casa's own (INV-PLUG-064). The canonical
-arguments and the full tool id are not on the card; the grant binds exactly them all the same,
+arguments are not on the card, nor is the full tool id, except in place of a declared name that
+does not map one to one to the call (INV-PLUG-063); the grant binds exactly them all the same,
 and registration measures the challenge text Casa renders from them
 (`render_challenge_message`), refusing an oversized one before anything is posted. The card
 is written from the model's own tool arguments, so it is model text: `register_challenge`
@@ -103,7 +104,7 @@ unopened-file line carries the same Casa line as the turn's other
 output ([`output-boundary.md`](output-boundary.md)). A challenge whose request settles while
 its card is being written posts nothing (INV-PLUG-060).
 
-**INV-PLUG-064**: A protected tool call is checked against the tool's listed input schema before any grant is consumed or any challenge raised; a call carrying an argument name, at any depth, that the schema does not declare at that level is denied, naming it, unless the schema explicitly accepts other names there; and when the schema cannot be had within the wait, or any part of the call is outside what the check models, the call's card carries a line of Casa's own saying its details were not checked.
+**INV-PLUG-064**: A protected tool call is checked against the tool's listed input schema before any grant is consumed or any challenge raised; a call carrying an argument name, at a level Casa can check, that the schema does not declare at that level is denied, naming it, unless the schema explicitly accepts other names there; and when the schema cannot be had within the wait, or any part of the call is outside what the check models, the call's card carries a line of Casa's own saying its details were not checked.
 
 A tool's MCP server drops an argument its schema does not declare (pydantic ignores unknown
 fields) and the call still succeeds, so a card could otherwise show a detail the tool never
@@ -112,8 +113,9 @@ before the grant key is formed: `tool_descriptions.described` gives the schema, 
 to ten seconds for a listing in flight or starting one that is due
 ([`approval-cards.md`](approval-cards.md)), and `authz_grants._undeclared_args` walks the
 whole call against it. The walk is a positive rule: it answers "checked" only for what it
-fully models — local `$ref`s (into `$defs` or `definitions`) with nothing but annotations
-beside them, no percent-encoded fragment and no nested `$id` resource on the way, objects and arrays whose
+fully models — `$ref`s of the one form pydantic writes, `#/$defs/<Name>` with a plain name
+(no `/`, `~` or `%`) and nothing but annotations beside them, in a schema with no nested `$id`
+(any other reference is not checked), objects and arrays whose
 declared `type` matches the value, scalars of the declared type, `anyOf`/`oneOf` of one
 branch plus `null`, and unions of bare scalar types for a scalar value — and an object level
 with `properties` and no `additionalProperties` counts as closed, as `false` does;

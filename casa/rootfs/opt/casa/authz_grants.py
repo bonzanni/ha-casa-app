@@ -495,7 +495,7 @@ def _schema_order(schema: object) -> "list[str]":
 # A tool's MCP server drops an argument its input schema does not declare
 # (pydantic ignores unknown fields), and the call still succeeds. The check
 # below is a positive rule: it answers "checked" only for what it fully
-# models -- local references, typed objects and arrays, typed scalars of the
+# models -- "#/$defs/<Name>" references, typed objects and arrays, typed scalars of the
 # supplied type, nullable or scalar unions -- and "not checked" for anything
 # else, which the card then says. It is about NAMES: a value the tool's own
 # validation converts on the way in is shown as the agent sent it.
@@ -546,34 +546,45 @@ def _decodable_text(value: str) -> bool:
     return decoded is None or isinstance(decoded, (list, dict))
 
 
+def _has_nested_id(root: dict) -> bool:
+    """True when a node below *root* carries ``$id``."""
+    stack = [v for k, v in root.items() if k != "$id"]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            if "$id" in node:
+                return True
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    return False
+
+
 class _ArgCheck:
     def __init__(self, root: dict) -> None:
         self.root = root
         self.found: list[tuple[str, ...]] = []
         self.unchecked = False
         self.budget = _CHECK_VISIT_MAX
+        self.nested_id = _has_nested_id(root)
 
     def resolve(self, node: object) -> object:
-        """*node* with local ``$ref``s followed (siblings that are only
-        annotations, as pydantic writes them, are dropped); None for a
-        remote, broken or cyclic one, one beside any other keyword, one with
-        a percent-encoded fragment, and any node below the root that opens a
-        resource of its own (``$id``), where references mean something else."""
+        """*node* with ``$ref``s of the one form pydantic writes followed,
+        ``#/$defs/<Name>`` with a plain name, and only beside annotations;
+        None for any other reference, and for every reference in a schema
+        that nests an ``$id`` (a resource of its own, where references mean
+        something else)."""
         for _ in range(_CHECK_REF_HOPS_MAX):
-            if isinstance(node, dict) and "$id" in node and node is not self.root:
-                return None
             if not isinstance(node, dict) or "$ref" not in node:
                 return node
-            ref = node["$ref"]
-            if (not isinstance(ref, str) or not ref.startswith("#") or "%" in ref
-                    or set(node) - _CHECK_ANNOTATIONS - {"$ref"}):
+            ref, defs = node["$ref"], self.root.get("$defs")
+            name = ref[len("#/$defs/"):] if isinstance(ref, str) else ""
+            if (not isinstance(ref, str) or not ref.startswith("#/$defs/")
+                    or not name or set(name) & set("/~%") or self.nested_id
+                    or set(node) - _CHECK_ANNOTATIONS - {"$ref"}
+                    or not isinstance(defs, dict) or name not in defs):
                 return None
-            node = self.root
-            for part in (p for p in ref[1:].split("/") if p):
-                part = part.replace("~1", "/").replace("~0", "~")
-                if not isinstance(node, dict) or part not in node:
-                    return None
-                node = node[part]
+            node = defs[name]
         return None
 
     def walk(self, value: object, node: object, path: tuple, depth: int) -> None:
