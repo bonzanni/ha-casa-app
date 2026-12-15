@@ -87,6 +87,7 @@
   tests:
     - tests/test_plugin_store_setup_env.py
     - tests/test_plugin_env_conf.py
+    - tests/test_plugin_env_reload_next_step.py
     - tests/test_plugin_outbox.py
   related: [architecture/plugin-setup.md, architecture/plugins.md, architecture/configuration.md]
   defines_invariants: [INV-PLUG-008, INV-PLUG-009]

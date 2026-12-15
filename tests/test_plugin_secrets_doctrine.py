@@ -82,6 +82,27 @@ def test_secrets_recipe_says_when_a_running_agent_takes_the_new_values():
     assert "inherit env at next spawn" not in text
 
 
+def test_secrets_recipe_reloads_the_agents_the_result_names():
+    """Wiring the secrets of an installed plugin takes three steps in order:
+    the plugin_env reload, the reload of each agent its result names, and the
+    verification. No commit stands in for the second."""
+    text = _read(_SECRETS)
+    order = text[text.index("## Canonical order"):]
+    steps = [order.index(call) for call in (
+        'casa_reload(scope="plugin_env")',
+        'casa_reload(scope="agent", role="<role>")',
+        "verify_plugin_state(")]
+    assert steps == sorted(steps)
+    assert ("An agent that was left without the plugin because a required value "
+            "was missing does not get it at its next message") in text
+    assert "The reload's result names each such agent under `reload_next`." in text
+    # an agent Casa could not check is not one that needs nothing
+    assert "`reload_unchecked` lists agents Casa could not check" in text
+    assert "With neither field in the result, no agent has to be reloaded." in text
+    assert "a secrets-only commit is empty and reloads nothing" in text
+    assert "then reloads the roles" not in text
+
+
 def test_add_recipe_makes_wiring_a_required_stage():
     text = _read(_ADD)
     # #1077: the vault-search account is owed for every required variable (the

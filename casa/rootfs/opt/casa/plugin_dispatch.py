@@ -86,16 +86,17 @@ def execution_target(entry: dict) -> "tuple[str | None, str | None]":
     return None, None
 
 
-def execution_ready(agent, plugin: str, artifact_id: str) -> bool:
+def execution_ready(agent, plugin: str, artifact_id: str) -> "bool | None":
     """Whether *agent*'s NEXT session build will carry ``plugin@artifact_id``
     (#423 r2, Sol 1/Terra 1). An agent with no published binding snapshot is
     ready — it is unresolved and resolves the CURRENT registry snapshot and
     environment on its next turn (verify's FR3 readiness rule); a published
     snapshot must already contain the exact artifact, because a snapshot
     built while the plugin was env-withheld keeps excluding it until an
-    agent reload. A missing agent is not ready."""
+    agent reload. A missing agent is not ready either, and answers None: no
+    reload of it would help."""
     if agent is None:
-        return False
+        return None
     snap = getattr(agent, "plugin_binding_snapshot", None)
     if snap is None:
         return True

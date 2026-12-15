@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.397.2] - 2026-12-15
+
+### Fixed
+
+- When a plugin was installed before its passwords or keys were filled in, giving Casa those values later reported success, yet the plugin stayed missing from the agent it was for, and its approved setup waited, until that agent happened to be reloaded or Casa restarted. The configurator is now told which agents still have to be reloaded, and reloads them as part of filling in the values, so the plugin loads and a setup you approved for it runs.
+- While such a setup waits, the plugin health report now says which agent must be reloaded instead of "waiting for plugin secrets" when the secrets are already there.
+
 ## [0.397.1] - 2026-12-12
 
 ### Fixed

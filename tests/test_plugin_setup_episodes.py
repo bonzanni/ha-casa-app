@@ -629,7 +629,8 @@ async def test_execution_gate_holds_until_target_can_load_plugin(wired,
     assert wired["dispatches"] == []
     ep = pse.episodes()[0]
     assert ep["status"] == "pending"
-    assert "waiting for target agent" in (ep.get("last_error") or "")
+    assert ep["last_error"] == (
+        "assistant must be reloaded to load this plugin before its setup can run")
     ready["v"] = True
     await _drain_pending(wired)                        # post-agent-reload kick
     assert len(wired["dispatches"]) == 1
