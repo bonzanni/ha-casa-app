@@ -293,6 +293,61 @@ async def _trigger_secret_probe(snapshot: Any) -> dict:
         return {"trigger_secrets_error": f"{type(exc).__name__}: {exc}"}
 
 
+def _withheld_but_ready(agent: Any) -> list[str]:
+    """The plugins *agent*'s published binding withheld for a missing setting
+    and that have every required one now. Read-only."""
+    import plugin_registry
+    from plugin_grants import blocking_unresolved_env_vars_for_resolved
+    snapshot = getattr(agent, "plugin_binding_snapshot", None)
+    if snapshot is None:
+        return []
+    withheld = {(i.target, i.name) for i in snapshot.resolution.issues
+                if i.reason_code == "env_unresolved"}
+    return sorted(
+        rp.name for target in {target for target, _ in withheld}
+        for rp in plugin_registry.resolve_for(target).plugins
+        if (target, rp.name) in withheld
+        and not blocking_unresolved_env_vars_for_resolved(rp))
+
+
+async def _reload_next(scope: str, envelope: dict, runtime: Any) -> dict:
+    """What a plugin_env reload leaves to do: ``reload_next``, one sentence
+    per agent running without a plugin that resolves now, naming the reload
+    that loads it, and ``reload_unchecked``, the agents for which that could
+    not be told. The binding is the agent's until its own reload, and whether
+    to replace an agent now is the caller's decision.
+
+    The lookups read artifact files, so they run off the loop and outside the
+    reload locks. Another reload can replace an agent meanwhile: only what
+    still describes the agent in service is returned."""
+    if scope != "plugin_env" or envelope["status"] != "ok":
+        return {}
+
+    def look(agents: dict) -> "dict[str, list[str] | None]":
+        found: "dict[str, list[str] | None]" = {}
+        for role, agent in agents.items():
+            try:
+                found[role] = _withheld_but_ready(agent)
+            except Exception:  # noqa: BLE001 — the reload itself stands
+                logger.warning("could not tell whether %s has to be reloaded",
+                               role, exc_info=True)
+                found[role] = None
+        return found
+
+    looked_at = dict(getattr(runtime, "agents", None) or {})
+    found = await asyncio.to_thread(look, looked_at)
+    # No await from here to the dispatcher's return.
+    found = {role: names for role, names in found.items()
+             if runtime.agents.get(role) is looked_at[role]}
+    named = [f"{role} is running without {', '.join(names)}, though every "
+             f"setting that was missing is there now: reload it with "
+             f"casa_reload scope=agent role={role} to load the plugin"
+             for role, names in found.items() if names]
+    unchecked = [role for role, names in found.items() if names is None]
+    return {**({"reload_next": named} if named else {}),
+            **({"reload_unchecked": unchecked} if unchecked else {})}
+
+
 def _lock_key(scope: str, role: str | None) -> str:
     if scope in ("agent", "triggers"):
         return f"{scope}:{role or ''}"
@@ -501,6 +556,7 @@ async def dispatch(
             else:
                 await rw.release_read()
         envelope.update(await _trigger_secret_probe(secret_snapshot))
+        envelope.update(await _reload_next(scope, envelope, runtime))
         return envelope
     finally:
         # Every exit: the ok envelope, a ReloadError or unexpected envelope,
@@ -1773,7 +1829,7 @@ async def reload_agent(runtime: Any, *, role: str | None = None) -> list[str]:
             f"live: {exc}",
         ) from exc
 
-    # #423 r2: a setup episode held on "waiting for target agent reload"
+    # #423 r2: a setup episode held until its agent is reloaded
     # becomes dispatchable now — the wake arrives via the trigger
     # re-registration above (trigger_reconcile kicks the setup worker on
     # every reconcile), pinned by

@@ -49,7 +49,8 @@ of them. Each is made live by the tool that writes it, or by the one reload you 
 - `plugin_add` / `plugin_update` / `plugin_assign` / `plugin_unassign` / `plugin_remove` —
   they reload, verify and commit their own change.
 - `set_plugin_env_reference` / `remove_plugin_env_reference` — `plugin-env.conf` is
-  gitignored: call `casa_reload(scope="plugin_env")` yourself (`recipes/plugin/secrets.md`).
+  gitignored: call `casa_reload(scope="plugin_env")` yourself, then reload each agent its
+  result names under `reload_next` (`recipes/plugin/secrets.md`).
 - `persona_install_commit`, `persona_remove`, `persona_prune` — the persona library is
   not tracked, and nothing loads a persona until it is applied: no reload.
 
@@ -74,6 +75,7 @@ committed. Report promptly after the commit.
 | `scope` | Tool | Required `role` | When |
 |---|---|---|---|
 | `plugin_env` | `casa_reload(scope='plugin_env')` | no | after `set_plugin_env_reference` or a `plugin-env.conf` edit — that file is gitignored, so no commit reloads it |
+| `agent` | `casa_reload(scope='agent', role=...)` | yes | for each agent a `plugin_env` reload names under `reload_next`: it was left without a plugin whose values were missing, and only its own reload loads it |
 | `config_sync` | `casa_reload(scope='config_sync')` | no | re-run the default-sync reconciler live (adds/updates from image defaults), then cascade `agents` + `policies` |
 | any scope | `casa_reload(scope=..., role=...)` | for `agent`, `triggers` | a retry, when a commit's reload failed and you fixed the cause without a new commit, or when a tool's result asks for one |
 

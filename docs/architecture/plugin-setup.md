@@ -59,7 +59,10 @@ a placeholder-credentialed server — a consent round can settle while the insta
 run is still wiring secrets, and every successful reload re-kicks the dispatch
 worker; and for a resident execution target it stays pending while that agent's published
 binding predates those secrets, until an agent reload makes the plugin loadable there
-(specialists resolve fresh per delegation and need no such hold). A specialist target has a
+(specialists resolve fresh per delegation and need no such hold). The row's reason then says
+that this agent must be reloaded, or only that it is not available when there is no such
+agent or the check failed, and the plugin-health report reads these holds afresh
+each time it is written, so a reload's report names what stands after it. A specialist target has a
 hold of its own instead: its setup is sent as a courier turn asking the assistant to
 delegate, and it stays pending until the assistant's live delegate list names that
 specialist (INV-PLUG-029).

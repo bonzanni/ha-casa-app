@@ -7,8 +7,9 @@ completion. ``config_git_commit`` now runs the reload itself; a recipe that
 still asked for one would cost a second reload of the same change, or a wrong
 scope picked by the model on top of the right one the commit already ran.
 The only reloads left to the configurator are ``plugin_env`` (its file is not
-committed) and the retry of a reload a tool ran and reported failed; every
-other write a commit cannot see reloads in the tool that makes it.
+committed), the agents that reload's result names, and the retry of a reload a
+tool ran and reported failed; every other write a commit cannot see reloads in
+the tool that makes it.
 """
 
 from __future__ import annotations
@@ -48,7 +49,8 @@ def test_reload_md_says_the_commit_reloads():
 
 
 # The only reloads a recipe may still ask for: `plugin_env`, because
-# plugin-env.conf is gitignored and no commit sees it; and the retry of a reload
+# plugin-env.conf is gitignored and no commit sees it; the `agent` reload of each
+# agent that reload's result names; and the retry of a reload
 # a TOOL ran and reported failed — a committed-but-not-ready `plugin_update`, a
 # specialist `persona_apply` whose own reload did not succeed. Every other
 # commit-invisible write reloads in the tool that makes it (reload.md, "Changes
@@ -56,6 +58,7 @@ def test_reload_md_says_the_commit_reloads():
 _ALLOWED_CALLS = {
     ("plugin/update.md", 'casa_reload(scope="agent",\n     role=<affected role>)'),
     ("persona/apply.md", 'casa_reload(scope="agent", role="<slug>")'),
+    ("plugin/secrets.md", 'casa_reload(scope="agent", role="<role>")'),
 }
 
 

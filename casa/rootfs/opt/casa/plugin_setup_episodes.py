@@ -179,7 +179,7 @@ _routes_live: Callable[[str], bool] | None = None
 # overlays (None = no runtime registry bound). See ``_applied_routing_state``.
 _applied_routing: "Callable[[], tuple[bool, int] | None] | None" = None
 _secrets_ready: Callable[[str], bool] | None = None
-_execution_ready: Callable[[str, str, str], bool] | None = None
+_execution_ready: Callable[[str, str, str], "bool | None"] | None = None
 _courier_ready: Callable[[str, str], bool] | None = None
 _sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
 
@@ -222,7 +222,8 @@ def configure(*, dispatch, notify_operator, resolve_registry_entry,
     artifact — an agent whose published binding was built while the plugin
     was env-withheld keeps excluding it until an agent reload, and a
     dispatch into that session would consume the episode against a session
-    without the tool; agent reloads call :func:`kick`.
+    without the tool; agent reloads call :func:`kick`. None says there is
+    no such agent.
     ``courier_ready(courier, specialist)`` (#1051) reports whether the
     courier resident's LIVE delegation list declares the specialist: a
     specialist-target episode holds until it does, since the delegation ACL
@@ -725,6 +726,79 @@ def _stamp(value: Any) -> float:
     return 0.0 if stamp is None else stamp
 
 
+#: What :func:`_load_hold` answers. The last two follow the role.
+_SECRETS_HOLD = "waiting for plugin secrets"
+_RELOAD_HOLD = ("must be reloaded to load this plugin before its setup "
+                "can run")
+_UNAVAILABLE_HOLD = "is not available to run this plugin's setup"
+#: What releases before 0.397.2 stored for the reload hold, whatever its cause.
+_EARLIER_RELOAD_HOLD = "waiting for target agent reload"
+
+
+def _load_hold(ep: dict, entry: dict) -> str | None:
+    """Why the agent that runs this setup could not load the plugin now, or
+    None. Read-only. Both checks fail CLOSED on a raising seam, like the
+    routes gate.
+
+    #423: first the plugin's required env vars must be resolved in the
+    effective environment — the consent round can settle while the installing
+    engagement is still wiring secrets, and a setup MCP server spawned before
+    plugin_env reload runs with literal ${VAR} placeholders (observed live:
+    an OAuth URL with client_id=${GMAIL_CLIENT_ID}).
+
+    #423 r2 (Sol 1 / Terra 1): that is necessary but not sufficient — a
+    RESIDENT executes in a long-lived Agent that may still hold a binding
+    snapshot built while the plugin was env-withheld, and bus acceptance marks
+    the episode dispatched, permanently consuming the automatic setup against
+    a session without the tool. Hold until that resident's next session build
+    carries this exact artifact, which takes the agent's own reload; that is
+    what the reason asks for. An agent that is not there, or whose check
+    failed, is only said to be unavailable: no reload is known to help. r3 (Terra r2-1): the SPECIALIST branch is
+    exempt — specialists are not boot-registered runtime agents; they build
+    options fresh per delegation against the current environment (the
+    specialist builder withholds env-unresolved plugins), so a resident-binding
+    check would strand a specialist-only episode forever."""
+    plugin = ep["plugin"]
+    if _secrets_ready is not None:
+        try:
+            ready = bool(_secrets_ready(plugin))
+        except Exception:  # noqa: BLE001
+            logger.exception("episode %s: secrets_ready check failed",
+                             ep["id"])
+            ready = False
+        if not ready:
+            return _SECRETS_HOLD
+    if _execution_ready is not None:
+        tier, role = plugin_dispatch.execution_target(entry)
+        if tier == "resident":
+            try:
+                ready = _execution_ready(role, plugin, ep["artifact_id"])
+            except Exception:  # noqa: BLE001
+                logger.exception("episode %s: execution_ready check failed",
+                                 ep["id"])
+                ready = None
+            if ready is None:
+                return f"{role} {_UNAVAILABLE_HOLD}"
+            if not ready:
+                return f"{role} {_RELOAD_HOLD}"
+    return None
+
+
+def _standing_reason(ep: dict) -> str:
+    """The row's recorded reason, with a :func:`_load_hold` one read again: a
+    reload writes the health report before the worker looks at the episode, so
+    the recorded one names what the reload may just have changed."""
+    reason = ep.get("last_error") or ""
+    if ep.get("status") != "pending" or not isinstance(reason, str) or not (
+            reason in (_SECRETS_HOLD, _EARLIER_RELOAD_HOLD)
+            or reason.endswith((_RELOAD_HOLD, _UNAVAILABLE_HOLD))):
+        return reason
+    resolved_ok, entry = _resolve_entry(ep.get("plugin") or "")
+    if not resolved_ok or entry.get("artifact_id") != ep.get("artifact_id"):
+        return reason
+    return _load_hold(ep, entry) or ""
+
+
 def health_issues() -> list[dict]:
     """Non-terminal-success obligations for plugin-health regeneration.
     ``failed``/``stale``/``refused`` rows decay after
@@ -759,7 +833,7 @@ def health_issues() -> list[dict]:
                 # setup row exactly once.
                 "artifact_id": e.get("artifact_id"),
                 "episode": e.get("id"),
-                "detail": e.get("last_error") or "",
+                "detail": _standing_reason(e),
             })
     if read.damage is not None:
         # #747 / INV-PLUG-015: one registry-GLOBAL row (``plugin="*"``, the
@@ -1800,50 +1874,10 @@ async def _run_episode(ep: dict) -> bool:
             _update_episode(ep["id"], status="failed",
                             last_error="plugin no longer declares a setup tool")
             return
-    # #423: dispatch only when the plugin's required env vars are resolved
-    # in the effective environment — the consent round can settle while the
-    # installing engagement is still wiring secrets, and a setup MCP server
-    # spawned before plugin_env reload runs with literal ${VAR} placeholders
-    # (observed live: an OAuth URL with client_id=${GMAIL_CLIENT_ID}). The
-    # episode stays pending; plugin_env reloads and reconciles kick a
-    # re-check. Fails CLOSED on a raising seam, like the routes gate.
-    if _secrets_ready is not None:
-        try:
-            ready = bool(_secrets_ready(plugin))
-        except Exception:  # noqa: BLE001
-            logger.exception("episode %s: secrets_ready check failed",
-                             ep["id"])
-            ready = False
-        if not ready:
-            _update_episode(ep["id"],
-                            last_error="waiting for plugin secrets")
-            return
-    # #423 r2 (Sol 1 / Terra 1): secrets resolving is necessary but not
-    # sufficient — a RESIDENT executes in a long-lived Agent that may still
-    # hold a binding snapshot built while the plugin was env-withheld, and
-    # bus acceptance marks the episode dispatched, permanently consuming the
-    # automatic setup against a session without the tool. Hold until that
-    # resident's next session build carries this exact artifact; agent
-    # reloads wake a re-check. r3 (Terra r2-1): the SPECIALIST branch is
-    # exempt — specialists are not boot-registered runtime agents; they
-    # build options fresh per delegation against the current environment
-    # (the specialist builder withholds env-unresolved plugins), so a
-    # resident-binding check would strand a specialist-only episode
-    # forever. Fails CLOSED on a raising seam.
-    if _execution_ready is not None:
-        exec_tier, exec_role = plugin_dispatch.execution_target(entry)
-        if exec_tier == "resident":
-            try:
-                exec_ok = bool(_execution_ready(exec_role, plugin,
-                                                ep["artifact_id"]))
-            except Exception:  # noqa: BLE001
-                logger.exception("episode %s: execution_ready check failed",
-                                 ep["id"])
-                exec_ok = False
-            if not exec_ok:
-                _update_episode(ep["id"],
-                                last_error="waiting for target agent reload")
-                return
+    hold = _load_hold(ep, entry)
+    if hold is not None:
+        _update_episode(ep["id"], last_error=hold)
+        return
     role, instruction = _compose(ep, entry, tool)
     if role is None:
         if _MUTABLE_COMPOSE_FAILURE in instruction:

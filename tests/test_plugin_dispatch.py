@@ -109,4 +109,5 @@ def test_execution_ready_requires_matching_published_binding():
 
 
 def test_execution_ready_missing_agent_is_not_ready():
-    assert pd.execution_ready(None, "gmail", "art-1") is False
+    # told apart from a stale binding, which a reload of the agent repairs
+    assert pd.execution_ready(None, "gmail", "art-1") is None

@@ -123,7 +123,9 @@ own environment: an agent's session that is already running takes the new values
 next turn begun with no turn or helper running (INV-TURN-018 in [`sdk-client-pool.md`](sdk-client-pool.md)). Every successful reload
 dispatch — not just this scope — kicks the plugin setup-episode worker, because both the
 secrets landing (this scope) and any agent-reconstructing scope can make a setup episode
-held under INV-PLUG-008 dispatchable. The webhook secret is also
+held under INV-PLUG-008 dispatchable. An agent that was left without a plugin for a missing
+variable stays so until its own reload; this scope's result names each one whose plugin
+resolves now under `reload_next` ([`plugin-runtime.md`](plugin-runtime.md)). The webhook secret is also
 resolved by the Supervisor discovery publisher, so the companion integration signs with
 the same value the add-on verifies.
 

@@ -64,7 +64,14 @@ trigger-consent round can settle while the installing run is still wiring them; 
 for a *resident* execution target the worker additionally holds until that agent's next
 session build will carry the episode's exact artifact — a binding published while the
 plugin was withheld keeps excluding it until an agent reload, and a dispatch into that
-session would consume the one automatic setup against a session without the tool. A
+session would consume the one automatic setup against a session without the tool. The
+plugin-env reload that lands the missing value replaces no agent. Its result carries
+`reload_next`, one sentence for each agent (a resident, or a specialist with a conversation
+of its own) whose published binding withheld a plugin that has every required variable now,
+naming the `casa_reload` that loads it; the configurator's recipe runs those. The check only
+reads. An agent it could not judge is listed under `reload_unchecked`, so a missing
+`reload_next` alone is not a verdict on that one, and an agent another reload replaced
+meanwhile is left out of both. A
 specialist execution target needs no such hold: specialists build their options fresh per
 delegation against the current environment. Every successful reload — plugin-env landing
 the secrets, or any agent-reconstructing scope — kicks the episode worker.
@@ -208,6 +215,7 @@ and let the CLI's own default expansion cover it.
 **Tests**
 - `tests/test_plugin_store_setup_env.py`
 - `tests/test_plugin_env_conf.py`
+- `tests/test_plugin_env_reload_next_step.py`
 - `tests/test_plugin_outbox.py`
 
 **Related**

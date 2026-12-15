@@ -153,6 +153,21 @@ message it gets, from you or from a colleague, while it has no turn and
 no helper running, on the same conversation. Until then it keeps the old
 values; `verify_plugin_state` shows `previous_settings_in_use` until it
 has changed over.
+
+That is about new values for a plugin the agent already has. An agent that
+was left without the plugin because a required value was missing does not get
+it at its next message: it stays without it, and an approved setup that needs
+it there waits, until that agent is reloaded. The reload's result names each such agent
+under `reload_next`. For each one, run
+
+    casa_reload(scope="agent", role="<role>")
+
+Take the assistant last when it is among them, then verify and answer
+promptly: your run is hosted inside its turn. `reload_unchecked` lists agents
+Casa could not check: for each, `verify_plugin_state` tells, with
+`reload_required` on its row. With neither field in the result, no agent has
+to be reloaded.
+
 The reload also **regenerates `plugin-health.json`** from the new
 effective environment (action `plugin_health_regenerated`), so a
 now-resolved plugin clears its stale health issue without a registry
@@ -165,7 +180,8 @@ reload gives a wrong answer in BOTH directions: a newly-added var reads
 *rotated* var still shows the OLD value as `resolved` — a stale-green
 (verify flags a plain-value conf/env mismatch as
 `unresolved: reload pending`, but an `op://` rotation cannot be
-detected at all before the reload). Set → Reload → Verify, always.
+detected at all before the reload). Set → Reload → the agents the result
+names → Verify, always.
 
 ## Verify — AFTER the reload
 
@@ -174,15 +190,19 @@ detected at all before the reload). Set → Reload → Verify, always.
 Look at `secrets[*].status`. Every required var should report
 `resolved` (with `source: op` for 1P references, `source: plain` for
 literals). `status: unresolved` with `reason: "not in plugin-env.conf"`
-means a `set_plugin_env_reference` call is still missing. If the
-top-level `ready` is still `false`, say in your answer, in plain words,
-what each of its `reasons` leaves him to do — never finish leaving a red
-`plugin-health.json` unexplained.
+means a `set_plugin_env_reference` call is still missing. Then look at each
+row of `targets`, also when the top-level `reasons` is empty:
+`reload_required` on a row whose secrets are all resolved means that agent
+still needs its own reload, as above. If the top-level `ready` is still
+`false`, say in your answer, in plain words, what each of its `reasons`
+leaves him to do — never finish leaving a red `plugin-health.json`
+unexplained.
 
 ## Canonical order
 
     config_git_commit(message="<plugin>: wire <VAR> via 1Password")
     casa_reload(scope="plugin_env")
+    casa_reload(scope="agent", role="<role>")     # each agent `reload_next` names
     verify_plugin_state(plugin_name="<plugin>")   # expect secrets resolved
 
 then end with your answer, e.g. "I gave <plugin> its <what the secret is for> from 1Password, and its check came back ready (or: not ready yet: <what is left for him, in plain words>)."
@@ -195,8 +215,9 @@ call it (it's a harmless no-op that keeps the flow uniform), and say nothing
 about the commit in your answer.
 
 If you arrived here from the install flow, batch — call
-`casa_reload(scope='plugin_env')` once after the last reference; the install's own commit
-then reloads the roles.
+`casa_reload(scope='plugin_env')` once after the last reference, then reload the agents its
+result names. No commit does that for you: the install reloaded its agents before the
+values were there, and a secrets-only commit is empty and reloads nothing.
 
 ## Common mistakes
 
