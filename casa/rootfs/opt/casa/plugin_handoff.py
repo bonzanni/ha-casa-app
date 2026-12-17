@@ -141,6 +141,36 @@ def root() -> str | None:
     return _root
 
 
+def is_published_file(path: str) -> bool:
+    """Whether *path* names a published file of the provisioned folder, by the
+    judgement ``casa_handoff.capture`` makes before it reads: the path
+    resolves to exactly ``<root>/<producer>/<id>/<filename>`` and that file is
+    regular and single-link. Nothing is opened.
+
+    It is what lets an agent ``Read`` a file a plugin handed it by path
+    (``hooks.make_path_scope_hook_v2``). The answer is about the moment it is
+    asked: the reader opens the path afterwards, and a process running as
+    Casa's user can replace the file in between, as it can anywhere."""
+    if _root is None or not isinstance(path, str) or not os.path.isabs(path):
+        return False
+    try:
+        resolved = os.path.realpath(path)
+        parts = os.path.relpath(resolved, os.path.realpath(_root)).split(os.sep)
+        if (len(parts) != 3
+                or not ch.PRODUCER_RE.match(parts[0])
+                or not ch.ID_RE.match(parts[1])
+                or not ch.valid_filename(parts[2])):
+            return False
+        st = _lstat(resolved)
+    except (OSError, ValueError):
+        # A path that cannot be resolved or named (a link this process may
+        # not read, a NUL, a name that is not text) is not a published file.
+        # The hook that asks must get an answer: a hook that raises decides
+        # nothing, and the read would then go ahead unjudged.
+        return False
+    return st is not None and stat.S_ISREG(st.st_mode) and st.st_nlink == 1
+
+
 async def sweep_job() -> None:
     if _root is None:
         return

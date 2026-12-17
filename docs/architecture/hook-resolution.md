@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-13
+last_reviewed: 2026-12-17
 ---
 
 # Hook resolution
@@ -52,6 +52,11 @@ that `path_scope` consults on every Read its readable prefixes deny, so a file g
 task while it runs is readable at once (`agent_inbox.task_file_granted`; INV-OWN-005 in
 [`own-voice.md`](own-voice.md)).
 
+**A published handoff file is readable from every `path_scope`.** Whatever its readable
+list, the hook admits a `Read` of a file a plugin published in the handoff folder, judged by
+`plugin_handoff.is_published_file`. The admission adds no write. The contract is
+INV-HANDOFF-005 in [`plugin-handoff.md`](plugin-handoff.md).
+
 **A guest run's first matcher is a pin, not a resolved bundle.** A friend's summons in a
 group runs on options built apart from the specialist's hooks document
 ([`guest-summons.md`](guest-summons.md)): `guest_pin_matcher(allowed)` is the first PreToolUse
@@ -99,7 +104,10 @@ empty, relative, not a `.jsonl`) grants nothing. A transcript, another session's
 the directory itself and any sibling directory stay denied, and Write/Edit are unaffected.
 
 What it does not cover: whether Claude Code diverts a result at all, or how large one may
-be — Casa sets no MCP output limit, so the runtime's defaults decide.
+be — Casa sets no MCP output limit, so the runtime's defaults decide. "Nothing else" is said
+of the Claude home: two admissions outside the readable prefixes are owned elsewhere — a
+task's live read check (INV-OWN-005 in [`own-voice.md`](own-voice.md)) and a published
+handoff file (INV-HANDOFF-005 in [`plugin-handoff.md`](plugin-handoff.md)).
 
 ## Failure behavior
 
