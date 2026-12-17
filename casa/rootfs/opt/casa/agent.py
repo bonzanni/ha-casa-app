@@ -2271,7 +2271,9 @@ class Agent:
         whose content is a synth prompt for the delegating resident."""
         complete = msg.content
         assert isinstance(complete, DelegationComplete)
-        short_id = complete.delegation_id[:8]
+        # the id in full: it is what ``delegate_to_agent`` takes as
+        # ``follow_up_to`` (#1805)
+        delegation_id = complete.delegation_id
 
         origin = complete.origin or {}
         user_text = origin.get("user_text", "")
@@ -2300,7 +2302,7 @@ class Agent:
             # flagged.
             body = (
                 f"[System notification: your delegation to {complete.agent} "
-                f"(id {short_id}) finished, and this recovery notice does not "
+                f"(id {delegation_id}) finished, and this recovery notice does not "
                 "carry its answer]\n\n"
             )
             if complete.replayed_after_restart:
@@ -2314,7 +2316,7 @@ class Agent:
         elif complete.status == "ok":
             body = (
                 f"[System notification: your delegation to {complete.agent} "
-                f"(id {short_id}) has returned with status=ok]\n\n"
+                f"(id {delegation_id}) has returned with status=ok]\n\n"
             )
             if complete.replayed_after_restart:
                 # #926: a boot replay of a retained answer is otherwise
@@ -2334,7 +2336,7 @@ class Agent:
         elif complete.kind == "restart_orphan":
             body = (
                 f"[System notification: your delegation to {complete.agent} "
-                f"(id {short_id}) was orphaned by a Casa restart]\n\n"
+                f"(id {delegation_id}) was orphaned by a Casa restart]\n\n"
             )
             if complete.replayed_after_restart:
                 body += _replay_statement(
@@ -2346,7 +2348,7 @@ class Agent:
         else:
             body = (
                 f"[System notification: your delegation to {complete.agent} "
-                f"(id {short_id}) has returned with status=error]\n\n"
+                f"(id {delegation_id}) has returned with status=error]\n\n"
             )
             if complete.replayed_after_restart:
                 # #1084: a failure replayed at boot otherwise reads exactly

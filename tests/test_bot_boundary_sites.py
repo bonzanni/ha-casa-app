@@ -423,6 +423,11 @@ IDENTITY_SITE_HITS = {
     "channels/voice/routes.py": {"BoundVoiceRoute": 1, "_RouteMetadata": 1},
     "channels/voice/session.py": {"VoiceSession": 1},
     "config.py": {"AgentConfig": 1},
+    "delegation_threads.py": {
+        "ThreadStore.__init__": 1, "ThreadStore._load_locked": 2,
+        "ThreadStore._prune_and_save_locked": 4, "ThreadStore.forget_session": 2,
+        "ThreadStore.get": 1, "ThreadStore.raise_cost_mark": 1, "ThreadStore.record": 2,
+    },
     "delivery_keys.py": {
         "<module>": 1, "DeliveryKeys.__init__": 1, "DeliveryKeys._prune": 5,
         "DeliveryKeys.load": 4, "DeliveryKeys.lookup": 2, "DeliveryKeys.record": 2,
@@ -473,8 +478,8 @@ IDENTITY_SITE_HITS = {
         "<module>": 1, "Binding": 3, "BindingStore.__init__": 1,
         "BindingStore._load_locked": 1, "BindingStore._prune_and_save_locked": 6,
         "BindingStore.adopt": 2, "BindingStore.for_turn": 2, "BindingStore.get": 1,
-        "BindingStore.holds_session": 1, "BindingStore.note_cost": 1, "BindingStore.peek": 1,
-        "BindingStore.turn_ended": 1,
+        "BindingStore.cost_mark": 1, "BindingStore.holds_session": 1, "BindingStore.peek": 1,
+        "BindingStore.raise_cost_mark": 1, "BindingStore.turn_ended": 1,
     },
     "plugin_callbacks.py": {"ack_identity": 1, "effective_name": 1, "parse_and_validate": 5},
     "plugin_continuations.py": {
@@ -690,6 +695,9 @@ IDENTITY_FILES = {
     "sdk_client_pool.py": (SAFE, "conversation identities, qualified by role; a conversation "
                                  "does not depend on the bot"),
     "session_registry.py": (SAFE, "conversation identities, qualified by role"),
+    "delegation_threads.py": (SAFE, "keyed by the Casa-minted delegation id; an entry is matched "
+                                    "on the caller's conversation identity, qualified by role, "
+                                    "which does not depend on the bot"),
     "session_sweeper.py": (SAFE, "conversation identities, qualified by role"),
     "mcp_registry.py": (SAFE, "conversation identities, qualified by role"),
     "vault_drop_off.py": (SAFE, "shared by roles, not by bots: no Telegram component"),

@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.398.0] - 2026-12-17
+
+### Added
+
+- An agent can now go back to a specialist about a task it gave it earlier, and the specialist still has that task in front of it: what it read, what it asked and what it proposed. Before, every task given to a specialist started from nothing, so a follow-up such as "the answer to your question is yes" or "go ahead with what you proposed" only worked if the agent pasted the whole earlier exchange back in. This works within the same chat for as long as Casa keeps the specialist's earlier conversation (30 days by default), for specialists only, and not on voice. When the earlier task can no longer be continued, the agent is told so and gives the specialist a full brief instead (#1805).
+
+### Changed
+
+- The notice an agent receives when a task it handed to a specialist finishes in the background now carries the task's full id, not its first eight characters.
+
 ## [0.397.5] - 2026-12-17
 
 ### Fixed

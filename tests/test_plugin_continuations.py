@@ -1229,7 +1229,10 @@ def test_a_binding_keeps_its_conversation_across_a_restart(tmp_path, monkeypatch
                        chain=("assistant", "browser"), origin={"_delegated_session_id": SID})
     assert b.session_id == SID
     store.turn_ended(b.ref, raised=True)
-    assert store.note_cost(SID, 2.0) == 2.0
+    assert store.cost_mark(SID) == 0.0
+    store.raise_cost_mark(SID, 2.0)
+    store.raise_cost_mark(SID, 1.0)             # a mark is never lowered
+    assert store.cost_mark(SID) == 2.0 and store.cost_mark("another") == 0.0
     again = plugin_bindings.BindingStore(str(path)).peek(b.ref)
     assert (again.session_id, again.resume_failures, again.cost_seen) == (SID, 1, 2.0)
     # a row written before these fields loads
@@ -1267,7 +1270,8 @@ async def test_a_fresh_conversation_counts_its_cost_from_zero(conv, monkeypatch)
         record_cost=lambda role, cost_usd, usage: recorded.append(cost_usd)), raising=False)
     b = _binding()
     plugin_bindings.BINDINGS.adopt(b.ref, SID)
-    assert plugin_bindings.BINDINGS.note_cost(SID, 9.0) == 9.0
+    plugin_bindings.BINDINGS.raise_cost_mark(SID, 9.0)
+    assert b.cost_seen == 9.0
     conv.h.costs = [0.5]
     await (await _continue(conv, b))        # no transcript: a new session, a new total
     assert recorded == [0.5]

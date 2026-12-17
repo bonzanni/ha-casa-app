@@ -61,6 +61,7 @@ from plugin_grants import (
     withhold_env_unresolved,
 )
 from authz_grants import CHALLENGES, GRANTS, normalize_role
+from delegation_threads import ThreadKey
 from handoff import child_chain, operator_words, requester_of
 from memory.eligibility import Source as _CaptureSource
 
@@ -701,6 +702,9 @@ ANSWER_SHOWN_LINE = (
     "\"Couldn't finish:\" and why when it is not; if you end a turn while the work is "
     "still going, say where it stands and open with neither\n"
     + FORMAT_GUIDE + "\n")
+# The line a delegate's context carries when its run resumes the session of
+# an earlier task the same caller gave it in the same conversation (#1805).
+FOLLOWS_UP_LINE = "follows_up: your earlier task in this conversation\n"
 # Delegations whose run's closing message is posted to the person in its
 # executor's own chat, by task id: the run is told so. Cleared at the input's end.
 _ANSWER_IN_CHAT: set[str] = set()
@@ -1351,13 +1355,19 @@ _lane_run_sink: ContextVar["list | None"] = ContextVar("_lane_run_sink", default
 # ContextVar for the same reason as ``_lane_run_sink``.
 @dataclass(frozen=True)
 class ConversationTurn:
-    """A continuation turn's conversation: the binding it belongs to, and the session
-    it resumes, or None for a fresh one the binding then adopts."""
-    binding_ref: str
+    """The conversation a delegated turn belongs to. A plugin continuation names its
+    binding and the session it resumes, or None for a fresh one the binding then adopts.
+    A delegation that can be followed up (#1805) names no binding and carries its
+    ``thread``; its ``resume`` is the session of the earlier task it follows up, or None
+    for a new piece of work."""
+    binding_ref: str | None
     resume: str | None
+    thread: ThreadKey | None = None
 
 
-# Set by ``plugin_continuations`` around its own turn alone; the runner reads and clears it.
+# Set by ``plugin_continuations`` around its own turn, and by ``delegate_to_agent``
+# around the launch of a delegation that can be followed up; the runner reads and
+# clears it.
 _conversation: ContextVar["ConversationTurn | None"] = ContextVar(
     "_conversation", default=None)
 
@@ -3977,8 +3987,9 @@ async def _refresh_health_after_setup_cleared() -> None:
 async def _register_delegated_run(cfg, parent: dict):
     """A delegated run's row (``memory/transcript_runs.py``), registered
     before its request is captured and before its client starts, under the
-    session id Casa chooses for this launch, or for a continuation the one its
-    binding keeps, in the launch's own cwd. A role
+    session id Casa chooses for this launch, or the one it resumes (a
+    continuation's, kept by its binding; a follow-up's, the earlier task's),
+    in the launch's own cwd. A role
     whose exchange is never captured (no memory budget, a stored call, an
     originating channel that is not write-trusted) registers confirmed: its
     row is only the retention pass's index."""
@@ -4130,6 +4141,12 @@ async def _run_delegated_agent(
     parent = drop_guest_markers(_snapshot_origin())
     run = await _register_delegated_run(cfg, parent)
     try:
+        # #1805: a delegation that can be followed up names its session from the
+        # start of its run, so one that fails or is stopped half-way can be too.
+        conv = _conversation.get()
+        if conv is not None and conv.thread is not None:
+            from delegation_threads import THREADS
+            THREADS.record(conv.thread, run.session_id)
         return await _run_delegated_turn(
             cfg, task_text, context_text, resolution, output_format,
             tool_counts, parent=parent, run=run)
@@ -4217,6 +4234,8 @@ async def _run_delegated_turn(
            if len(_chain) > 2 else "")
         + f"originating_channel: {originating_channel}\n"
         f"suggested_register: {suggested_register}\n"
+        + (FOLLOWS_UP_LINE
+           if conv is not None and conv.resume and conv.thread is not None else "")
         + (ANSWER_SHOWN_LINE
            if str(child_origin.get("_delegation_id") or "") in _ANSWER_IN_CHAT else "")
         + "</delegation_context>"
@@ -4341,22 +4360,25 @@ async def _run_delegated_turn(
         # collide with `resume`. The project folder is the launch's own cwd.
         # The cwd is the one the run registered (its row's directory): the
         # retention pass deletes in that folder, so the launch is held to it.
-        # A continuation resumes its binding's session (the CLI refuses a
-        # session id beside ``resume``); a fresh one becomes the binding's.
+        # A continuation resumes its binding's session, a follow-up the session
+        # of the task it follows up (the CLI refuses a session id beside
+        # ``resume``); a continuation's fresh session becomes its binding's.
         if conv is not None and conv.resume:
             options = replace(options, resume=run.session_id, session_id=None,
                               cwd=run.directory or options.cwd)
         else:
             options = replace(options, session_id=run.session_id,
                               cwd=run.directory or options.cwd)
-            if conv is not None:
+            if conv is not None and conv.binding_ref:
                 BINDINGS.adopt(conv.binding_ref, run.session_id)
         # This client's pad is this run's session, fixed here; a stored call runs Casa's one
-        # pinned call, so it has no tool. A conversation's first turn opens it with the brief;
-        # a continuation's pad is the request's, as the model left it.
+        # pinned call, so it has no tool. A delegation passes its brief, which opens a pad
+        # only where the session has none: a follow-up to a session no binding holds starts
+        # a new pad with its own brief, and a pad a binding holds stays as it is. A
+        # continuation's pad is the request's, as the model left it.
         options = _extras.apply(
             options, **({"task": task_text, "words": operator_words(child_origin)}
-                        if conv is None else {}))
+                        if conv is None or conv.binding_ref is None else {}))
         own_sid = run.session_id
         _ph["options"] = time.monotonic()
         token = agent_mod.origin_var.set(child_origin)
@@ -4531,8 +4553,16 @@ async def _run_delegated_turn(
         # setup — or whose ResultMessage never arrived — is still counted;
         # here we only aggregate cost when a ResultMessage actually arrived.
         if _specialist_telemetry is not None and result_msg is not None:
-            cost_usd = BINDINGS.note_cost(
-                own_sid, float(getattr(result_msg, "total_cost_usd", 0.0) or 0.0))
+            # A resumed session reports its running total, so this run cost the
+            # total less what was already counted for the session: the higher of
+            # the mark its bindings keep and the mark its followable delegations
+            # keep. A session neither knows counts its whole value.
+            from delegation_threads import THREADS
+            total = float(getattr(result_msg, "total_cost_usd", 0.0) or 0.0)
+            cost_usd = max(total - max(BINDINGS.cost_mark(own_sid),
+                                       THREADS.cost_mark(own_sid)), 0.0)
+            BINDINGS.raise_cost_mark(own_sid, total)
+            THREADS.raise_cost_mark(own_sid, total)
             usage = extract_usage(result_msg)
             _specialist_telemetry.record_cost(
                 cfg.role, cost_usd=cost_usd, usage=usage,
@@ -6875,6 +6905,76 @@ def _delegation_mode_for(cfg: Any, mode: str) -> str:
     return mode
 
 
+# #1805: the one refusal of a ``follow_up_to`` Casa cannot honour, whatever the
+# cause, so the text tells the caller nothing about tasks that are not its own.
+_FOLLOW_UP_UNAVAILABLE_MESSAGE = (
+    "That earlier task cannot be continued: it is too old, or it is not "
+    "a task you gave this agent in this conversation. Delegate again "
+    "without follow_up_to and put everything the agent needs in task "
+    "and context.")
+
+
+def _follow_up_refusal(cause: str, agent_name: str) -> dict:
+    """The refusal of a ``follow_up_to``; *cause* is Casa's own word for the
+    log, never the id (it is model-supplied)."""
+    logger.info("delegate_to_agent: follow_up_to refused (%s); agent=%s",
+                cause, _known_role(agent_name))
+    return _result({"status": "error", "kind": "follow_up_unavailable",
+                    "message": _FOLLOW_UP_UNAVAILABLE_MESSAGE})
+
+
+def _thread_identity(origin: dict, cfg: Any) -> "tuple[str, str, str] | None":
+    """Whose conversation a delegation to *cfg* from the turn *origin* belongs
+    to, when it can be followed up: ``(caller, scope, clearance)``, else None.
+
+    It can be followed up when the target is a specialist (its runs go one at
+    a time through its lane), the turn has a channel other than voice, and it
+    is not a stored call. *caller* is the delegating agent; *scope* is the key
+    Casa itself gives that agent's conversation in the chat, so a turn Casa
+    treats as part of that conversation can continue the specialist's side of
+    it and no other turn can; *clearance* is the one the specialist's memory
+    view is served at for this turn (``_delegated_memory_block``)."""
+    from sensitivity import clearance_for_origin
+    from session_registry import build_scoped_session_key
+    channel = str(origin.get("channel") or "")
+    caller = str(origin.get("execution_role") or origin.get("role") or "")
+    if (getattr(cfg, "kind", "") != "specialist" or not caller or not channel
+            or channel == "voice" or origin.get("stored_call")):
+        return None
+    return (caller, build_scoped_session_key(channel, caller, origin.get("chat_id")),
+            clearance_for_origin(*_origin_clearance_markers(origin), channel))
+
+
+async def _follow_up_session(follow_up_to: Any, agent_name: str, cfg: Any,
+                             identity: "tuple[str, str, str] | None",
+                             ) -> "tuple[str | None, dict | None]":
+    """The session a delegation with ``follow_up_to`` resumes, or its refusal.
+
+    The delegation itself must be one that can be followed up (*identity*,
+    :func:`_thread_identity`, is not None); the earlier task must be known by
+    exactly that id, and be one this caller gave this specialist in this
+    conversation at this clearance; its transcript must still be there, read with
+    the SDK's own lookup in the folder the run launches in. A session whose
+    transcript is gone is forgotten: none of its tasks can be followed up."""
+    import claude_agent_sdk as sdk
+    from delegation_threads import THREADS
+    if identity is None:
+        return None, _follow_up_refusal(
+            "not a specialist, or a turn with no conversation", agent_name)
+    entry = THREADS.get(follow_up_to)
+    if entry is None:
+        return None, _follow_up_refusal("no such task", agent_name)
+    if (entry.agent, entry.caller, entry.scope, entry.clearance) != (agent_name, *identity):
+        return None, _follow_up_refusal(
+            "another agent, caller, conversation or clearance", agent_name)
+    found = await asyncio.to_thread(sdk.get_session_info, entry.session_id,
+                                    directory=specialist_cwd(cfg))
+    if found is None:
+        THREADS.forget_session(entry.session_id)
+        return None, _follow_up_refusal("its transcript is gone", agent_name)
+    return entry.session_id, None
+
+
 @tool(
     "delegate_to_agent",
     "Delegate a task to another agent (resident or specialist) and return its result.",
@@ -6901,6 +7001,13 @@ def _delegation_mode_for(cfg: Any, mode: str) -> str:
                       "and always refused: to let the person talk with a "
                       "specialist, delegate their words in 'sync' mode; they "
                       "carry on by writing to you.")},
+         # #1805: optional. An empty string is the same as leaving it out.
+         "follow_up_to": {"type": "string", "description": (
+             "The delegation_id of an earlier task you gave this same agent, "
+             "when this task follows up on it: it asked something and you now "
+             "have the answer, or it proposed something and the person agreed. "
+             "The agent then still has its earlier work in front of it, so send "
+             "only what is new. Leave it out for a new piece of work.")},
      },
      "required": ["agent", "task", "context", "mode"]},
 )
@@ -6917,6 +7024,12 @@ async def delegate_to_agent(args: dict) -> dict:
 
     ``mode="interactive"`` is retired and refused (``interactive_retired``)
     before any gate.
+
+    ``follow_up_to`` (#1805) names an earlier task this caller gave this
+    specialist in this conversation: the run then resumes that task's session
+    instead of starting a fresh one. A task that cannot be continued is
+    refused (``follow_up_unavailable``) before anything is reserved,
+    registered or posted.
     """
     # TOTAL over arbitrary JSON, exactly as the `mode` coercion below is and
     # for the same reason: `args` can carry any type on the paths that don't
@@ -6971,6 +7084,14 @@ async def delegate_to_agent(args: dict) -> dict:
             "'sync'; agent=%s. The tool schema should have rejected this.",
             sorted(_KNOWN_MODES), _known_role(agent_name),
         )
+
+    # #1805: a follow-up never runs on voice or in a stored call. Refused here,
+    # before the voice turn is reserved and before the prelaunch can take a
+    # permit or speak a progress line.
+    follow_up_to = args.get("follow_up_to")
+    if follow_up_to and (str(origin.get("channel", "")) == "voice"
+                         or origin.get("stored_call")):
+        return _follow_up_refusal("a voice turn or a stored call", agent_name)
 
     # Concierge is the sole server-authorized voice handoff role.  Do this
     # synchronously, before `_prelaunch` reaches a plugin/limiter await, so a
@@ -7036,6 +7157,17 @@ async def delegate_to_agent(args: dict) -> dict:
     _lane_reservation = None  # the lane queue place, until transferred
     _task_input_open = None   # a task's input destination, until its run owns it
     try:
+        # #1805: whose conversation this delegation belongs to, when it can be
+        # followed up, and, for a follow-up, the session it resumes. Checked
+        # here, inside the permit's guard and before the lane, the record and
+        # any post, so a refusal leaves nothing behind but the released permit.
+        _identity = _thread_identity(origin, cfg)
+        _resume = None
+        if follow_up_to:
+            _resume, _refusal = await _follow_up_session(
+                follow_up_to, agent_name, cfg, _identity)
+            if _refusal is not None:
+                return _refusal
         is_voice = str(origin.get("channel", "")) == "voice"
         if is_voice and mode == "async":
             handoff = _PermitHandoff()
@@ -7211,6 +7343,11 @@ async def delegate_to_agent(args: dict) -> dict:
             # that launched it
             _child_origin.update(task_delivery_marker(_birth.delivery))
         _ov_tok = _agent_mod.origin_var.set(_child_origin)
+        # #1805: and, the same way, the mark of a delegation that can be
+        # followed up: its run names its session under this id, and resumes
+        # the earlier task's session when this one follows up.
+        _conv_tok = (None if _identity is None else _conversation.set(ConversationTurn(
+            None, _resume, ThreadKey(delegation_id, agent_name, *_identity))))
         try:
             if _lane is not None:
                 _run_coro = _delegation_in_lane(
@@ -7224,6 +7361,8 @@ async def delegate_to_agent(args: dict) -> dict:
                                    if is_voice else None))
             task = asyncio.create_task(_run_coro)
         finally:
+            if _conv_tok is not None:
+                _conversation.reset(_conv_tok)
             _agent_mod.origin_var.reset(_ov_tok)
             _delegation_quota_key.reset(_qk_tok)
         if _lane_reservation is not None:

@@ -193,8 +193,10 @@ this applies to the tool). Line counts are of lines as `_split` makes them.
 Enforced by `PadStore.seed`, which writes only under a key with no pad, by `scratchpad.attach`,
 which seeds only when given a task and only after the role's `tools.disallowed` check, and by
 `tools._run_delegated_turn`, which passes the task and the words only when the turn has no
-`ConversationTurn`. A relay or nested turn is a conversation of its own, so it gets a brief of its
-own.
+`ConversationTurn` or one that names no binding. A relay or nested turn is a conversation of its
+own, so it gets a brief of its own. A follow-up delegation names no binding and resumes the
+session of an earlier task ([`delegation-follow-ups.md`](delegation-follow-ups.md)), so it passes
+its brief, which, as for any brief, opens a pad only where the session has none at that moment.
 
 **INV-PAD-008**: `POST /internal/broker/pad` reaches only a pad of the conversation whose tool was built for the broker client id the request presents, which `attach` registers from the client's env, and answers only during a call of that client in flight — the one the request's `tool_use_id` names, or the client's only one when it names none; in a role's main client a request that names its call reaches the pad of that call's caller as Casa recorded the call, a request that names none reaches the main's pad and only when the call found is the main's own, and a named request whose id that client has opened twice is refused; no field of the request selects a pad, an id registered for two pads reaches neither, and a read gives at most 30,000 characters of one section with the offset that reads on.
 

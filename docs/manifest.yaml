@@ -112,6 +112,10 @@
   kind: meta
   summary: Manifest shard — the contacts document, born in its own shard because the A-D shard stands near the 40 KB index ceiling.
 
+- doc: manifest.d/architecture-delegation-follow-ups.yaml
+  kind: meta
+  summary: Manifest shard — the delegation follow-ups document, born in its own shard because the A-D shard stands near the 40 KB index ceiling.
+
 - doc: manifest.d/architecture-phone.yaml
   kind: meta
   summary: Manifest shard — the phone-line document, in a shard of its own as the contacts document is; no lettered shard's named range takes it.

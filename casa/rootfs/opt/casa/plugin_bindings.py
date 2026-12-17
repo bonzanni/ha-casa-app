@@ -317,18 +317,25 @@ class BindingStore:
             return bool(session_id) and any(b.session_id == session_id
                                             for b in self._items.values())
 
-    def note_cost(self, session_id: "str | None", cumulative: float) -> float:
-        """What this turn cost: a resumed session reports its running total, so the
-        difference; the whole value when no binding holds that session."""
+    def cost_mark(self, session_id: "str | None") -> float:
+        """The highest cumulative cost counted for this session by a binding naming it;
+        0 when none does."""
         with self._lock:
             self._load_locked()
-            for b in self._items.values():
-                if b.session_id == session_id and session_id:
-                    spent = max(cumulative - b.cost_seen, 0.0)
-                    b.cost_seen = max(cumulative, b.cost_seen)
-                    self._prune_and_save_locked()
-                    return spent
-        return cumulative
+            return max((b.cost_seen for b in self._items.values()
+                        if session_id and b.session_id == session_id), default=0.0)
+
+    def raise_cost_mark(self, session_id: "str | None", total: float) -> None:
+        """*total* is counted for this session: every binding naming it rises to it, so
+        the count goes on from there whichever of them is kept."""
+        with self._lock:
+            self._load_locked()
+            named = [b for b in self._items.values()
+                     if session_id and b.session_id == session_id]
+            for b in named:
+                b.cost_seen = max(total, b.cost_seen)
+            if named:
+                self._prune_and_save_locked()
 
 
 def _delivery_json(identity: Any) -> "list | None":
