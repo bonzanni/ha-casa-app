@@ -105,16 +105,17 @@ pointer the boot purge dropped. A run whose registration failed and that then cr
 before its capture leaves a transcript that normal retention deletes. The CLI's own cleanup
 knows nothing of this gate; INV-MEM-021 is what keeps it off.
 
-**INV-ENG-028**: An ephemeral delegation runs under the session id Casa chooses for that launch, or for a continuation the one its binding keeps, registered in `transcript_runs` before its request is captured and before its client starts; the run is confirmed only once its request's and its answer's captures are durable or the live rules capture nothing; its transcript is deleted only by the delegated retention pass or a wipe — that one session, in its own project folder, once a confirmed row naming it is `TRANSCRIPT_RETENTION_DAYS` past its run's end, so a session a continuation shares goes at the age of its oldest row — and an unconfirmed run's transcript never by retention; the utility one-shots persist no transcript at all.
+**INV-ENG-028**: An ephemeral delegation runs under the session id Casa chooses for that launch, or for a continuation the one its binding keeps, or for a follow-up the one its earlier task ran in, registered in `transcript_runs` before its request is captured and before its client starts; the run is confirmed only once its request's and its answer's captures are durable or the live rules capture nothing; its transcript is deleted only by the delegated retention pass or a wipe — that one session, in its own project folder, once a confirmed row naming it is `TRANSCRIPT_RETENTION_DAYS` past its run's end, so a session a continuation or a follow-up shares goes at the age of its oldest row — and an unconfirmed run's transcript never by retention; the utility one-shots persist no transcript at all.
 
 Casa owns transcript deletion: the CLI's own cleanup never fires, since no SDK launch loads
 user settings or passes `cleanupPeriodDays` (INV-MEM-021, below). Every delegation —
 synchronous, asynchronous, both voice paths and a stored-call tap — goes through one runner,
 which registers the run (`tools.py::_register_delegated_run`) and starts a fresh CLI session
 in the specialist's working directory, or for a plugin continuation resumes its binding's
-session ([`plugin-continuations.md`](plugin-continuations.md)), so a session can have several
-rows; the pass deletes it at the age of the oldest, and the next continuation then starts
-fresh. The folder is shared with the specialist's other sessions, so the runner names its
+session ([`plugin-continuations.md`](plugin-continuations.md)) and for a follow-up delegation the
+session of the earlier task it names ([`delegation-follow-ups.md`](delegation-follow-ups.md)),
+so a session can have several rows; the pass deletes it at the age of the oldest, and the next
+continuation then starts fresh, while a follow-up is refused. The folder is shared with the specialist's other sessions, so the runner names its
 session on its own copy of the options (the shared builder carries no id). The runner's
 outermost `finally` encloses the answer's capture and confirms the run; its client's exit
 records the end the retention counts from (an earlier process's run that never ended counts

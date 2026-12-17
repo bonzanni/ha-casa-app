@@ -10,10 +10,11 @@ last_reviewed: 2026-12-01
 
 How one agent addresses and launches another: the delegation ACL and its alias resolution,
 the `<delegates>` block, the delegation depth cap, the concurrency limit on delegations in
-flight, and the processes a delegated run leaves. Work an agent carries on by itself is a
-helper of its own main session, not a delegation: [`role-trees.md`](role-trees.md). How long
-a delegated run's transcript is kept is INV-ENG-028, in
-[`memory-lifecycle.md`](memory-lifecycle.md).
+flight, and the processes a delegated run leaves. A follow-up to an earlier delegation
+(`follow_up_to`) is [`delegation-follow-ups.md`](delegation-follow-ups.md). Work an agent
+carries on by itself is a helper of its own main session, not a delegation:
+[`role-trees.md`](role-trees.md). How long a delegated run's transcript is kept is
+INV-ENG-028, in [`memory-lifecycle.md`](memory-lifecycle.md).
 
 ## Mental model
 
@@ -69,10 +70,14 @@ its task waits). A full queue is the tool's typed `busy` result with no task, an
 agent — one a stored-call turn's processes could not be confirmed to have left, or one whose
 earlier use's run is still unwinding past its teardown bound — is the typed `agent_faulted`
 result ("Finance is out of service until Casa restarts."), refused before any queue place and
-for sync, degraded and async alike. A delegation carries only the resident's brief and
-context: no earlier exchange with the specialist rides along, so the brief carries what the
-specialist needs to know. The faulted agent is
-[`stored-call-termination.md`](stored-call-termination.md).
+for sync, degraded and async alike. The faulted agent is
+[`stored-call-termination.md`](stored-call-termination.md). A delegation without
+`follow_up_to` runs in a fresh session and carries only the caller's brief and context: no
+earlier exchange with the specialist rides along, so the brief carries what the specialist
+needs to know. One with `follow_up_to` names an earlier task the same caller gave the same
+specialist in the same conversation, and runs in that task's session, so the specialist still
+has its earlier work and the brief carries only what is new
+([`delegation-follow-ups.md`](delegation-follow-ups.md)).
 
 **A delegation is a task, and an agent with its own chat shows it there.** Its launcher stamps
 its executor, its delivery and its requester once, at its birth (voice delegations excepted:
@@ -232,6 +237,10 @@ is caller-supplied and the check runs before authorization.
 
 **A delegation names something that matches two declared delegates.** Refused with a
 distinct kind that lists the candidate roles, rather than picking one (INV-ENG-006).
+
+**A delegation names an earlier task it cannot follow up.** Refused as
+`follow_up_unavailable`, with one message for every cause, before any lane place, record or
+post ([`delegation-follow-ups.md`](delegation-follow-ups.md)).
 
 **A delegation arrives at the concurrency limit.** Refused as `busy` before any launch side
 effect; the message asks to try again shortly.

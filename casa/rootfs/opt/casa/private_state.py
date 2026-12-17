@@ -82,6 +82,10 @@ FILES: tuple[Entry, ...] = (
     Entry("/data/jobs.json", 0o600, PRIVATE,
           "Delegated job rows: creator identity, task, context, result and "
           "failure text for resident and specialist work."),
+    Entry("/data/delegation-threads.json", 0o600, PRIVATE,
+          "Which delegations can be followed up: who delegated to which "
+          "specialist, Casa's key for that conversation, and the SDK session "
+          "each run used."),
     Entry("/data/configurator-lease.json", 0o600, PRIVATE,
           "The running configurator task, in the operator's words, kept for "
           "the interrupted-run notice at the next boot."),

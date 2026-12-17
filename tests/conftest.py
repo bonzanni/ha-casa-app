@@ -617,6 +617,21 @@ def _consent_lapses_in_test_tmp(tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _delegation_threads_in_test_tmp(tmp_path):
+    """#1805: the store of delegations that can be followed up is a file under
+    ``/data``, written as a delegated run starts. Each test gets its own store
+    on a file in its tmp dir: no test writes under ``/data`` and none finds an
+    entry another test left. The patch is this fixture's own, as for the
+    consent lapses above. ``delegation_threads`` imports only the standard
+    library and ``atomic_io``, so this is safe in the SDK-less root lane."""
+    import delegation_threads
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(delegation_threads, "THREADS", delegation_threads.ThreadStore(
+            str(tmp_path / "delegation-threads.json")))
+        yield
+
+
+@pytest.fixture(autouse=True)
 def _fresh_pad_store(monkeypatch):
     """Give every test a fresh scratchpad store, so one test's pads never leak
     into the next."""

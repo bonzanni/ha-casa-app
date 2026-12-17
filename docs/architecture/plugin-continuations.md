@@ -71,7 +71,10 @@ binding then adopts (`BindingStore.adopt`): a transcript the SDK's own lookup ca
 (retention, a lost disk) and two resumed turns in a row that raised (`turn_ended`); a turn that
 raised on a session it could not get past has a good chance on a new one. A resumed turn that
 raises is quiet, since the sweep carries the run on; a fresh turn that raises is announced as
-always. A resumed session reports its running total, so `note_cost` counts each turn once. A role
+always. A resumed session reports its running total, so each turn counts the total less the
+session's highest mark — its bindings' (`BindingStore.cost_mark`) or, when follow-up delegations
+share the session, the delegation threads store's — and raises both marks to it
+([`delegation-follow-ups.md`](delegation-follow-ups.md)). A role
 with `long_runs: true`, a mechanical stand-in for "its requests are long conversations", gets
 `CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000`, so such a session compacts well before its model's whole
 window. A new request is a new binding and a new conversation. A binding owns its session's

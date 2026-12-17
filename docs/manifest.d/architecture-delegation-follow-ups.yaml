@@ -1,0 +1,21 @@
+# Manifest shard — the delegation follow-ups document, born in its own shard because the A-D
+# shard stands near the 40 KB index ceiling. Loaded with the root docs/manifest.yaml by
+# scripts/verify_docs.py; same entry format.
+- doc: architecture/delegation-follow-ups.md
+  summary: A delegation that follows up an earlier one — the follow_up_to argument, which delegations can be followed up and by whom, the store of delegation threads, the follow_up_unavailable refusal, and a follow-up's run, pad and cost.
+  when_changing: delegate_to_agent's follow_up_to, which delegations can be followed up or who may follow one up, the delegation threads store or its file, the follow_up_unavailable refusal, the follows_up line, or how a resumed delegated session's cost is counted
+  covers:
+    - casa/rootfs/opt/casa/delegation_threads.py
+    - casa/rootfs/opt/casa/tools.py::_thread_identity
+    - casa/rootfs/opt/casa/tools.py::_follow_up_session
+    - casa/rootfs/opt/casa/tools.py::_follow_up_refusal
+    - casa/rootfs/opt/casa/tools.py::ConversationTurn
+  tests:
+    - tests/test_delegation_follow_up.py
+    - tests/test_delegation_threads.py
+  related: [architecture/delegation.md, architecture/plugin-continuations.md, architecture/scratchpad.md, architecture/memory-lifecycle.md, architecture/persistent-state.md]
+  defines_invariants: [INV-ENG-033, INV-ENG-034, INV-ENG-035]
+  invariant_tests:
+    INV-ENG-033: [tests/test_delegation_follow_up.py::test_a_follow_up_resumes_the_first_runs_session_and_a_new_task_does_not, tests/test_delegation_follow_up.py::test_the_follow_ups_own_id_continues_the_same_session, tests/test_delegation_follow_up.py::test_an_async_delegation_is_followed_up_by_the_id_its_pending_result_carries]
+    INV-ENG-034: [tests/test_delegation_follow_up.py::test_a_task_that_cannot_be_continued_is_refused_before_anything_starts, tests/test_delegation_follow_up.py::test_a_missing_transcript_forgets_every_entry_of_its_session, tests/test_delegation_follow_up.py::test_a_follow_up_on_voice_is_refused_before_the_voice_turn_is_reserved, tests/test_delegation_follow_up.py::test_a_follow_up_on_voice_speaks_no_progress_line, tests/test_delegation_follow_up.py::test_a_chat_is_the_one_casa_keys_the_callers_conversation_by, tests/test_delegation_follow_up.py::test_a_turn_at_another_clearance_cannot_follow_up]
+    INV-ENG-035: [tests/test_delegation_follow_up.py::test_only_a_delegation_to_a_specialist_in_a_chat_leaves_an_entry, tests/test_delegation_follow_up.py::test_a_voice_job_carries_no_mark_and_a_chat_delegation_does, tests/test_delegation_follow_up.py::test_a_turn_nested_in_a_follow_up_is_fresh, tests/test_delegation_follow_up.py::test_a_run_that_failed_half_way_can_be_followed_up]
