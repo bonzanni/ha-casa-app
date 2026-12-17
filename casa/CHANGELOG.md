@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.398.1] - 2026-12-17
+
+### Fixed
+
+- Removing a plugin, or uninstalling or upgrading a specialist that brought one, no longer sends you to a provider to revoke an access that is still in use. When another installed copy of the same plugin keeps using the removed copy's saved data (a specialist's own copy beside the one an agent already had), Casa now says so and names that copy, and no longer suggests revoking. For a plugin that connects to no outside account, the configurator may leave the part about stored sign-ins out and say only that its saved data stays (#1810).
+
 ## [0.398.0] - 2026-12-17
 
 ### Added

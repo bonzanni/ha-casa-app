@@ -44,6 +44,12 @@
    "may have survived", never "survived": Casa cannot see whether those plugins
    stored anything.
    Do not restate it as a deletion or a revocation.
+   The two exceptions in `recipes/plugin/remove.md` step 4 apply here too: for
+   a plugin named in `plugin_data_still_used_by`, say only that its saved data
+   stays because the plugins listed there for it still use it, and do not
+   suggest revoking at a provider; for a plugin you know connects to no outside
+   account or service, you may leave the authorization and provider part out.
+   When unsure, relay the note as it is.
    If the uninstall RAISES instead of returning a result, the cascaded
    registry removals may already have committed with no envelope to carry that
    caveat. Say so: the removals may have taken effect, and if they did, the

@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-09-16
+last_reviewed: 2026-12-17
 ---
 
 # Plugin removal
@@ -24,7 +24,9 @@ compensation the disclosure reports on are in
 discloses that the plugin's CLI-managed persistent data may remain and that no provider
 revocation was performed, save for a plugin its own eraser reported completely erased, whose
 report it relays instead (INV-TOOL-007). Why the data outlives the removal, and why the
-answer is disclosure rather than deletion, are stated with that invariant below. The
+answer is disclosure rather than deletion, are stated with that invariant below. Because the
+Claude CLI keys that data directory on the plugin's manifest name alone, the disclosure also
+names the installed entries that keep using the same directory (INV-TOOL-017). The
 envelope that carries the disclosure is the mutation envelope of
 [`plugin-mutation-tools.md`](plugin-mutation-tools.md), and INV-TOOL-005 there bounds its
 wording.
@@ -86,7 +88,12 @@ each instructing the configurator to relay the note rather than restate it as a 
 three that can now receive it from a successful swap naming that arm too, since there the
 removal is confirmed rather than measured or unknown. A payload no recipe relays is a
 disclosure the operator never sees, so the payload gate and the recipe gate cover the same
-set of doors.
+set of doors. The plugin removal and specialist uninstall recipes make two exceptions to
+relaying the note as it is: for a plugin named in `plugin_data_still_used_by` (INV-TOOL-017)
+the configurator says only that its saved data stays because the plugins listed for it still
+use it, and suggests no revocation at the provider; for a plugin it knows connects to no
+outside account or service — no sign-in, no setup, no secrets — it may leave the
+authorization and provider part out. When unsure, it relays the note as it is.
 
 **A plugin that declares an eraser is asked about first**: the question and the finishing
 `erase_data=true` call are [`plugin-erasure.md`](plugin-erasure.md)'s, the erase episode is
@@ -115,6 +122,25 @@ same shape in all five, because the gap is: an invariant about envelopes says no
 there is no envelope. Closing it properly means converting exception
 handling on these paths into structured outcomes — a different change, and one that touches
 every bundle tool rather than the removal ones.
+
+**INV-TOOL-017**: A committed removal that discloses a removed plugin's persisting data (INV-TOOL-007) — reported by `plugin_remove`, by a successful owned-set swap, by a library-kept upgrade, or by a failed compensation that measured the entry still removed — also names, in `plugin_data_still_used_by` and in one sentence per such plugin appended to `plugin_data_note`, every entry left in the registry it read whose effective manifest name (`manifest_name`, else `name`) equals the removed plugin's; with no such entry, or with a registry it cannot read, the disclosure carries neither, and a removal that succeeded after the plugin's own eraser reported it completely erased no longer names that plugin.
+
+The CLI derives a plugin's data directory from its manifest name alone (the rule
+`plugin_data_dir` follows, in [`plugin-continuations.md`](plugin-continuations.md)), so a
+specialist's owned copy `<slug>.<name>` and any other installed entry whose manifest name is
+`<name>` share one directory. Removing one of them leaves that directory in use by the
+others. `plugin_data_still_used_by` maps each such removed name to the sorted names of the
+entries still using its directory, and the added sentence says that the directory stays in
+use and that revoking at the provider would end that access too; it says nothing about
+whether anything is stored there. The effective manifest name is derived as `plugin_registry`
+derives it for its collision pass, but compared across every target, since the directory
+does not depend on one; the comparison reads the registry as the removal left it:
+`_plugin_remove_sync` reads the registry it has just saved, the swap disclosure
+(`_swap_removal_disclosure`) and the failed-compensation arm read the transaction's
+registry, and the library-kept upgrade arm, which gets no transaction back, reads the
+registry at its standing path. When a removal succeeded after a complete erasure, the erased plugin's
+entry and sentence go with the rest of its survival disclosure
+(`_apply_erasure_to_disclosure`); a removal that did not end `ok` keeps them.
 
 ## Failure behavior
 
@@ -148,6 +174,12 @@ owned plugin the swap dropped, as it revokes the event consents held on a remove
 (#1677, #1671; [`specialist-bundle-transactions.md`](specialist-bundle-transactions.md)).
 Neither waits for a reconcile's prune, which any resolver issue in the registry skips.
 
+**The registry cannot be read for the sharing check.** A swap disclosure, a library-kept
+upgrade or a failed compensation whose registry read fails, or reads invalid, adds neither
+`plugin_data_still_used_by` nor the sentence: the disclosure is then exactly what
+INV-TOOL-007 states. The compensation arm that could not read the registry back at all
+discloses on its indeterminate note and never carries the field.
+
 ## Extension points
 
 **Closing the gap a raising removal leaves** is the one extension INV-TOOL-007 names: where a
@@ -166,14 +198,18 @@ removal ones."
 - `casa/rootfs/opt/casa/tools.py::_swap_dropped_names`
 - `casa/rootfs/opt/casa/tools.py::_swap_removal_disclosure`
 - `casa/rootfs/opt/casa/tools.py::_absent_owned_names`
+- `casa/rootfs/opt/casa/tools.py::_plugin_data_still_used_by`
+- `casa/rootfs/opt/casa/tools.py::_owned_still_used_by`
 - `casa/rootfs/opt/casa/specialist_install.py::_removed_owned_names`
 
 **Tests**
 - `tests/test_plugin_tools.py`
 - `tests/test_tools_specialist_install.py`
+- `tests/test_plugin_data_still_used.py`
 
 **Related**
 - [`architecture/plugin-mutation-tools.md`](../architecture/plugin-mutation-tools.md)
 - [`architecture/plugin-erasure.md`](../architecture/plugin-erasure.md)
 - [`architecture/specialist-bundle-transactions.md`](../architecture/specialist-bundle-transactions.md)
+- [`architecture/plugin-continuations.md`](../architecture/plugin-continuations.md)
 <!-- END SOURCEMAP -->
