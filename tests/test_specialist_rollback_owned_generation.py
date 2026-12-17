@@ -112,7 +112,7 @@ def _prep_bundle(tmp_path: Path, monkeypatch, names: "list[str]", *,
                  root: str = "v1", ref: str = "main", sha: str = "a" * 40,
                  base_ctx=None, version: "str | None" = None,
                  required: "tuple[str, ...]" = (), marker: "str | None" = None,
-                 config: "dict | None" = None):
+                 config: "dict | None" = None, executable: "str | None" = None):
     """``_prep_multi`` with two knobs the spec needs: an explicit manifest
     ``version`` (``None`` keeps the fixture's, so a same-ref generation keeps the
     same install root) and a declared ``required`` config key set (the manifest
@@ -120,7 +120,9 @@ def _prep_bundle(tmp_path: Path, monkeypatch, names: "list[str]", *,
     ``marker`` is the plugin README text that distinguishes generations; it
     defaults to ``root`` and is set separately when a second directory must
     carry the SAME bytes as an earlier one (a same-ref generation). ``config`` is
-    the call's settings; the approval recorded is for what that call stages."""
+    the call's settings; the approval recorded is for what that call stages.
+    ``executable`` adds a file with the execute bits to each plugin, at that
+    path inside it."""
     import plugin_store
     from specialist_component import compute_component_checksum
     from specialist_install_consent import SpecialistInstallAckStore
@@ -131,6 +133,11 @@ def _prep_bundle(tmp_path: Path, monkeypatch, names: "list[str]", *,
     for name in names:
         write_bundled_plugin(comp, name)
         (comp / "plugins" / name / "README.md").write_text(marker or root, encoding="utf-8")
+        if executable is not None:
+            script = comp / "plugins" / name / executable
+            script.parent.mkdir(parents=True, exist_ok=True)
+            script.write_text("#!/bin/sh\n", encoding="utf-8")
+            script.chmod(0o755)
         digest = "sha256:" + plugin_store.content_checksum(comp / "plugins" / name)
         manifest["dependencies"].append({
             "kind": "plugin/implementation", "identifier": name, "digest": digest,
