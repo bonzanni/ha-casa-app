@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -665,3 +666,69 @@ def test_bundled_pycache_stripped_before_checksum_and_inspect(
     staged_plugin_dir = result.staged_dir / "plugins" / "mtg"
     assert not (staged_plugin_dir / "__pycache__").exists()
     assert not (staged_plugin_dir / "x.pyc").exists()
+
+
+# ---------------------------------------------------------------------------
+# #1803: a github-sourced dependency goes through the REAL resolve_and_fetch
+# and fetch_commit_tree. Every other test in this file replaces
+# resolve_and_fetch with a copytree, which creates the destination's parents
+# and so cannot see what the real fetch needs to exist beforehand.
+# ---------------------------------------------------------------------------
+
+
+def _commit_tree_as_repo(tree: Path, repo_dir: Path) -> str:
+    """Copy *tree* into a new git repository at *repo_dir* and return its
+    commit."""
+    shutil.copytree(tree, repo_dir)
+
+    def git(*argv: str) -> str:
+        return subprocess.run(
+            ["git", "-C", str(repo_dir), *argv],
+            check=True, capture_output=True, text=True).stdout.strip()
+
+    git("init", "-q")
+    git("add", "-A")
+    git("-c", "user.name=t", "-c", "user.email=t",
+        "-c", "commit.gpgsign=false", "commit", "-q", "-m", "tree")
+    return git("rev-parse", "HEAD")
+
+
+def test_inspect_fetches_a_github_dep_into_a_fresh_staging_tree(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import plugin_store
+
+    component_dir, manifest_path = write_minimal_component(tmp_path, slug="mtg-test")
+    plugin_src = tmp_path / "plugin-src"
+    digest = write_bundled_plugin(plugin_src, "arch")
+    hub = tmp_path / "hub"
+    dep_commit = _commit_tree_as_repo(
+        plugin_src / "plugins" / "arch", hub / "acme" / "arch.git")
+    _add_dependency_row(manifest_path, {
+        "kind": "plugin/implementation", "identifier": "arch", "digest": digest,
+        "source": {"type": "github", "repo": "acme/arch", "ref": "v1",
+                   "revision": "git:" + dep_commit},
+    })
+    commits = {
+        "org/repo": _commit_tree_as_repo(component_dir, hub / "org" / "repo.git"),
+        "acme/arch": dep_commit,
+    }
+    # The one network call left out: the GitHub API's ref lookup. The fetch
+    # itself runs, against the local repositories above.
+    monkeypatch.setattr(plugin_store, "resolve_ref", lambda repo, ref: commits[repo])
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", f"url.file://{hub}/.insteadOf")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "https://github.com/")
+
+    index = InstalledSpecialistIndex(specialists_dir=str(tmp_path / "specialists"))
+    index.load()
+    result = inspect_specialist_repo(
+        "org/repo", "main",
+        staging_root=tmp_path / "staging",
+        installed_index=index,
+        receipts_dir=tmp_path / "receipts",
+    )
+
+    assert [(r.identifier, r.source_type, r.content_digest)
+            for r in result.plugin_resolutions] == [("arch", "github", digest)]
+    fetched = Path(result.staged_dir) / ".dep-plugins"
+    assert sorted(p.name for p in fetched.iterdir()) == ["arch"]

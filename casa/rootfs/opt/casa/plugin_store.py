@@ -1019,9 +1019,14 @@ def fetch_commit_tree(repo: str, commit: str, subdir: str, dest: Path,
     """Bare authenticated fetch of the exact commit -> `git archive` -> safe
     extraction. Never a mutable .git working clone. Auth flows through
     /etc/gitconfig + git-credential-casa.sh (GITHUB_TOKEN), anonymous for
-    public repos."""
+    public repos.
+
+    The work directory sits beside *dest*, so *dest*'s parent is created here:
+    a caller may name a destination whose parent nothing has made yet (a
+    specialist's ``.dep-plugins/<identifier>`` in a freshly staged component)."""
     url = f"https://github.com/{repo}.git"
     subdir = normalize_subdir(subdir)
+    Path(dest).parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=str(Path(dest).parent)) as td:
         bare = Path(td) / "bare.git"
         tar_path = Path(td) / "tree.tar"

@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.397.3] - 2026-12-16
+
+### Fixed
+
+- A specialist whose manifest names a plugin to fetch from GitHub can now be installed. Before, the install stopped with a "No such file or directory" error before anything was fetched, because Casa had not created the folder it fetches such a plugin into (#1803).
+
 ## [0.397.2] - 2026-12-15
 
 ### Fixed
