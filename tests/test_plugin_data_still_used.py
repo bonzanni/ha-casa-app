@@ -1,0 +1,428 @@
+"""#1810: a removal's data note says when the plugin's data directory stays in
+use by another installed copy of the same plugin.
+
+The Claude CLI keys a plugin's persistent data directory on the plugin's
+manifest name alone, so an owned `<slug>.archive` and the resident's `archive`
+share one directory. After a removal Casa reads the registry as it now stands
+and names every remaining entry with the same effective manifest name
+(`manifest_name`, else `name`). These drive the real tools over a real registry
+file; the helper is exercised directly only where no real path can reach the
+case.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from test_plugin_tools import _State, _pr, _wire
+from test_tools_specialist_install import (  # noqa: F401 — `_approval_store` is an autouse fixture
+    _approval_store, _payload, _stub_bundle_sequencer, _uninstall_txn)
+
+pytestmark = pytest.mark.unit
+
+FIELD = "plugin_data_still_used_by"
+
+
+def _sentence(removed: str, users: str) -> str:
+    return (f" The data directory of {removed} is also used by {users}, still "
+            "installed: it stays in use, and revoking at the provider would end "
+            "that access too.")
+
+
+def _source(ch: str) -> dict:
+    return {"type": "github", "repo": "o/r", "ref": "v1",
+            "revision": "git:" + ch * 40, "subdir": ""}
+
+
+def _artifact_id(name: str, ch: str) -> str:
+    from plugin_registry import compute_artifact_id
+    return compute_artifact_id(repo="o/r", revision="git:" + ch * 40, subdir="",
+                               name=name)
+
+
+def _unowned(name: str, ch: str = "c") -> dict:
+    return {"name": name, "source": _source(ch),
+            "artifact_id": _artifact_id(name, ch),
+            "version": "1.0.0", "targets": ["resident:assistant"]}
+
+
+def _owned(slug: str, mname: str, ch: str = "d") -> dict:
+    owner = f"specialist:{slug}"
+    name = f"{slug}.{mname}"
+    return {"name": name, "owner": owner, "manifest_name": mname,
+            "source": _source(ch), "artifact_id": _artifact_id(name, ch),
+            "version": "1.0.0", "targets": [owner]}
+
+
+def _write_registry(path: Path, entries: list) -> Path:
+    """A real registry file. The fixture asserts its own validity: an entry the
+    validator dropped would make a negative case pass for the wrong reason."""
+    import plugin_registry
+    path.write_text(json.dumps({"schema_version": 1, "seeded_defaults": [],
+                                "plugins": entries}), encoding="utf-8")
+    data = plugin_registry.load_registry(path)
+    assert data.valid and len(data.entries) == len(entries), data.entry_issues
+    return path
+
+
+def _wire_file_registry(monkeypatch, tmp_path, entries):
+    """`_wire` from test_plugin_tools, with its in-memory registry replaced by
+    a real file the real load/save functions read and write."""
+    import plugin_registry as preg
+    real_load, real_save = preg.load_registry, preg.save_registry
+    reg = _write_registry(tmp_path / "registry.json", entries)
+    tools_mod = _wire(monkeypatch, tmp_path, _State(), publish=_pr())
+    monkeypatch.setattr(preg, "load_registry", lambda path=None: real_load(reg))
+    monkeypatch.setattr(preg, "save_registry",
+                        lambda data, path=None: real_save(data, reg))
+
+    async def ok_seq(name, targets, *, expect):
+        return {"ok": True, "activation_committed": True, "runtime_ready": True,
+                "reloaded": [], "reload_errors": [], "pending_targets": [],
+                "verify": {}}
+
+    monkeypatch.setattr(tools_mod, "_reload_and_verify_targets", ok_seq)
+    return tools_mod, reg
+
+
+async def _remove(tools_mod, name):
+    r = await tools_mod.plugin_remove.handler({"name": name})
+    return json.loads(r["content"][0]["text"])
+
+
+# --- plugin_remove ----------------------------------------------------------
+
+
+async def test_plugin_remove_names_the_owned_copy_that_still_uses_the_directory(
+        monkeypatch, tmp_path):
+    tools_mod, reg = _wire_file_registry(
+        monkeypatch, tmp_path, [_unowned("archive"), _owned("fxkeeper", "archive")])
+
+    out = await _remove(tools_mod, "archive")
+
+    assert out["ok"] is True
+    # The removal committed to the real file and the owned copy stayed.
+    assert [e["name"] for e in json.loads(reg.read_text())["plugins"]] == [
+        "fxkeeper.archive"]
+    assert out[FIELD] == {"archive": ["fxkeeper.archive"]}
+    assert out["plugin_data_note"] == (
+        tools_mod._PLUGIN_DATA_NOTE_COMMITTED + _sentence("archive", "fxkeeper.archive"))
+    assert sum((out["plugin_data_may_remain"] is True,
+                out["provider_revocation_performed"] is False)) == 2
+    assert "plugin_data_plugins" not in out
+
+
+@pytest.mark.parametrize("other, shared", [("archive", True), ("alias", False)])
+async def test_plugin_remove_goes_by_the_removed_entrys_manifest_name(
+        monkeypatch, tmp_path, other, shared):
+    """An unowned entry registered under another name than its manifest's: its
+    data directory is its manifest name's."""
+    alias = {**_unowned("alias"), "manifest_name": "archive"}
+    tools_mod, _ = _wire_file_registry(
+        monkeypatch, tmp_path, [alias, _owned("fx", other)])
+
+    out = await _remove(tools_mod, "alias")
+
+    assert out["ok"] is True
+    assert out.get(FIELD) == ({"alias": ["fx.archive"]} if shared else None)
+
+
+async def test_plugin_remove_of_an_unshared_plugin_keeps_the_note_as_it_was(
+        monkeypatch, tmp_path):
+    tools_mod, _ = _wire_file_registry(
+        monkeypatch, tmp_path, [_unowned("archive"), _unowned("notes", "e")])
+
+    out = await _remove(tools_mod, "archive")
+
+    assert out["ok"] is True
+    assert FIELD not in out
+    assert out["plugin_data_note"] == tools_mod._PLUGIN_DATA_NOTE_COMMITTED
+
+
+async def test_plugin_remove_does_not_count_a_different_manifest_name(
+        monkeypatch, tmp_path):
+    """`archive-tools` is a different plugin to the CLI, whatever its prefix."""
+    tools_mod, _ = _wire_file_registry(
+        monkeypatch, tmp_path,
+        [_unowned("archive"), _unowned("archive-tools", "e"),
+         _owned("fxkeeper", "archive-tools")])
+
+    out = await _remove(tools_mod, "archive")
+
+    assert out["ok"] is True
+    assert FIELD not in out
+    assert out["plugin_data_note"] == tools_mod._PLUGIN_DATA_NOTE_COMMITTED
+
+
+# --- specialist_uninstall (the swap disclosure) -----------------------------
+
+
+def _uninstall_with_registry(monkeypatch, tmp_path, dropped, remaining):
+    """The uninstall double from test_tools_specialist_install, pointed at a
+    real registry file holding what the swap left behind."""
+    txn = _uninstall_txn(monkeypatch, dropped)
+    txn.registry_path = _write_registry(tmp_path / "registry.json", remaining)
+    _stub_bundle_sequencer(monkeypatch)
+    return txn
+
+
+async def _uninstall():
+    from tools import specialist_uninstall
+    return _payload(await specialist_uninstall.handler({"slug": "mtg"}))
+
+
+@pytest.mark.asyncio
+async def test_uninstall_names_the_resident_copy_that_still_uses_the_directory(
+        monkeypatch, tmp_path):
+    import tools as tools_mod
+    _uninstall_with_registry(monkeypatch, tmp_path, ["mtg.archive"],
+                             [_unowned("archive")])
+
+    out = await _uninstall()
+
+    assert out["ok"] is True
+    assert out[FIELD] == {"mtg.archive": ["archive"]}
+    assert out["plugin_data_plugins"] == ["mtg.archive"]
+    assert out["plugin_data_note"] == (
+        tools_mod._PLUGIN_DATA_NOTE_COMMITTED + _sentence("mtg.archive", "archive"))
+    assert sum((out["plugin_data_may_remain"] is True,
+                out["provider_revocation_performed"] is False)) == 2
+
+
+@pytest.mark.asyncio
+async def test_uninstall_with_no_sharer_keeps_the_note_as_it_was(
+        monkeypatch, tmp_path):
+    import tools as tools_mod
+    _uninstall_with_registry(monkeypatch, tmp_path, ["mtg.archive"],
+                             [_unowned("notes")])
+
+    out = await _uninstall()
+
+    assert out["ok"] is True
+    assert FIELD not in out
+    assert out["plugin_data_note"] == tools_mod._PLUGIN_DATA_NOTE_COMMITTED
+
+
+@pytest.mark.asyncio
+async def test_uninstall_of_two_plugins_names_only_the_shared_one(
+        monkeypatch, tmp_path):
+    _uninstall_with_registry(monkeypatch, tmp_path, ["mtg.archive", "mtg.gmail"],
+                             [_unowned("archive")])
+
+    out = await _uninstall()
+
+    assert out[FIELD] == {"mtg.archive": ["archive"]}
+    assert out["plugin_data_plugins"] == ["mtg.archive", "mtg.gmail"]
+    added = out["plugin_data_note"].split("revoke at the provider if that "
+                                          "access should end.", 1)[1]
+    assert "mtg.archive" in added and "gmail" not in added
+
+
+@pytest.mark.asyncio
+async def test_another_specialists_copy_counts(monkeypatch, tmp_path):
+    _uninstall_with_registry(monkeypatch, tmp_path, ["mtg.archive"],
+                             [_owned("fido", "archive"), _owned("alex", "archive", "e")])
+
+    out = await _uninstall()
+
+    assert out[FIELD] == {"mtg.archive": ["alex.archive", "fido.archive"]}
+
+
+@pytest.mark.asyncio
+async def test_a_different_manifest_name_does_not_count_at_the_uninstall(
+        monkeypatch, tmp_path):
+    """`mtg.archive` vs an entry named `archive-tools`, and owned `mtg.y` vs an
+    unowned `y2`: neither shares a directory."""
+    _uninstall_with_registry(monkeypatch, tmp_path, ["mtg.archive", "mtg.y"],
+                             [_unowned("archive-tools"), _unowned("y2", "e")])
+
+    out = await _uninstall()
+
+    assert out["ok"] is True
+    assert FIELD not in out
+
+
+def test_an_unreadable_registry_at_the_swap_disclosure_changes_nothing(tmp_path):
+    import tools as tools_mod
+    bad = tmp_path / "registry.json"
+    bad.write_text("{not json", encoding="utf-8")
+    txn = SimpleNamespace(owned_swap_committed=True,
+                          removed_owned_names=("mtg.archive",), registry_path=bad)
+
+    out = tools_mod._swap_removal_disclosure(txn)
+
+    assert FIELD not in out
+    assert out["plugin_data_note"] == tools_mod._PLUGIN_DATA_NOTE_COMMITTED
+    assert out["plugin_data_plugins"] == ["mtg.archive"]
+
+
+def test_a_raising_registry_read_at_the_swap_disclosure_changes_nothing(
+        monkeypatch, tmp_path):
+    import plugin_registry
+    import tools as tools_mod
+
+    def boom(path=None):
+        raise RuntimeError("disk gone")
+
+    monkeypatch.setattr(plugin_registry, "load_registry", boom)
+    txn = SimpleNamespace(owned_swap_committed=True,
+                          removed_owned_names=("mtg.archive",),
+                          registry_path=tmp_path / "registry.json")
+
+    out = tools_mod._swap_removal_disclosure(txn)
+
+    assert FIELD not in out
+    assert out["plugin_data_note"] == tools_mod._PLUGIN_DATA_NOTE_COMMITTED
+
+
+# --- the failed-compensation and library-kept arms --------------------------
+
+
+@pytest.mark.asyncio
+async def test_failed_compensation_names_the_copy_that_still_uses_the_directory(
+        monkeypatch, tmp_path):
+    import tools as tools_mod
+
+    async def _comp(txn):
+        return {"disk_ok": False, "runtime_ok": False}
+
+    monkeypatch.setattr(tools_mod, "_bundle_compensate", _comp)
+    txn = SimpleNamespace(
+        slug="mtg", op="uninstall", owned_swap_committed=True,
+        removed_owned_names=("mtg.archive",),
+        registry_path=_write_registry(tmp_path / "registry.json",
+                                      [_unowned("archive")]))
+
+    env = await tools_mod._bundle_seq_failure(
+        txn, {"ok": False, "kind": "bundle_sequence_failed"}, slug="mtg")
+
+    assert env["compensation_failed"] is True
+    assert env[FIELD] == {"mtg.archive": ["archive"]}
+    assert env["plugin_data_note"].startswith(tools_mod._PLUGIN_DATA_NOTE_ATTEMPTED)
+
+
+@pytest.mark.asyncio
+async def test_a_library_kept_upgrade_names_the_copy_that_still_uses_the_directory(
+        monkeypatch, tmp_path):
+    """The kept arm returns before any transaction object reaches the tool, so
+    it reads the registry at its standing path."""
+    import plugin_registry
+    import specialist_install
+    import tools as tools_mod
+    from specialist_install import SpecialistInstallError
+    from test_tools_specialist_install import _approved_call, _inject_fake_receipt
+    from test_specialist_install import _write_component
+    from specialist_component import load_specialist_component
+    from specialist_install import compute_install_root_digest, resolve_dependency_closure
+
+    monkeypatch.setattr(plugin_registry, "REGISTRY_PATH", _write_registry(
+        tmp_path / "registry.json", [_unowned("archive")]))
+    staged = _write_component(tmp_path / "staged", slug="mtg")
+    component = load_specialist_component(staged, staged / "manifest.json")
+    deps = resolve_dependency_closure(component, staged)
+    digest = compute_install_root_digest(
+        component, deps, manifest_bytes=(staged / "manifest.json").read_bytes())
+
+    def kept(**kw):
+        exc = SpecialistInstallError("upgrade_kept_new_version", "kept")
+        exc.dropped_owned_names = ("mtg.archive",)
+        raise exc
+
+    monkeypatch.setattr(specialist_install, "upgrade_specialist", kept)
+    _inject_fake_receipt(monkeypatch)
+    _stub_bundle_sequencer(monkeypatch)
+
+    out = _payload(await _approved_call(tools_mod.specialist_upgrade, {
+        "slug": "mtg", "component_id": component.component_id,
+        "version": component.version, "staged_dir": str(staged),
+        "receipt_id": "a" * 32, "root_digest": digest}))
+
+    assert out["kind"] == "upgrade_kept_new_version", out
+    assert out[FIELD] == {"mtg.archive": ["archive"]}
+
+
+# --- the helper, where no real path reaches the case -------------------------
+
+
+def test_the_helper_never_names_the_removed_plugin_as_its_own_sharer():
+    """A real removal leaves the removed entry out of the list it reads; the
+    helper must not depend on that to stay correct."""
+    import tools as tools_mod
+    plugins = [_unowned("archive"), _owned("mtg", "archive"), "junk", {"x": 1},
+               {"name": 7}, {"name": "odd", "manifest_name": ["archive"]}]
+    assert tools_mod._plugin_data_still_used_by(
+        {"archive": "archive"}, plugins) == {"archive": ["mtg.archive"]}
+    assert tools_mod._plugin_data_still_used_by(
+        {"mtg.archive": "archive"}, plugins) == {"mtg.archive": ["archive"]}
+    assert tools_mod._plugin_data_still_used_by({"a": "a"}, None) == {}
+
+
+def test_the_sentence_reads_for_one_or_several_names():
+    import tools as tools_mod
+    base = "N."
+
+    def note(d):
+        return tools_mod._plugin_data_disclosure(base, None, d)["plugin_data_note"]
+
+    def sentence(removed, users):
+        return (f" The data directory of {removed} is also used by {users}, still "
+                "installed: it stays in use, and revoking at the provider would end "
+                "that access too.")
+
+    assert note({"archive": ["fxkeeper.archive"]}) == (
+        "N." + sentence("archive", "fxkeeper.archive"))
+    assert note({"a.archive": ["archive", "b.archive", "c.archive"]}) == (
+        "N." + sentence("a.archive", "archive, b.archive and c.archive"))
+    # one sentence per removed plugin, in the order given
+    assert note({"a.x": ["x"], "a.y": ["b.y", "y"]}) == (
+        "N." + sentence("a.x", "x") + sentence("a.y", "b.y and y"))
+    # Empty means no sentence and no field.
+    assert tools_mod._plugin_data_disclosure(base, None, {}) == \
+        tools_mod._plugin_data_disclosure(base)
+
+
+# --- the recipes --------------------------------------------------------------
+
+
+def test_an_erased_plugin_is_no_longer_named_as_sharing():
+    import plugin_erasure
+    import tools as tools_mod
+    note = tools_mod._PLUGIN_DATA_NOTE_COMMITTED
+    # a bundle that dropped two shared plugins, one of them erased
+    payload = {"ok": True, "slug": "fx", **tools_mod._plugin_data_disclosure(
+        note, ["fx.archive", "fx.mail"],
+        {"fx.archive": ["archive"], "fx.mail": ["mail"]})}
+    tools_mod._apply_erasure_to_disclosure(
+        payload, [("fx.archive", "erased", plugin_erasure.EVERYTHING, [])])
+    assert payload["plugin_data_plugins"] == ["fx.mail"]
+    assert payload[FIELD] == {"fx.mail": ["mail"]}
+    assert payload["plugin_data_note"] == tools_mod._plugin_data_disclosure(
+        note, ["fx.mail"], {"fx.mail": ["mail"]})["plugin_data_note"]
+    assert "fx.archive" not in payload["plugin_data_note"]
+    # a removal whose one plugin was erased: the erasure's note, and no field
+    payload = {"ok": True, "name": "archive", **tools_mod._plugin_data_disclosure(
+        note, None, {"archive": ["fx.archive"]})}
+    tools_mod._apply_erasure_to_disclosure(
+        payload, [("archive", "erased", plugin_erasure.EVERYTHING, [])])
+    assert FIELD not in payload and "plugin_data_may_remain" not in payload
+    assert payload["plugin_data_note"] == tools_mod._ERASED_EVERYTHING_NOTE
+
+
+def test_the_removal_recipes_carry_the_still_used_rule():
+    import tools as tools_mod
+    root = (Path(tools_mod.__file__).parent / "defaults"
+            / "configurator/doctrine/recipes")
+
+    def _flat(p):
+        return " ".join((root / p).read_text().lower().split())
+
+    for name in ("plugin/remove.md", "specialist/uninstall.md"):
+        text = _flat(name)
+        assert f"`{FIELD}`" in text, name
+        assert "when unsure" in text, name
+        # for a plugin named there: no revocation is suggested
+        rule = text[text.index(f"`{FIELD}`"):]
+        assert "do not suggest revoking at a provider" in rule[:260], name

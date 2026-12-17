@@ -40,6 +40,14 @@ and `plugin_data_note`.
    whether the plugin ever stored any. Do NOT restate it as a deletion or a
    revocation at the provider: Casa performed neither of those. If they want
    the external access to end, they revoke it at the provider.
+   Two exceptions to the verbatim relay:
+   - For a plugin named in `plugin_data_still_used_by`, tell them only that
+     its saved data stays because the plugins listed there for it still use
+     it. Do not suggest revoking at a provider for it.
+   - For any other plugin, when you know it connects to no outside account or
+     service (it has no sign-in, no setup and no secrets), you may leave the
+     authorization and provider part out and say only that its saved data
+     stays and a reinstall picks it up. When unsure, relay the note as it is.
 
 ## Requirements: state the consequence once, never block
 

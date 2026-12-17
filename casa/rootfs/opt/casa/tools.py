@@ -10731,17 +10731,94 @@ _PLUGIN_DATA_NOTE_INDETERMINATE = (
     "tokens) were not deleted, and no provider revocation was performed.")
 
 
-def _plugin_data_disclosure(note: str, plugins: "list[str] | None" = None) -> dict:
+def _plugin_data_disclosure(note: str, plugins: "list[str] | None" = None,
+                            still_used_by: "dict[str, list[str]] | None" = None,
+                            ) -> dict:
     """The three (or four) disclosure fields for a PERSISTING committed
     removal. Callers add them AFTER the registry commit, never before: a
     pre-commit refusal changed nothing, so disclosing survival there would be
-    a claim about state the operator still has."""
+    a claim about state the operator still has.
+
+    #1810: `still_used_by` (from `_plugin_data_still_used_by`) names, per
+    removed plugin, the installed entries that use the same data directory. It
+    adds `plugin_data_still_used_by` and one sentence per such plugin to the
+    note; whether anything is stored there stays unsaid."""
     fields = {"plugin_data_may_remain": True,
               "provider_revocation_performed": False,
               "plugin_data_note": note}
     if plugins is not None:
         fields["plugin_data_plugins"] = list(plugins)
+    if still_used_by:
+        fields["plugin_data_still_used_by"] = {
+            k: list(v) for k, v in still_used_by.items()}
+        fields["plugin_data_note"] = note + _still_used_sentence(still_used_by)
     return fields
+
+
+def _and_join(names: "list[str]") -> str:
+    return (names[0] if len(names) == 1
+            else ", ".join(names[:-1]) + " and " + names[-1])
+
+
+def _still_used_sentence(still_used_by: "dict[str, list[str]]") -> str:
+    """What #1810 appends to a removal's data note: one sentence per removed
+    plugin whose data directory an installed entry still uses."""
+    return "".join(
+        f" The data directory of {removed} is also used by {_and_join(users)}, "
+        "still installed: it stays in use, and revoking at the provider would "
+        "end that access too."
+        for removed, users in still_used_by.items())
+
+
+def _plugin_data_still_used_by(removed: "dict[str, str]",
+                               plugins) -> "dict[str, list[str]]":
+    """#1810: the Claude CLI keys a plugin's persistent data directory on its
+    manifest name alone, so an owned `<slug>.archive` and an unowned `archive`
+    share one directory. `removed` maps each removed registry name to its
+    effective manifest name; `plugins` is the registry's entries as they are
+    AFTER the removal. Returns, for each removed name that has any, the sorted
+    names of the remaining entries with the same effective manifest name
+    (`manifest_name`, else `name` — the rule `plugin_registry` applies at its
+    collision pass). Malformed entries are skipped; never raises."""
+    try:
+        by_manifest: "dict[str, set[str]]" = {}
+        for e in plugins or ():
+            if not isinstance(e, dict):
+                continue
+            name = e.get("name")
+            if not isinstance(name, str) or not name:
+                continue
+            eff = e.get("manifest_name") or name
+            if isinstance(eff, str):
+                by_manifest.setdefault(eff, set()).add(name)
+        out: "dict[str, list[str]]" = {}
+        for rname, mname in (removed or {}).items():
+            users = sorted(n for n in by_manifest.get(mname, ()) if n != rname)
+            if users:
+                out[rname] = users
+        return out
+    except Exception:  # noqa: BLE001 — a disclosure detail never fails a removal
+        logger.debug("plugin-data sharing check failed", exc_info=True)
+        return {}
+
+
+def _owned_still_used_by(registry_path, names: "list[str]") -> "dict[str, list[str]]":
+    """`_plugin_data_still_used_by` for owned registry names (`<slug>.<m>`,
+    whose manifest name is `<m>`) over the registry at *registry_path* (None:
+    the standing path) as it is now. Sync — callers on the loop use to_thread.
+    Unreadable or invalid is `{}`: the note then stays as it was."""
+    try:
+        data = plugin_registry.load_registry(
+            registry_path or plugin_registry.REGISTRY_PATH)
+        if not data.valid:
+            return {}
+        plugins = data.raw.get("plugins") or []
+    except Exception:  # noqa: BLE001 — unreadable means nothing to add
+        logger.debug("could not read the registry for the plugin-data "
+                     "sharing check", exc_info=True)
+        return {}
+    return _plugin_data_still_used_by(
+        {n: n.partition(".")[2] or n for n in names}, plugins)
 
 
 def _swap_dropped_names(txn) -> "list[str]":
@@ -10792,11 +10869,17 @@ def _swap_removal_disclosure(txn) -> dict:
     generation omits an old plugin removes that plugin's registry entry exactly
     as an uninstall's cascade does, and returned ok with nothing said — the
     same persisting removal, reached by a door this disclosure did not cover.
+
+    #1810: it also reads the registry the swap left, to name the installed
+    entries that still use a dropped plugin's data directory. Sync, and it
+    reads a file: callers on the loop run it through `asyncio.to_thread`.
     """
     names = _swap_dropped_names(txn)
     if not names:
         return {}
-    return _plugin_data_disclosure(_PLUGIN_DATA_NOTE_COMMITTED, names)
+    return _plugin_data_disclosure(
+        _PLUGIN_DATA_NOTE_COMMITTED, names,
+        _owned_still_used_by(getattr(txn, "registry_path", None), names))
 
 
 def _absent_owned_names(txn, names: "list[str]") -> "tuple[list[str], bool]":
@@ -12007,7 +12090,7 @@ async def _bundle_seq_failure(txn, seq: dict, *, slug: str) -> dict:
                 env["outcome"] = _KEPT_NOT_LOADED_OUTCOME
         # The kept version's owned-plugin swap is a committed removal of
         # whatever it dropped (INV-TOOL-007), exactly as on success.
-        env.update(_swap_removal_disclosure(txn))
+        env.update(await asyncio.to_thread(_swap_removal_disclosure, txn))
         if not compensated["disk_ok"]:
             env["outcome"] += (
                 "; finishing the retained prior version failed, so its undo "
@@ -12072,8 +12155,11 @@ async def _bundle_seq_failure(txn, seq: dict, *, slug: str) -> dict:
                 env.update(_plugin_data_disclosure(
                     _PLUGIN_DATA_NOTE_INDETERMINATE, owned))
             elif still_absent:
+                still_used = await asyncio.to_thread(
+                    _owned_still_used_by, getattr(txn, "registry_path", None),
+                    still_absent)
                 env.update(_plugin_data_disclosure(
-                    _PLUGIN_DATA_NOTE_ATTEMPTED, still_absent))
+                    _PLUGIN_DATA_NOTE_ATTEMPTED, still_absent, still_used))
         return env
     env["rolled_back"] = True
     if compensated["runtime_ok"]:
@@ -13320,7 +13406,7 @@ async def specialist_install_commit(args: dict) -> dict:
                 # dropped by it. Every successful owned-set swap answers
                 # for what it dropped — the class, not three of its four
                 # doors.
-                **_swap_removal_disclosure(txn)}
+                **(await asyncio.to_thread(_swap_removal_disclosure, txn))}
 
     slug = str(args["slug"])
     persona_before = await asyncio.to_thread(_bound_persona, slug)
@@ -13417,6 +13503,10 @@ async def specialist_upgrade(args: dict) -> dict:
                 # landed while the library ran may have loaded the kept version
                 # anyway; the live root equal to the committed one says so.
                 dropped = list(getattr(exc, "dropped_owned_names", ()) or ())
+                # #1810: the registry read awaits, so it runs before the live
+                # match below, which must not be followed by an await.
+                still_used = (await asyncio.to_thread(
+                    _owned_still_used_by, None, dropped) if dropped else {})
                 live = _kept_live_match(
                     getattr(agent_mod, "active_runtime", None), args["slug"],
                     getattr(exc, "replaced_root", None),
@@ -13427,7 +13517,8 @@ async def specialist_upgrade(args: dict) -> dict:
                         "kept_new_version": True,
                         "outcome": _KEPT_NOT_ACTIVE_OUTCOMES[
                             (bool(getattr(exc, "restart_first", False)), live)],
-                        **(_plugin_data_disclosure(_PLUGIN_DATA_NOTE_COMMITTED, dropped)
+                        **(_plugin_data_disclosure(_PLUGIN_DATA_NOTE_COMMITTED,
+                                                   dropped, still_used)
                            if dropped else {})}
             return {"ok": False, "kind": exc.kind, "detail": exc.detail}
         try:
@@ -13463,7 +13554,7 @@ async def specialist_upgrade(args: dict) -> dict:
                 # #676: an upgrade whose new owned generation omits an old
                 # plugin removed that plugin's registry entry. Same
                 # persisting removal, same disclosure.
-                **_swap_removal_disclosure(txn)}
+                **(await asyncio.to_thread(_swap_removal_disclosure, txn))}
 
     persona_before = await asyncio.to_thread(_bound_persona, str(args["slug"]))
     out = await _run_bundle_transaction(_txn)
@@ -13514,7 +13605,7 @@ async def specialist_rollback(args: dict) -> dict:
                 # #676: a rollback republishes the RETAINED prior owned
                 # set, so a plugin the current generation added and the
                 # prior one never had is dropped by the swap.
-                **_swap_removal_disclosure(txn)}
+                **(await asyncio.to_thread(_swap_removal_disclosure, txn))}
 
     persona_before = await asyncio.to_thread(_bound_persona, slug)
     out = await _run_bundle_transaction(_txn)
@@ -13608,7 +13699,7 @@ async def specialist_uninstall(args: dict) -> dict:
         # one way an upgrade and a rollback can share.
         payload = {"ok": True, "slug": slug, "reloaded": seq["reloaded"],
                    "verify": seq["verify"]}
-        payload.update(_swap_removal_disclosure(txn))
+        payload.update(await asyncio.to_thread(_swap_removal_disclosure, txn))
         return payload
 
     own_chat = _own_chat_disclosure(slug)
@@ -14699,7 +14790,13 @@ def _plugin_remove_sync(*, name: str) -> dict:
     return {"ok": True, "name": name, "targets": targets,
             "artifact_retained": True, "artifact_id": artifact_id,
             "leftover_requirements": leftover,
-            **_plugin_data_disclosure(_PLUGIN_DATA_NOTE_COMMITTED)}
+            # #1810: `data.raw` is the registry as just saved; the removed
+            # entry's manifest name is its own `manifest_name`, else its name.
+            **_plugin_data_disclosure(
+                _PLUGIN_DATA_NOTE_COMMITTED, None,
+                _plugin_data_still_used_by(
+                    {name: entry.get("manifest_name") or name},
+                    data.raw.get("plugins")))}
 
 
 def _tool_plugin_list() -> dict:
@@ -15309,6 +15406,14 @@ def _apply_erasure_to_disclosure(payload: dict, reports: list,
         payload["erase_report"] = reports[0][1]
     else:
         payload["erase_reports"] = [{"name": r[0], "report": r[1]} for r in reports]
+    # #1810: an erased plugin's data no longer stays, so it is no longer named
+    # as sharing a directory: its entry and its sentence go.
+    shared = payload.get("plugin_data_still_used_by") or {}
+    for gone in [n for n in shared if n in erased]:
+        payload["plugin_data_note"] = str(payload.get("plugin_data_note") or "").replace(
+            _still_used_sentence({gone: shared.pop(gone)}), "")
+    if not shared:
+        payload.pop("plugin_data_still_used_by", None)
     remaining = [n for n in payload.get("plugin_data_plugins") or [] if n not in erased]
     if "plugin_data_plugins" in payload and remaining:
         payload["plugin_data_plugins"] = remaining
