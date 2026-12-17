@@ -885,6 +885,11 @@ PLUGIN_SHARD_RANGES = {
 # The plugin-authorization row was re-pinned when the authorization hook
 # began to refuse a call naming an argument its tool does not declare
 # (#1791): it defines INV-PLUG-064 with its bindings and covers the hook.
+# The plugin-handoff row was re-pinned when an agent became able to Read a
+# published handoff file (#1804): it defines INV-HANDOFF-005 with its
+# bindings, covers `hooks.py::make_path_scope_hook_v2`, lists
+# `test_handoff_read_grant.py` and names the agent in its summary and
+# when_changing.
 PLUGIN_SHARD_ROW_DIGESTS = {
     "architecture/plugin-authorization.md":
         "2453107745aab6a894a04b1a6f3331bf5818d0e78bf9ee133ce2efb955ac707d",
@@ -897,7 +902,7 @@ PLUGIN_SHARD_ROW_DIGESTS = {
     "architecture/plugin-access-profiles.md":
         "07f88e44001c29f2ccfb7ee886c608199ecc90bfadc335c7a48327429ca926ab",
     "architecture/plugin-handoff.md":
-        "83914c68bf237085ef09f7ff8937b9bbf9dac214c3a769b40e7308850975a4f2",
+        "193d300d71105df56cc066e9b888f29b935aef5ed318f3e6ec76d84cf68d6257",
     "architecture/plugin-health.md":
         "be13868187b5bc55611f63b46b79ec7742d3acd00037276b1bc82a806a63c4f4",
 }

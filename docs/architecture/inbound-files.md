@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-11
+last_reviewed: 2026-12-17
 ---
 
 # Inbound files
@@ -271,8 +271,8 @@ promise from the operator's line, and leave the file out of the "hasn't opened" 
 standing read grant — decide it as a grant, not as plumbing.
 
 **Passing a file on.** `share_inbound_file` copies a listed file into the plugin handoff
-folder, where any in-Casa plugin can read it for seven days; the inbox copy and its grant are
-unchanged. Its contract is in [`plugin-handoff.md`](plugin-handoff.md).
+folder, where for seven days any in-Casa plugin can read it and any agent that holds the
+returned path can `Read` it (INV-HANDOFF-005); the inbox copy and its grant are unchanged. Its contract is in [`plugin-handoff.md`](plugin-handoff.md).
 
 **Changing the retention or the caps** changes what the acknowledgement and the full-folder
 refusal promise. The reply texts and the tool's description read the constants; the user-facing

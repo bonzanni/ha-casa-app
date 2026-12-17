@@ -17,6 +17,8 @@ import shlex
 from pathlib import Path, PurePosixPath
 from typing import Any, Awaitable, Callable, Mapping
 
+import plugin_handoff
+
 
 _logger = logging.getLogger(__name__)
 
@@ -606,6 +608,11 @@ def make_path_scope_hook_v2(
     ``extra_read_check`` is asked about a Read the readable prefixes deny,
     at that Read's decision: a path it accepts is allowed. It is consulted
     live, so a file granted after the hook was built is readable at once.
+
+    A Read is also allowed for a file published in the plugin handoff folder
+    (``plugin_handoff.is_published_file``): a plugin hands a file over by its
+    path, and an agent that holds the path may open it. The path as the call
+    gives it is judged, since that is the path the CLI opens.
     """
     # #442: type-check BEFORE the comprehension — a bare string would
     # otherwise expand per character into a '/' prefix that matches
@@ -641,7 +648,8 @@ def make_path_scope_hook_v2(
         else:  # Read
             if not (_has_prefix(norm, readable)
                     or _is_own_tool_result(norm, input_data)
-                    or (extra_read_check is not None and extra_read_check(Path(norm)))):
+                    or (extra_read_check is not None and extra_read_check(Path(norm)))
+                    or plugin_handoff.is_published_file(raw)):
                 return _deny(
                     f"path_scope: Read denied — {raw!r} outside "
                     f"readable prefixes {readable}"

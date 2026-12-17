@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.397.5] - 2026-12-17
+
+### Fixed
+
+- An agent can now open a file a plugin hands it. When a plugin's tool answered with the path of a file it had prepared for the agent, such as the text of a converted PDF, the agent's attempt to read it was refused as "outside readable prefixes", and the agent had to fetch the same content another way, for example through Google Drive after an upload. Now an agent can read any file a plugin published in Casa's file handoff folder, by the path the plugin gave it. It still cannot write there, and every other path stays refused as before (#1804).
+
 ## [0.397.4] - 2026-12-17
 
 ### Fixed

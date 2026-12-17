@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-09-21
+last_reviewed: 2026-12-17
 ---
 
 # Plugin file handoff
@@ -8,10 +8,11 @@ last_reviewed: 2026-09-21
 
 ## Scope
 
-The folder through which a file moves from one plugin to another, or from Casa to a plugin:
-its layout, the producer's `publish` and the consumer's `capture` (`casa_handoff.py`, the
-contract plugins vendor), Casa's provisioning and hourly sweep of it (`plugin_handoff.py`),
-and the handoff side of `share_inbound_file`, which passes a file the operator sent in
+The folder through which a file moves from one plugin to another, from Casa to a plugin, or
+from a plugin to an agent: its layout, the producer's `publish` and the consumer's `capture`
+(`casa_handoff.py`, the contract plugins vendor), Casa's provisioning and hourly sweep of it
+(`plugin_handoff.py`), the agent's `Read` of a published file, and the handoff side of
+`share_inbound_file`, which passes a file the operator sent in
 Telegram to a plugin. How that file arrived and who may read it in the inbox is
 [`inbound-files.md`](inbound-files.md); plugin media sent to the operator travels through a
 different directory, the outbox in [`plugin-runtime.md`](plugin-runtime.md).
@@ -24,6 +25,22 @@ plugin outbox and before any agent turn can run. A producer — a plugin, or Cas
 `share_inbound_file` — publishes a file and hands the returned absolute path to whoever
 needs it. A consumer that accepts handoff files takes one with `capture` and uses the bytes
 it returns.
+
+**An agent reads a handed file with `Read`.** A plugin tool that publishes a file returns its
+path to the agent that called it, and an agent whose role grants `Read` may open that path:
+every `path_scope` hook admits a `Read` of a published file, judged by `is_published_file`
+(`plugin_handoff.py`) with the same layout and file checks `capture` makes, on the path as
+the call gives it. The admission is the hook's part only: a role that does not grant `Read`
+by name is still refused by the permission callback, as it is for any path outside its
+working directory. This holds for every agent build that has a `path_scope` hook —
+residents, specialists in their own chat, delegated runs, the configurator; a guest run is
+offered no built-in tool, so it has no `Read`. Any agent that holds a path may read it. The
+path carries a random 16-hex id, and listing the folder takes `Glob` or `Grep`, which a
+session runs outside its working directory only when its role grants them by name; of the
+shipped roles only the configurator's does. That reaches nothing new, since any plugin tool
+that takes handoff files would return the same bytes for that path. The admission adds this
+`Read` and nothing else: a write there is decided by the hook's writable list as before, so
+it is refused unless that list covers the folder (INV-HANDOFF-005).
 
 **The layout is the contract.** A published file lives at
 `<root>/<producer>/<id>/<filename>`. `<producer>` is a lower-case name (`casa` for Casa's
@@ -114,6 +131,22 @@ its own inbox. A specialist the Telegram default agent declares as a delegate ha
 the files the operator addressed to it ([`inbound-files.md`](inbound-files.md)); any other
 delegate is told it has no inbound files, whatever path it passes.
 
+**INV-HANDOFF-005**: `path_scope` admits, whatever its readable list, a `Read` of a path that is absolute and resolves to `<root>/<producer>/<id>/<filename>` under the real root of a folder provisioned at boot, naming a regular, single-link file; the admission covers no other path in the folder and no `Write` or `Edit`, which the hook's lists alone decide.
+
+The judgement is `is_published_file`, which opens nothing and answers no for a path it
+cannot resolve. It follows where the path leads: the folder itself, a producer or `<id>`
+directory, a `.staging-` path, a hard link to a file elsewhere, a FIFO, a producer directory
+linked out of the folder, a sibling folder whose name merely starts like the root, and a link
+or a traversal that ends anywhere but on a published file are all denied; a link or a
+traversal that ends on a published file is admitted and reads that file. Before the folder is
+provisioned nothing in it is readable. The admission is the same in every `path_scope` hook.
+A copy `share_inbound_file` published as producer `casa` is readable this way like any other;
+the inbox grant (INV-FILE-002 in [`inbound-files.md`](inbound-files.md)) is unchanged.
+
+What it does not cover: the check is about the moment it is asked. The CLI opens the path
+afterwards, and a process running as Casa's user can replace the file in between, as it can
+anywhere.
+
 ## Failure behavior
 
 **The folder cannot be provisioned at boot** — the path is not a real directory, or
@@ -135,8 +168,9 @@ the message names the seven-day retention, for a nearly full disk it says so;
 ## Extension points
 
 **A new producer** needs only a name matching `^[a-z0-9][a-z0-9-]{0,63}$` and the vendored
-`publish`; there is no registration. **A new consumer** must read through `capture` — any
-other open of a handed path loses INV-HANDOFF-001.
+`publish`; there is no registration. **A new plugin consumer** must read through `capture` — any
+other open of a handed path loses INV-HANDOFF-001. An agent needs nothing new: it reads with
+`Read`, under INV-HANDOFF-005.
 
 **Changing a limit or the retention** changes the vendored contract: plugins carry their
 own copy of the constants, so a change here reaches a plugin only when it re-vendors the
@@ -156,9 +190,11 @@ operator's files to plugins; it is useful only to an agent that has an inbox.
 - `casa/rootfs/opt/casa/plugin_handoff.py`
 - `casa/rootfs/opt/casa/tools.py::share_inbound_file`
 - `casa/rootfs/opt/casa/tools.py::_inbox_for_executing_agent`
+- `casa/rootfs/opt/casa/hooks.py::make_path_scope_hook_v2`
 
 **Tests**
 - `tests/test_plugin_handoff.py`
+- `tests/test_handoff_read_grant.py`
 
 **Related**
 - [`architecture/inbound-files.md`](../architecture/inbound-files.md)
