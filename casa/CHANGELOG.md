@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.397.4] - 2026-12-17
+
+### Fixed
+
+- A specialist that brings a plugin containing an executable file (a script, a compiled library) can now be installed. Before, Casa accepted it when it inspected the repository and then refused it after you approved, with "sourced plugin content does not match the pinned digest", every time (#1808).
+
 ## [0.397.3] - 2026-12-16
 
 ### Fixed

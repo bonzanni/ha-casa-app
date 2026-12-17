@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -1691,6 +1692,21 @@ def cas_store_dir(
     return store_root / component_checksum.removeprefix("sha256:")
 
 
+def _make_read_only(root: Path) -> None:
+    """Take the write bits off every regular file under *root*, keeping the
+    owner's execute bit where a file has it.
+
+    The copy is checked against the approved digests right after this, and a
+    plugin's digest covers that bit (``plugin_store.content_checksum``); a
+    plugin's scripts and libraries also need it to run. A link is left alone:
+    it has no mode of its own, and what it points at is either a file of this
+    tree, handled as itself, or not this tree's to change."""
+    for path in root.rglob("*"):
+        mode = path.lstat().st_mode
+        if stat.S_ISREG(mode):
+            path.chmod(0o500 if mode & stat.S_IXUSR else 0o400)
+
+
 def _publish_cas_staging(cas_staging_dir: Path, cas_dir: Path) -> None:
     """Atomically publish a verified staging directory into its final
     content-addressed `cas_dir` via `os.replace`.
@@ -2293,9 +2309,7 @@ def commit_specialist_install(
             staging_root.mkdir(parents=True, exist_ok=True, mode=0o700)
             cas_staging_dir = staging_root / uuid.uuid4().hex
             shutil.copytree(effective_staged, cas_staging_dir, dirs_exist_ok=False, symlinks=True)
-            for path in cas_staging_dir.rglob("*"):
-                if path.is_file():
-                    path.chmod(0o400)
+            _make_read_only(cas_staging_dir)
             try:
                 # Reload + recompute the FULL closure/root digest from the
                 # STAGED (not-yet-CAS) bytes and compare to the acked digest
@@ -3421,9 +3435,7 @@ def _resolve_verified_component(
         staging_root.mkdir(parents=True, exist_ok=True, mode=0o700)
         cas_staging_dir = staging_root / uuid.uuid4().hex
         shutil.copytree(inspection.staged_dir, cas_staging_dir, dirs_exist_ok=False, symlinks=True)
-        for path in cas_staging_dir.rglob("*"):
-            if path.is_file():
-                path.chmod(0o400)
+        _make_read_only(cas_staging_dir)
         try:
             staged_component = load_specialist_component(
                 cas_staging_dir, cas_staging_dir / "manifest.json")
