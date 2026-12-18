@@ -4,7 +4,7 @@ The subject changed: this file used to test a private, agent-owned
 ``reminders.yaml`` that only this module wrote. It now tests a writer editing
 the OPERATOR's shared trigger file, which changes what must be proven:
 
-* an operator entry must survive every operation byte-for-byte in meaning,
+* an operator entry must survive every reminder tool operation byte-for-byte in meaning,
   including a malformed one the module cannot even read;
 * ownership comes from ``managed_by`` alone — never the ``reminder-`` prefix,
   the ``date`` type or the ``one_shot`` flag, each of which an operator may
@@ -306,6 +306,79 @@ class TestRemoveEntry:
         path = _write(tmp_path, [HEARTBEAT, _mine()])
         assert reminders.remove_entry(path, "reminder-a1b2c3d4") == "removed"
         assert _names(path) == ["heartbeat"]
+
+    @pytest.mark.parametrize("entry", [_mine(), _operators_lookalike()])
+    def test_firing_removes_only_the_named_one_shot(self, tmp_path, entry):
+        other = _operators_lookalike(name="other")
+        path = _write(tmp_path, [entry, other])
+        assert reminders.remove_entry(
+            path, entry["name"], fired_one_shot=True, fired_at=entry["at"]) == "removed"
+        assert _read(path)["triggers"] == [other]
+
+    @pytest.mark.parametrize("replacement", [
+        HEARTBEAT, dict(HEARTBEAT, one_shot=True, at=LATER), _mine(one_shot=False),
+    ])
+    def test_firing_keeps_a_replacement_that_is_no_longer_a_dated_one_shot(
+            self, tmp_path, replacement):
+        path = _write(tmp_path, [replacement])
+        before = pathlib.Path(path).read_bytes()
+        assert reminders.remove_entry(
+            path, replacement["name"], fired_one_shot=True, fired_at=LATER) == "not_one_shot"
+        assert pathlib.Path(path).read_bytes() == before
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("entry, outcome", [
+        (_operators_lookalike(), "removed"),
+        (_operators_lookalike(at=LATER), "not_one_shot"),
+        (dict(HEARTBEAT, name="reminder-bins"), "not_one_shot"),
+    ])
+    async def test_cleanup_removes_only_the_operators_one_shot_that_fired(
+            self, tmp_path, entry, outcome):
+        role = tmp_path / "assistant"
+        role.mkdir()
+        path = _write(role, [entry])
+
+        assert await reminders.remove_fired_one_shot(
+            str(tmp_path), role.name, "reminder-bins", OVERDUE) == outcome
+        assert _read(path)["triggers"] == ([] if outcome == "removed" else [entry])
+
+    @pytest.mark.asyncio
+    async def test_the_shipped_remover_removes_the_fired_entry_then_runs_its_notice(
+            self, tmp_path):
+        role = tmp_path / "assistant"
+        role.mkdir()
+        path = _write(role, [_operators_lookalike(), HEARTBEAT])
+        calls = []
+
+        async def after():
+            calls.append("notice")
+
+        remove = reminders.fired_one_shot_remover(str(tmp_path), after=after)
+        await remove(role.name, "reminder-bins", OVERDUE)
+        assert _names(path) == ["heartbeat"]
+        assert calls == ["notice"]
+
+    @pytest.mark.asyncio
+    async def test_a_failing_notice_does_not_fail_the_shipped_remover(self, tmp_path):
+        role = tmp_path / "assistant"
+        role.mkdir()
+        path = _write(role, [_operators_lookalike()])
+
+        async def after():
+            raise RuntimeError("telegram down")
+
+        await reminders.fired_one_shot_remover(str(tmp_path), after=after)(
+            role.name, "reminder-bins", OVERDUE)
+        assert _read(path)["triggers"] == []
+
+    def test_a_placeholder_at_is_compared_as_the_loader_resolves_it(
+            self, tmp_path, monkeypatch):
+        monkeypatch.setenv("BINS_AT", OVERDUE)
+        entry = _operators_lookalike(at="${BINS_AT}")
+        path = _write(tmp_path, [entry])
+        assert reminders.remove_entry(
+            path, "reminder-bins", fired_one_shot=True, fired_at=OVERDUE) == "removed"
+        assert _read(path)["triggers"] == []
 
     def test_an_absent_name_is_not_found(self, tmp_path):
         path = _write(tmp_path)

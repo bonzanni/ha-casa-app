@@ -825,13 +825,12 @@ def test_bundle_uninstall_cascade(tmp_path: Path, monkeypatch) -> None:
     v1_aid = owned[0]["artifact_id"]
     assert len(owned) == 1
 
-    # An OPERATOR-installed (unowned) plugin that targets the specialist —
-    # survives the cascade untouched.
-    data = plugin_registry.load_registry(reg)
-    survivor = _unowned_entry("operator-tool")
-    survivor["targets"] = ["specialist:mtg"]
-    data.raw["plugins"].append(survivor)
-    plugin_registry.save_registry(data, reg)
+    target = "specialist:mtg"
+    shared = dict(_unowned_entry(), targets=["resident:assistant", target, "specialist:other"],
+                  profiles={target: "read", "resident:assistant": "write"})
+    sole = dict(_unowned_entry("operator-tool"), targets=[target], profiles={target: "read"})
+    other = _unowned_entry("other")
+    _write_registry(reg, [*owned, shared, sole, other])
 
     # A consent ack exists for the slug (from _prep) — assert it is present.
     assert ctx.acks.snapshot_slug("mtg")
@@ -841,10 +840,12 @@ def test_bundle_uninstall_cascade(tmp_path: Path, monkeypatch) -> None:
         specialists_dir=tmp_path / "specialists", agents_specialists_dir=tmp_path / "agents",
         registry_path=reg, ops_dir=tmp_path / "ops")
 
-    # owned entry removed; operator-owned survivor untouched
-    assert _owned(reg, "mtg") == []
-    names = {e["name"] for e in plugin_registry.load_registry(reg).entries}
-    assert "operator-tool" in names
+    assert plugin_registry.load_registry(reg).raw["plugins"] == [
+        dict(shared, targets=["resident:assistant", "specialist:other"],
+             profiles={"resident:assistant": "write"}),
+        dict(_unowned_entry("operator-tool"), targets=[]), other]
+    assert txn.removed_owned_names == ("mtg.mtg",)
+    assert list(txn.before_assignments) == ["weather", "operator-tool"]
     # all slug acks retired
     assert ctx.acks.snapshot_slug("mtg") == []
     # slug tree deleted; txn carries every pre-swap artifact id (retained on disk)
@@ -853,6 +854,61 @@ def test_bundle_uninstall_cascade(tmp_path: Path, monkeypatch) -> None:
     assert (tmp_path / "store" / "mtg.mtg" / v1_aid).is_dir()   # artifact RETAINED
     # journal in-progress+committed (tool completes it after the sequencer)
     assert Path(txn.journal_path).is_file()
+
+
+def test_uninstall_and_rollback_leave_duplicate_plugin_names_alone(tmp_path, monkeypatch):
+    ctx = _prep(tmp_path, monkeypatch)
+    _setup_install(ctx)
+    reg = ctx.kw["registry_path"]
+    duplicates = [dict(_unowned_entry(), targets=["specialist:mtg"],
+                       profiles={"specialist:mtg": "read"}), _unowned_entry()]
+    before = [*duplicates, *_owned(reg, "mtg")]
+    _write_registry(reg, before)
+
+    txn = specialist_install.uninstall_specialist(
+        slug="mtg", bundle=True, acks=ctx.acks,
+        specialists_dir=tmp_path / "specialists", agents_specialists_dir=tmp_path / "agents",
+        registry_path=reg, ops_dir=tmp_path / "ops")
+
+    assert plugin_registry.load_registry(reg).raw["plugins"] == duplicates
+    assert txn.before_assignments == {}
+    txn.rollback_disk()
+    assert plugin_registry.load_registry(reg).raw["plugins"] == before
+
+
+@pytest.mark.parametrize("recovery", ["sync", "compensation", "boot", "double replay"])
+def test_failed_uninstall_restores_the_assignment_and_profile(tmp_path, monkeypatch, recovery):
+    ctx = _prep(tmp_path, monkeypatch)
+    _setup_install(ctx)
+    reg = ctx.kw["registry_path"]
+    shared = dict(_unowned_entry(), targets=["specialist:mtg", "resident:assistant"],
+                  profiles={"specialist:mtg": "read"})
+    before = [shared, *_owned(reg, "mtg")]
+    _write_registry(reg, before)
+    paths = dict(specialists_dir=tmp_path / "specialists", agents_specialists_dir=tmp_path / "agents",
+                 registry_path=reg, ops_dir=tmp_path / "ops")
+
+    def fail(**kwargs):
+        assert plugin_registry.load_registry(reg).entries == [_unowned_entry()]
+        raise OSError("uninstall failed")
+
+    if recovery == "sync":
+        monkeypatch.setattr(specialist_install, "_uninstall_core", fail)
+        with pytest.raises(OSError, match="uninstall failed"):
+            specialist_install.uninstall_specialist(slug="mtg", bundle=True, acks=ctx.acks, **paths)
+    else:
+        txn = specialist_install.uninstall_specialist(slug="mtg", bundle=True, acks=ctx.acks, **paths)
+        assert plugin_registry.load_registry(reg).entries == [_unowned_entry()]
+        if recovery == "double replay":
+            txn.rollback_disk()
+            assert plugin_registry.load_registry(reg).raw["plugins"] == before
+        if recovery in ("boot", "double replay"):
+            specialist_bundle_journal.reconcile_boot(
+                acks_path=ctx.acks.path, receipts_dir=tmp_path / "receipts",
+                personas_dir=tmp_path / "personas", **paths)
+        else:
+            txn.rollback_disk()
+    assert plugin_registry.load_registry(reg).raw["plugins"] == before
 
 
 # ===========================================================================
@@ -1179,6 +1235,22 @@ def _prep_multi(tmp_path: Path, monkeypatch, names: "list[str]", *,
     if base_ctx is not None:
         common["slug"] = "mtg"
     return _Ctx(acks=acks, inspection=inspection, receipt=receipt, kw=common)
+
+
+def test_upgrade_dropping_all_owned_plugins_keeps_operator_assignments(tmp_path, monkeypatch):
+    ctx = _prep_multi(tmp_path, monkeypatch, ["mtg"])
+    _setup_install(ctx)
+    reg = ctx.kw["registry_path"]
+    shared = dict(_unowned_entry(), targets=["specialist:mtg"])
+    _write_registry(reg, [shared, *_owned(reg, "mtg")])
+
+    up = _prep_multi(tmp_path, monkeypatch, [], root="v2", ref="v2",
+                     sha="b" * 40, base_ctx=ctx)
+    instance, txn = specialist_install.upgrade_specialist(**up.kw)
+
+    assert instance.state == "active"
+    assert txn.removed_owned_names == ("mtg.mtg",)
+    assert plugin_registry.load_registry(reg).raw["plugins"] == [shared]
 
 
 def test_a_real_upgrade_records_the_owned_plugin_it_dropped(

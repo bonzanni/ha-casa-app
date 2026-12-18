@@ -196,12 +196,12 @@ class TriggerRegistry:
         scheduler: "AsyncIOScheduler",
         app: web.Application,
         bus: MessageBus,
-        on_one_shot_fired: "Callable[[str, str], object] | None" = None,
+        on_one_shot_fired: "Callable[[str, str, str], object] | None" = None,
     ) -> None:
         self._scheduler = scheduler
         self._app = app
         self._bus = bus
-        # #396: invoked as (role, trigger_name) after an AGENT-OWNED one_shot
+        # #396: invoked as (role, trigger_name, at) after a one_shot
         # trigger has been dispatched, so its entry can be removed. INJECTED
         # rather than done here — the registry must not learn to write YAML.
         # Default None keeps every existing call site working.
@@ -379,43 +379,29 @@ class TriggerRegistry:
                 ))
 
             if trig.one_shot:
-                # #396 / INV-TRIG-009. Ordering is load-bearing: the bus send
-                # has ALREADY happened, so everything below is cleanup, not
-                # part of delivery. A failure here leaves the yaml entry in
-                # place and the sweep redelivers — at-least-once by choice
-                # (spec §8), because a duplicate nudge is a far better failure
-                # than a missed reminder.
-                #
-                # _drop_job is UNCONDITIONAL: the job must go whoever owns the
-                # entry, both because a one-shot that keeps its job could fire
-                # again and because the id must be freed for re-registration.
+                # #396 / INV-TRIG-009. Ordering is load-bearing: the send has
+                # ALREADY happened, so everything below is cleanup, not part of
+                # delivery, and a failed send leaves the entry intact.
+                # _drop_job is unconditional: a one-shot that kept its job could
+                # fire again, and the id must be freed for re-registration. The
+                # entry goes whoever wrote it (#1815): an operator's dated
+                # one-shot that stayed behind read as "never ran". A failed
+                # removal leaves the entry; the sweep redelivers an agent's.
                 self._drop_job(job_id)
-                # The ENTRY removal is gated on ownership (#398 release 2).
-                # An operator may author their own dated one-shot, and deleting
-                # a line out of their triggers.yaml because it fired is not
-                # this registry's business. Consequence, accepted and stated in
-                # INV-TRIG-009: such an entry lingers inert — never
-                # re-registered, because a past-dated trigger is not registered
-                # at boot, and never swept, because it carries no managed_by.
-                if trig.managed_by != "agent":
-                    logger.info(
-                        "one-shot %s for %s is operator-owned; leaving its "
-                        "entry in place", trig.name, role,
-                    )
-                elif self._on_one_shot_fired is not None:
+                if self._on_one_shot_fired is not None:
                     try:
                         # May be sync (tests inject plain callables) or a
                         # coroutine function: the shipped cleanup writes
                         # triggers.yaml under trigger_write_lock.PASS_LOCK on a
                         # worker thread (#458), so it returns an awaitable that
                         # must be awaited here rather than dropped.
-                        _res = self._on_one_shot_fired(role, trig.name)
+                        _res = self._on_one_shot_fired(role, trig.name, trig.at)
                         if inspect.isawaitable(_res):
                             await _res
                     except Exception:  # noqa: BLE001
                         logger.warning(
-                            "one-shot cleanup failed for %s:%s; the sweep "
-                            "will redeliver", role, trig.name, exc_info=True,
+                            "one-shot cleanup failed for %s:%s", role, trig.name,
+                            exc_info=True,
                         )
 
         if trig.type == "date":

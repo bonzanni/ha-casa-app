@@ -63,8 +63,11 @@ task text that names the call to make, quotes the operator's words that led to t
 and ends with the approved values (`configurator_continue.continuation_text`, `asked_line`).
 The words carry what the card does not, such as a plugin setting the operator gave for the
 steps after the commit, so the run does not ask for it again. Only words the operator
-typed are recorded (`handoff.operator_words`); a request made from any other root, such as an
-event wake, records none. The card is edited when the task tells whether
+typed are recorded (`handoff.operator_words`), so other roots such as event wakes supply none.
+When the component, kind and consent identity match, a repeat request reuses an `approved`
+record unchanged. It carries over a `pending` or `expired` record's words only if it has
+words and was last updated at most 24 hours ago.
+The card is edited when the task tells whether
 the run started: "✅ Approved — the Configurator is carrying on with …", or "Approved and saved
 — but the configurator could not be started. Ask Ellen again; the approval is kept." The run's
 result reaches the resident as any delegation's does.

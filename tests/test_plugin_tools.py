@@ -1262,23 +1262,37 @@ async def test_plugin_assign_pending_specialist_gets_same_treatment(
     assert "dispatch:mtg" not in st.log
 
 
-async def test_plugin_unassign_absent_path_still_dispatches(
-        monkeypatch, tmp_path):
-    """Regression: expect='absent' (unassign/remove) NEVER classifies
-    pending — the reload dispatch still runs even when the specialist's
-    agent directory is absent."""
+async def test_unassign_skips_reload_for_a_gone_specialist(monkeypatch, tmp_path):
     import agent as agent_mod
     st = _State()
     _registered(st, targets=["specialist:mtg"])
-    tools_mod = _wire(monkeypatch, tmp_path, st, publish=_pr())
-    monkeypatch.setattr(agent_mod, "active_runtime",
-                        _dir_runtime(tmp_path), raising=False)
-    r = await tools_mod.plugin_unassign.handler({
-        "name": "probe", "target": "specialist:mtg"})
+    tools_mod = _wire(monkeypatch, tmp_path, st, dispatch_status="error")
+    monkeypatch.setattr(agent_mod, "active_runtime", _dir_runtime(tmp_path), raising=False)
+    r = await tools_mod.plugin_unassign.handler({"name": "probe", "target": "specialist:mtg"})
     payload = json.loads(r["content"][0]["text"])
     assert payload["ok"] is True
-    assert payload["pending_targets"] == []
-    assert "dispatch:mtg" in st.log             # absent path unchanged
+    assert payload["kind"] is None
+    assert payload["activation_committed"] is payload["runtime_ready"] is True
+    assert payload["targets"] == payload["pending_targets"] == payload["reload_errors"] == []
+    assert st.log == ["save", "reload_snapshot"]
+
+
+@pytest.mark.parametrize("target,roles,assigned", [
+    ("resident:mtg", [], True),
+    ("specialist:mtg", ["specialists/mtg"], True),
+    ("specialist:mtg", [], False),
+])
+async def test_unassign_keeps_other_reload_failures(monkeypatch, tmp_path, target, roles, assigned):
+    import agent as agent_mod
+    st = _State()
+    _registered(st, targets=[target] if assigned else [])
+    tools_mod = _wire(monkeypatch, tmp_path, st, dispatch_status="error")
+    monkeypatch.setattr(agent_mod, "active_runtime", _dir_runtime(tmp_path, roles=roles), raising=False)
+    r = await tools_mod.plugin_unassign.handler({"name": "probe", "target": target})
+    payload = json.loads(r["content"][0]["text"])
+    assert payload["ok"] is False
+    assert payload["kind"] == "reload_failed"
+    assert payload["reload_errors"] == [{"target": target, "status": "error"}]
 
 
 # --- #676 INV-TOOL-007: a persisting committed removal discloses what survives -

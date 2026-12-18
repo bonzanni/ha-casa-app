@@ -11323,7 +11323,7 @@ def _issues_from_mutation(name: str, *, reload_errors: list, verify: dict,
 
 
 async def _reload_and_verify_targets(name: str, targets: list,
-                                     *, expect: str) -> dict:
+                                     *, expect: str, unassigned_target: str | None = None) -> dict:
     """§3.9 mutation sequencing — THE ordering that kills the incident. The
     atomic registry write already happened; now: reload the resolver snapshot
     FIRST, reconstruct affected in-casa agents, desired==active verify, then
@@ -11339,6 +11339,9 @@ async def _reload_and_verify_targets(name: str, targets: list,
     for target in targets:
         tier, _, role = target.partition(":")
         if tier in ("resident", "specialist") and runtime is not None:
+            if (target == unassigned_target and tier == "specialist"
+                    and _specialist_target_pending(runtime, role)):
+                continue
             if (expect == "present" and tier == "specialist"
                     and _specialist_target_pending(runtime, role)):
                 # #211: a not-yet-installed specialist target is the
@@ -11347,8 +11350,7 @@ async def _reload_and_verify_targets(name: str, targets: list,
                 # specialist install itself constructs the role (and its
                 # dependency closure resolves this plugin then). Residents/
                 # executors and genuinely unknown roles keep the hard
-                # failure; expect="absent" keeps its dispatch (removal
-                # semantics unchanged).
+                # failure, as do plugin_remove and a no-op unassign.
                 pending_targets.append(target)
                 continue
             res = await reload_mod.dispatch("agent", runtime=runtime, role=role)
@@ -13699,6 +13701,8 @@ async def specialist_uninstall(args: dict) -> dict:
         # one way an upgrade and a rollback can share.
         payload = {"ok": True, "slug": slug, "reloaded": seq["reloaded"],
                    "verify": seq["verify"]}
+        if assignments := getattr(txn, "before_assignments", None):
+            payload["unassigned_from"] = list(assignments)
         payload.update(await asyncio.to_thread(_swap_removal_disclosure, txn))
         return payload
 
@@ -14720,25 +14724,17 @@ def _plugin_unassign_local(*, name: str, target: str) -> "tuple[dict | None, dic
                 "detail": (f"{name!r} is managed by {owner}'s bundle — use "
                           "specialist_upgrade / specialist_uninstall")}, {}
     targets = entry.get("targets") or []
-    return None, {"data": data, "entry": entry, "targets": targets,
-                  "was_assigned": target in targets}
+    return None, {"data": data, "entry": entry, "was_assigned": target in targets}
 
 
 def _plugin_unassign_sync(*, name: str, target: str) -> dict:
     refusal, state = _plugin_unassign_local(name=name, target=target)
     if refusal is not None:
         return refusal
-    data, entry, targets = state["data"], state["entry"], state["targets"]
+    data, entry = state["data"], state["entry"]
     was_assigned = state["was_assigned"]
     if was_assigned:
-        entry["targets"] = [t for t in targets if t != target]
-        # S8: the sibling ``profiles`` map keeps ``keys ⊆ targets`` in the
-        # SAME save — a dangling key would invalidate the whole entry.
-        profiles = entry.get("profiles")
-        if isinstance(profiles, dict):
-            profiles.pop(target, None)
-            if not profiles:
-                del entry["profiles"]
+        plugin_registry.unassign_target(entry, target)
         plugin_registry.save_registry(data)
     return {"ok": True, "name": name, "target": target,
             "was_assigned": was_assigned, "targets": entry.get("targets") or []}
@@ -14906,7 +14902,8 @@ async def plugin_unassign(args: dict) -> dict:
         if core.get("was_assigned"):
             _invalidate_lifecycle(roles=[core["target"]])
         seq = await _reload_and_verify_targets(
-            core["name"], [core["target"]], expect="absent")
+            core["name"], [core["target"]], expect="absent",
+            unassigned_target=core["target"] if core["was_assigned"] else None)
         core.update(seq)
         # S8: the plugins whose requirements named this one on this target —
         # the consequence is stated once; nothing blocks.

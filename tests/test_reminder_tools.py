@@ -68,9 +68,8 @@ def env(tmp_path, monkeypatch, request):
     scheduler.remove_job = MagicMock()
     bus = MagicMock()
 
-    def _remove_fired(role, name):
-        reminders.remove_entry(
-            reminders.triggers_path(str(agents_dir), role), name)
+    async def _remove_fired(role, name, at):
+        await reminders.remove_fired_one_shot(str(agents_dir), role, name, at)
 
     registry = TriggerRegistry(scheduler=scheduler, app=web.Application(),
                                bus=bus, on_one_shot_fired=_remove_fired)

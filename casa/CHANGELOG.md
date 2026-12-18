@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.398.2] - 2026-12-18
+
+### Fixed
+
+- A one-off reminder or schedule set for a date now leaves the schedule once it has run, also when the configurator set it for you. Before, it stayed in the file after running, so the configurator could say it never ran while the agent said it was gone (#1815).
+- Uninstalling a specialist now also takes it off the plugins you installed and gave it, and says which ones. Before, those plugins kept naming the removed specialist, and a later specialist installed under the same name would have got them again without anyone giving them. Taking a removed specialist off a plugin by hand no longer reports an error for a change that went through (#1816).
+- When an approval card has to be asked for again (for example after a restart dropped it), approving the new card now finishes the job. Before, the configurator could read your request for a new card as the task and ask for yet another one (#1818).
+
 ## [0.398.1] - 2026-12-17
 
 ### Fixed

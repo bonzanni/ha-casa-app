@@ -65,10 +65,8 @@ writer commits each add and each removal itself, scoped to that one file
 **Ownership is data, and is never inferred from an entry's content.** The schema permits an
 operator to write a `reminder-`-prefixed dated one-shot of their own, so neither the
 reserved name prefix, nor the `date` type, nor the `one_shot` flag distinguishes an agent's
-reminder from an operator's trigger — only the explicit field does. Everything that may
-sweep, re-register, or delete an entry keys off it. Inferring ownership from any of those
-shapes instead produced a fresh way to delete a live operator trigger every time it was
-attempted.
+reminder from an operator's trigger — only the explicit field does. The reminder tools and
+both directions of sweep reconciliation rely on that field.
 
 **The file is machine-maintained, and only meaning is preserved across a rewrite.**
 Operators change triggers by asking the configurator agent, not by hand-editing; both that
@@ -214,11 +212,8 @@ fills by hand and can neither regenerate nor import. Omission means leave it alo
 it mine; changing the mode or the owner stays available by sending a block that says so. The
 replacement's own `type` still decides — a webhook turned into a schedule keeps no `auth`.
 
-One-shot firing itself — dropping the scheduler job, and removing the entry only when the
-agent owns it — is INV-TRIG-009, and it lives with the registry that implements it
-([`architecture/triggers.md`](triggers.md)): it governs every one-shot trigger, including
-an operator's own dated one, which is precisely not a reminder. What follows is the half
-that is reminder-specific.
+Firing a one-shot drops its job and removes its entry regardless of ownership
+([INV-TRIG-009](triggers.md)). Only agent-owned reminders qualify for catch-up.
 
 **INV-TRIG-008**: A one-shot reminder whose time passed while the process was down is delivered by the next sweep rather than dropped.
 

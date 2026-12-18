@@ -7,6 +7,7 @@ import re
 import shutil
 import stat
 import uuid
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterable, Literal, Mapping
@@ -4618,8 +4619,8 @@ def uninstall_specialist(
     deleted), atomically swap the owned entries OUT (new_entries=[]), delete the
     slug tree, retire ALL of the slug's consent acks, and return a BundleTxn
     whose removed_artifact_ids are every pre-swap owned artifact id (drives the
-    sequencer's grant/challenge invalidation). Operator-owned entries targeting
-    the slug are never touched (they carry no owner).
+    sequencer's grant/challenge invalidation). The same swap unassigns the
+    slug from the operator's plugins, retaining the assignments for rollback.
 
     Task 10 review, defense-in-depth (F1, due-diligence companion to
     `_reject_receiptless_sourced_deps`): unlike a fresh install/upgrade, a
@@ -4664,6 +4665,21 @@ def uninstall_specialist(
     slug_dir = specialists_dir / slug
     _reg = plugin_registry.load_registry(registry_path)
     before_owned = plugin_registry.owned_entries_for(slug, _reg)
+    target = f"specialist:{slug}"
+    before_assignments = {}
+    plugins = _reg.raw["plugins"] if _reg.valid else []
+    # The journal identifies an assignment by plugin name alone.
+    name_counts = Counter(e["name"] for e in plugins
+                          if isinstance(e, dict) and isinstance(e.get("name"), str))
+    for entry in plugins:
+        if (isinstance(entry, dict) and isinstance(entry.get("name"), str)
+                and name_counts[entry["name"]] == 1
+                and plugin_registry.entry_owner(entry) is None
+                and isinstance(entry.get("targets"), list) and target in entry["targets"]):
+            profiles = entry.get("profiles")
+            before_assignments[entry["name"]] = {
+                "index": entry["targets"].index(target),
+                "profile": profiles.get(target) if isinstance(profiles, dict) else None}
     before_tuple_files = _tuple_files_snapshot(slug_dir)
     # Whole-branch J: retire the slug's consent acks ATOMICALLY (one
     # _LEDGER_LOCK critical section) and journal EXACTLY the removed records.
@@ -4692,6 +4708,7 @@ def uninstall_specialist(
     try:
         journal = specialist_bundle_journal.begin(
             "uninstall", slug, before_entries=before_owned,
+            before_assignments=before_assignments,
             before_tuple_files=before_tuple_files, ack_records=ack_records,
             specialists_dir=specialists_dir,   # #966
             ops_dir=ops_dir)
@@ -4700,13 +4717,15 @@ def uninstall_specialist(
         raise
     rollback_txn = BundleTxn(
         journal_path=journal, slug=slug, before_entries=before_owned,
+        before_assignments=before_assignments,
         before_tuple_files=before_tuple_files, ack_records=ack_records,
         op="uninstall", registry_path=registry_path, specialists_dir=specialists_dir,
         acks_path=acks.path,
         agents_specialists_dir=agents_specialists_dir)
     try:
         before_entries, _ = plugin_registry.apply_owned_swap(
-            slug=slug, new_entries=[], registry_path=registry_path)
+            slug=slug, new_entries=[], registry_path=registry_path,
+            unassign_from=tuple(before_assignments))
         all_ids = tuple(dict.fromkeys(
             e["artifact_id"] for e in before_entries
             if isinstance(e.get("artifact_id"), str)))
@@ -4716,6 +4735,7 @@ def uninstall_specialist(
         specialist_bundle_journal.mark_step(journal, "committed")
         txn = BundleTxn(
             journal_path=journal, slug=slug, before_entries=before_entries,
+            before_assignments=before_assignments,
             before_tuple_files=before_tuple_files, ack_records=ack_records,
             removed_artifact_ids=all_ids, new_artifact_ids=(),
             op="uninstall", owned_swap_committed=True,

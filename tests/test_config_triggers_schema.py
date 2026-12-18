@@ -203,14 +203,6 @@ def test_date_trigger_requires_one_shot_true():
 
 
 def test_a_date_trigger_name_need_not_carry_the_reminder_prefix():
-    """#398 release 2: the ``^reminder-`` requirement is DELETED.
-
-    It only ever existed because post-fire cleanup was prefix-bounded. Cleanup
-    is now bounded by ``managed_by``, so the prefix constrains nothing — and
-    requiring it was actively harmful: it forced an operator's own dated
-    one-shot to look agent-owned, which is the shape three rounds of #396
-    findings came from.
-    """
     jsonschema.validate(_doc({
         "name": "garbage-day", "type": "date", "one_shot": True,
         "at": "2026-08-03T08:00:00+02:00", "channel": "telegram",

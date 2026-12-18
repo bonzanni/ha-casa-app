@@ -519,10 +519,7 @@ class TriggerSpec:
     # #396: point-in-time reminders. ``at`` is an ISO-8601 instant WITH a UTC
     # offset and is meaningful only for type="date" — cron has no year field,
     # so a dated one-shot written as cron is an ANNUAL trigger in disguise.
-    # ``one_shot`` makes the registry drop the scheduler job after a single
-    # fire, and — only for an entry the agent owns (see ``managed_by``) — remove
-    # the triggers.yaml entry too. An operator's own dated one-shot keeps its
-    # entry, which then lingers inert (INV-TRIG-009).
+    # A one-shot drops its job and removes its entry after dispatch (INV-TRIG-009).
     at: str = ""
     one_shot: bool = False
     # #398 release 2: who owns this entry. ``"agent"`` for a reminder the
@@ -541,8 +538,8 @@ class TriggerSpec:
     # reserved name prefix, nor the type, nor the flag distinguishes an agent's
     # reminder from an operator's own dated trigger. Three review rounds of
     # inferring provenance each found a new way to delete a live operator
-    # trigger. This bounds the reminder writer, the overdue sweep, reverse job
-    # reconciliation and the post-fire cleanup.
+    # trigger. This bounds the reminder writer, overdue sweep and reverse
+    # job reconciliation.
     managed_by: str = ""
     # #1038: the resolved disclosure a reminder owes the turn that sends it —
     # "(Ellen wrote this without opening “invoice.pdf”.)" — stored beside

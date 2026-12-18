@@ -40,9 +40,8 @@ is owed, and that a sweep can redeem an occurrence the scheduler never saw:
 **Ownership is data, and is never inferred from an entry's content.** The schema permits an
 operator to write a `reminder-`-prefixed dated one-shot of their own, so neither the
 reserved name prefix, nor the `date` type, nor the `one_shot` flag distinguishes an agent's
-entry from an operator's — only the explicit field does. Everything that may sweep,
-re-register, or delete an entry keys off it. Inferring ownership from any of those shapes
-instead produced a fresh way to delete a live operator trigger every time it was attempted.
+entry from an operator's — only the explicit field does. The reminder tools and the overdue
+sweep rely on that field. Post-fire cleanup applies to both owners.
 
 **Every webhook trigger arrives on one wildcard route.** There is no route per trigger. The
 name in the path is looked up against a registry, and an unknown name is refused before any
@@ -151,7 +150,7 @@ path, so a file cannot pass one and fail another.
 What it does not cover: cleanup. A stored prompt stays on disk, warning at each boot, until
 the operator replaces that entry through the typed tool, which rewrites it whole.
 
-**INV-TRIG-009**: Firing a one-shot trigger unconditionally drops its scheduler job, and removes its `triggers.yaml` entry only when the agent owns that entry.
+**INV-TRIG-009**: Firing a one-shot trigger drops its scheduler job. Regardless of ownership, Casa removes the named `triggers.yaml` entry only if it is still the dated one-shot that fired (the same `at`, read with `${VAR}` placeholders resolved as the loader reads it).
 
 Both steps run after the dispatch, in process. Dropping the job is unconditional — a
 one-shot that kept its job could fire again, and the id must be freed so the same name can be
@@ -159,20 +158,14 @@ registered later. "Drops" means the removal is attempted and the trigger is forg
 way: a scheduler that refuses to remove the job is treated as already-gone, so the id is
 still freed. That is deliberate, since the alternative is a name that can never be
 re-registered, but it means the guarantee is about Casa's own bookkeeping rather than about
-the scheduler's internal state. Deleting the *entry* is gated on ownership, because an operator's dated
-one-shot lives in the same file and removing their line is not the registry's business. The
-red case is either half inverted: a `one_shot` job that survives its own firing, or an
-operator's entry deleted because it fired.
-
-An earlier form of this rule promised the entry was always removed. That is no longer true,
-and the difference is a deliberate outcome rather than a gap: **an operator's unmarked
-one-shot lingers inert after firing** — never re-registered, because a past-dated trigger is
-not registered at boot, and never delivered by the sweep, because it carries no ownership
-marker.
+the scheduler's internal state. Under the write lock, Casa removes the
+entry with the fired name in that role's file only if it still has `type: date`,
+`one_shot: true` and the same `at` (placeholders resolved). Rescheduled and recurring replacements survive.
 
 What it does not cover: it does not promise the entry removal *succeeded*. Cleanup is
-deliberately outside the delivery path, so a failure leaves the entry for the sweep rather
-than raising back into the scheduled job.
+outside the delivery path. A failure logs a warning and leaves the entry in place.
+Only agent-owned reminders are swept. An operator's past-dated one-shot found at boot
+is neither registered nor swept.
 
 **INV-TRIG-012**: A scheduled turn may deliver media to the operator only when Casa's own time-based dispatch fired it on the Telegram channel and an operator is configured.
 

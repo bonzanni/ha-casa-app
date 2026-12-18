@@ -60,6 +60,7 @@ STATES = frozenset({"pending", "approved", "used", "superseded", "denied", "expi
 TERMINAL = frozenset({"used", "superseded", "denied", "expired"})
 
 ASKED_MAX = 500
+ASKED_CARRY_S = 24 * 3600
 #: a terminal record older than this is dropped at load (the component's
 #: current record is kept, so its generations keep counting up)
 PRUNE_AFTER_S = 30 * 24 * 3600.0
@@ -368,12 +369,15 @@ def request(kind: Kind, component_key: str, consent_identity: str, values: dict,
     with _LOCK:
         records = _records()
         cur = _current_of(records, component_key)
-        if (cur is not None and cur.kind == kind and cur.consent_identity == consent_identity
-                and cur.state == "approved"):
-            outcome = "in_progress" if carrying_rid and carrying_rid == cur.rid \
-                else "already_approved"
-            return cur, outcome, None
         now = time.time()
+        if cur is not None and cur.kind == kind and cur.consent_identity == consent_identity:
+            if cur.state == "approved":
+                outcome = "in_progress" if carrying_rid and carrying_rid == cur.rid \
+                    else "already_approved"
+                return cur, outcome, None
+            if (cur.state in ("pending", "expired") and cur.asked
+                    and now - cur.updated_at <= ASKED_CARRY_S):
+                asked = cur.asked
         new = ApprovalRecord(
             rid=uuid.uuid4().hex, kind=kind, component_key=component_key,
             consent_identity=consent_identity,
