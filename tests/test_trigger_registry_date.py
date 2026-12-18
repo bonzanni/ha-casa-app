@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock
 
@@ -128,43 +129,40 @@ async def _fire_the_only_job(sched):
 async def test_firing_an_agent_owned_one_shot_removes_job_and_entry():
     sched, bus, seen = _make_scheduler(), _make_bus(), []
     reg = _registry(scheduler=sched, bus=bus,
-                    on_one_shot_fired=lambda r, n: seen.append((r, n)))
-    reg.register_agent("assistant", [_date_spec(_future(), managed_by="agent")],
-                       ["telegram"])
+                    on_one_shot_fired=lambda r, n, at: seen.append((r, n, at)))
+    spec = _date_spec(_future(), managed_by="agent")
+    reg.register_agent("assistant", [spec], ["telegram"])
 
     await _fire_the_only_job(sched)
 
     bus.send.assert_awaited_once()
     sched.remove_job.assert_called_once_with("assistant:reminder-a1b2c3")
-    assert seen == [("assistant", "reminder-a1b2c3")]
+    assert seen == [("assistant", "reminder-a1b2c3", spec.at)]
 
 
-async def test_firing_an_OPERATORS_one_shot_drops_the_job_but_not_the_entry():
-    """Trap 2, pinned. Post-fire cleanup used to select on ``one_shot`` ALONE,
-    and the entry now lives in the operator's own triggers.yaml — so an
-    operator's dated one-shot would have had its line deleted out of their file
-    by the registry.
+async def test_firing_an_operators_one_shot_removes_job_and_entry(tmp_path):
+    import reminders
+    import yaml
 
-    ``_drop_job`` must stay UNCONDITIONAL (a one-shot that kept its job could
-    fire again, and the id must be freed); only the entry-removal callback is
-    gated on ownership. INV-TRIG-009 states the accepted consequence: the entry
-    lingers inert, never re-registered because a past-dated trigger is not
-    registered at boot, and never swept because it carries no ``managed_by``.
+    spec = _date_spec(_future(), name="bins")
+    path = tmp_path / "assistant" / "triggers.yaml"
+    path.parent.mkdir()
+    entry = dict(name=spec.name, type="date", one_shot=True, at=spec.at,
+                 channel=spec.channel, prompt=spec.prompt)
+    path.write_text(yaml.safe_dump({"schema_version": 1, "triggers": [entry]}))
 
-    Red case: drop the ownership gate and ``seen`` is non-empty here.
-    """
-    sched, bus, seen = _make_scheduler(), _make_bus(), []
-    reg = _registry(scheduler=sched, bus=bus,
-                    on_one_shot_fired=lambda r, n: seen.append((r, n)))
-    # No managed_by — an operator-authored dated one-shot, which the schema
-    # permits with exactly this reminder-looking name.
-    reg.register_agent("assistant", [_date_spec(_future())], ["telegram"])
+    async def remove(role, name, at):
+        await reminders.remove_fired_one_shot(str(tmp_path), role, name, at)
+
+    sched, bus = _make_scheduler(), _make_bus()
+    reg = _registry(scheduler=sched, bus=bus, on_one_shot_fired=remove)
+    reg.register_agent("assistant", [spec], ["telegram"])
 
     await _fire_the_only_job(sched)
 
-    bus.send.assert_awaited_once(), "delivery is unaffected by ownership"
-    sched.remove_job.assert_called_once_with("assistant:reminder-a1b2c3")
-    assert seen == [], "the operator's entry must NOT be removed"
+    bus.send.assert_awaited_once()
+    sched.remove_job.assert_called_once_with("assistant:bins")
+    assert yaml.safe_load(path.read_text()) == {"schema_version": 1, "triggers": []}
 
 
 async def test_firing_a_one_shot_frees_its_job_id():
@@ -182,7 +180,7 @@ async def test_a_recurring_trigger_never_invokes_the_remover():
     from config import TriggerSpec
     sched, seen = _make_scheduler(), []
     reg = _registry(scheduler=sched,
-                    on_one_shot_fired=lambda r, n: seen.append((r, n)))
+                    on_one_shot_fired=lambda r, n, at: seen.append((r, n, at)))
     reg.register_agent("assistant", [TriggerSpec(
         name="reminder-rec333", type="cron", schedule="0 7 * * thu",
         one_shot=False, channel="telegram", prompt="x")], ["telegram"])
@@ -193,20 +191,30 @@ async def test_a_recurring_trigger_never_invokes_the_remover():
     sched.remove_job.assert_not_called()
 
 
-async def test_a_failing_remover_does_not_break_delivery():
-    """At-least-once (spec §8): the message is already on the bus, so a
-    cleanup failure must leave the entry for the sweep to retry rather than
-    raise out of the scheduled job."""
-    def boom(role, name):
-        raise OSError("disk full")
+async def test_a_failing_remover_does_not_break_delivery(tmp_path, monkeypatch, caplog):
+    import reminders
+
+    path = tmp_path / "triggers.yaml"
+    at = _future()
+    original = f"triggers: [{{name: bins, type: date, one_shot: true, at: '{at}'}}]"
+    path.write_text(original)
+    monkeypatch.setattr(reminders, "atomic_write_text", MagicMock(side_effect=OSError("disk full")))
+
+    def remove(role, name, at):
+        bus.send.assert_awaited_once()
+        reminders.remove_entry(str(path), name, fired_one_shot=True, fired_at=at)
 
     sched, bus = _make_scheduler(), _make_bus()
-    reg = _registry(scheduler=sched, bus=bus, on_one_shot_fired=boom)
-    reg.register_agent("assistant", [_date_spec(_future())], ["telegram"])
+    reg = _registry(scheduler=sched, bus=bus, on_one_shot_fired=remove)
+    reg.register_agent("assistant", [_date_spec(at, name="bins")], ["telegram"])
 
-    await _fire_the_only_job(sched)   # must not raise
+    await _fire_the_only_job(sched)
 
-    bus.send.assert_awaited_once()
+    sched.remove_job.assert_called_once_with("assistant:bins")
+    assert path.read_text() == original
+    assert ("trigger_registry", logging.WARNING,
+            "one-shot cleanup failed for assistant:bins") in caplog.record_tuples
+    assert "OSError: disk full" in caplog.text
 
 
 async def test_one_shot_works_without_a_remover_configured():

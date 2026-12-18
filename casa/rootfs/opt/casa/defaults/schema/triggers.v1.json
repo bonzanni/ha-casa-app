@@ -48,7 +48,7 @@
           "to":          {"type": "string", "minLength": 1,
                           "$comment": "A scheduled entry whose request goes into another agent's own chat session: each fire writes one line of Casa's into that agent's main (the role named here), instead of a scheduled turn of the resident that owns the entry. interval and cron only; exactly one of prompt | prompt_file; forbids clearance and managed_by; channel must be telegram."},
           "managed_by":  {
-            "$comment": "#398 release 2: provenance as DATA. Present only on entries the resident's own reminder tools created — written by set_reminder and by nothing else (there is deliberately no migration out of the retired reminders.yaml — the old file must be cleared before this version is deployed). The schema cannot authenticate authorship: it makes the marker EXPRESSIBLE, and any writer of this file could set it. What it buys is that ownership is stated rather than guessed. NEVER inferred from an entry's own content: the name, `type: date` and `one_shot` are all shapes an operator may legitimately author, and inferring from them is what produced three rounds of findings in #396. Absent is the default and means the entry is the operator's, so the enum is deliberately single-valued — an \"operator\" marker would invert that default. This field is what bounds the reminder writer, the overdue sweep, the reverse job reconciliation and the post-fire cleanup to entries the agent owns, now that all of them read the operator's shared triggers.yaml.",
+            "$comment": "#398 release 2: provenance as DATA. Present only on entries the resident's own reminder tools created — written by set_reminder and by nothing else (there is deliberately no migration out of the retired reminders.yaml — the old file must be cleared before this version is deployed). The schema cannot authenticate authorship: it makes the marker EXPRESSIBLE, and any writer of this file could set it. What it buys is that ownership is stated rather than guessed. NEVER inferred from an entry's own content: the name, `type: date` and `one_shot` are all shapes an operator may legitimately author, and inferring from them is what produced three rounds of findings in #396. Absent is the default and means the entry is the operator's, so the enum is deliberately single-valued — an \"operator\" marker would invert that default. This field is what bounds the reminder writer, the overdue sweep and reverse job reconciliation to entries the agent owns, now that all of them read the operator's shared triggers.yaml.",
             "type": "string",
             "enum": ["agent"]
           },
@@ -80,7 +80,7 @@
             }
           },
           {
-            "$comment": "#396: a point-in-time reminder. `at` is an ISO-8601 instant WITH offset. Cron has no year field, so a dated one-shot written as cron is an ANNUAL trigger in disguise — this type is what removes that trap. A date trigger is one-shot BY DEFINITION (one_shot must be true). #398 release 2 DELETED the `^reminder-` name requirement: it existed only because post-fire cleanup was bounded to that prefix, and cleanup is now bounded by `managed_by` instead. Requiring it was worse than redundant — it forced an operator's own dated one-shot to wear an agent-looking name, which is exactly the ambiguity that made prefix inference unsafe. `prompt_file` is forbidden because the sweep delivers the stored prompt verbatim and has no agent_dir to resolve a file against.",
+            "$comment": "#396: a point-in-time reminder. `at` is an ISO-8601 instant WITH offset. Cron has no year field, so a dated one-shot written as cron is an ANNUAL trigger in disguise — this type is what removes that trap. A date trigger is one-shot BY DEFINITION (one_shot must be true). Post-fire removal requires no name prefix or ownership marker. `prompt_file` is forbidden because the sweep delivers the stored prompt verbatim and has no agent_dir to resolve a file against.",
             "if": {"properties": {"type": {"const": "date"}}},
             "then": {
               "required": ["at", "channel", "one_shot", "prompt"],
@@ -99,7 +99,7 @@
             ]}}
           },
           {
-            "$comment": "#396: one_shot is meaningful ONLY for date triggers. Allowing it on cron/interval would promise a self-removal that cannot happen — the cleanup callback only removes the entry it just fired, so a recurring one would survive and re-fire after every restart. Deliberately NOT tied to `managed_by` (#398 release 2): an operator may author a dated one-shot of their own, and the two fields answer different questions — one_shot is what the trigger does, managed_by is who owns it.",
+            "$comment": "#396: one_shot is meaningful ONLY for date triggers. After dispatch Casa drops the job and removes the named entry for either owner, provided it is still a dated one-shot.",
             "if": {"required": ["one_shot"], "properties": {"one_shot": {"const": true}}},
             "then": {"properties": {"type": {"const": "date"}}}
           },

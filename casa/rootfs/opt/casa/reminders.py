@@ -100,7 +100,7 @@ from datetime import datetime
 
 import trigger_write_lock
 from atomic_io import atomic_write_text
-from config import (_ENV_RE, dump_yaml_declared_text,
+from config import (_ENV_RE, _substitute_env, dump_yaml_declared_text,
                     load_yaml_declared_text, text_has_lone_placeholder)
 from provenance import scheduled_delivery_markers
 import scheduled_asks
@@ -655,14 +655,39 @@ def _commit(path: str, message: str) -> None:
     config_git.commit_casa_write(path, message)
 
 
-@_under_pass_lock
-def remove_entry(path: str, name: str) -> str:
-    """Remove the agent-owned entry called *name*.
+async def remove_fired_one_shot(agents_dir: str, role: str, name: str, at: str) -> str:
+    # A config_sync pass may hold PASS_LOCK, so keep the wait off the scheduler loop.
+    return await asyncio.to_thread(
+        remove_entry, triggers_path(agents_dir, role), name, fired_one_shot=True, fired_at=at,
+    )
 
-    Returns ``"removed"``, ``"not_found"``, or ``"not_owned"`` — three outcomes
-    rather than a bool so the canceller can tell the model "that is operator
-    configuration" instead of a misleading "no such reminder", decided by the
-    one authoritative field.
+
+def fired_one_shot_remover(agents_dir: str, *, after=None):
+    """The callback TriggerRegistry runs after a one-shot fired: remove its entry
+    (INV-TRIG-009), then await *after* (casa_core's placeholder notice), which may
+    not fail the cleanup."""
+    async def remove(role: str, name: str, at: str) -> None:
+        outcome = await remove_fired_one_shot(agents_dir, role, name, at)
+        if outcome != "removed":
+            # Not fatal: the entry is still on disk; the sweep redelivers an
+            # agent's, the at-least-once choice.
+            logger.warning("one-shot cleanup for %s:%s reported %s", role, name, outcome)
+        if after is not None:
+            try:
+                await after()
+            except Exception:  # noqa: BLE001
+                logger.warning("placeholder-rewrite notice failed", exc_info=True)
+    return remove
+
+
+@_under_pass_lock
+def remove_entry(path: str, name: str, *, fired_one_shot: bool = False,
+                 fired_at: str = "") -> str:
+    """Remove the named entry, returning ``"removed"`` or ``"not_found"``.
+
+    Cancellation and the sweep require agent ownership (``"not_owned"``).
+    After dispatch, recheck the entry under the lock in case the one-shot
+    was rescheduled or replaced (``"not_one_shot"``).
 
     Deliberately does NOT schema-validate the document and carries no
     whole-file duplicate check: removal must never refuse for a reason
@@ -674,8 +699,18 @@ def remove_entry(path: str, name: str) -> str:
                if isinstance(e, dict) and e.get("name") == name]
     if not matches:
         return "not_found"
-    if not any(_agent_owned(e) for e in matches):
-        return "not_owned"
+
+    def removable(entry):
+        if fired_one_shot:
+            # The spec's `at` is the loader's, with ${VAR} resolved; this
+            # structural read is not.
+            at = entry.get("at")
+            return (entry.get("type") == "date" and entry.get("one_shot") is True
+                    and isinstance(at, str) and _substitute_env(at) == fired_at)
+        return _agent_owned(entry)
+
+    if not any(removable(e) for e in matches):
+        return "not_one_shot" if fired_one_shot else "not_owned"
 
     placeholder_rewrite = text is not None and text_has_lone_placeholder(text)
     if placeholder_rewrite:
@@ -686,8 +721,8 @@ def remove_entry(path: str, name: str) -> str:
         )
     candidate = dict(doc)
     candidate["triggers"] = [e for e in doc["triggers"]
-                             if not (_agent_owned(e)
-                                     and e.get("name") == name)]
+                             if not (isinstance(e, dict) and e.get("name") == name
+                                     and removable(e))]
     text_out = _emit(candidate, path)
     disarmed = placeholder_rewrite and not text_has_lone_placeholder(text_out)
     atomic_write_text(path, text_out)

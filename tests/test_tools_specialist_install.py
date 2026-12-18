@@ -1523,10 +1523,12 @@ def _uninstall_txn(monkeypatch, owned_names, *, op="uninstall"):
 async def test_uninstall_discloses_exactly_the_cascaded_plugins(monkeypatch) -> None:
     from tools import specialist_uninstall
 
-    _uninstall_txn(monkeypatch, ["mtg.gmail", "mtg.calendar"])
+    txn = _uninstall_txn(monkeypatch, ["mtg.gmail", "mtg.calendar"])
+    txn.before_assignments = {"weather": {}, "operator-tool": {}}
     _stub_bundle_sequencer(monkeypatch)
 
     payload = _payload(await specialist_uninstall.handler({"slug": "mtg"}))
+    assert payload["unassigned_from"] == ["weather", "operator-tool"]
     assert payload["ok"] is True
     assert sum(k in payload for k in _DISCLOSURE_KEYS) == 4
     assert payload["plugin_data_plugins"] == ["mtg.gmail", "mtg.calendar"]
@@ -1547,6 +1549,7 @@ async def test_uninstall_with_no_owned_plugins_discloses_nothing(monkeypatch) ->
     _stub_bundle_sequencer(monkeypatch)
 
     payload = _payload(await specialist_uninstall.handler({"slug": "mtg"}))
+    assert "unassigned_from" not in payload
     assert payload["ok"] is True
     assert sum(k in payload for k in _DISCLOSURE_KEYS) == 0
 

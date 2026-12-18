@@ -431,8 +431,19 @@ def _revalidate(data: RegistryData) -> None:
     data.entries, data.entry_issues, data.valid = entries, issues, valid
 
 
+def unassign_target(entry: dict, target: str) -> None:
+    """Keep profile keys a subset of targets, even on the last unassignment."""
+    entry["targets"] = [t for t in entry["targets"] if t != target]
+    profiles = entry.get("profiles")
+    if isinstance(profiles, dict):
+        profiles.pop(target, None)
+        if not profiles:
+            del entry["profiles"]
+
+
 def apply_owned_swap(*, slug: str, new_entries: "list[dict]",
                      registry_path: Path = REGISTRY_PATH,
+                     unassign_from: tuple[str, ...] = (),
                      ) -> "tuple[list[dict], RegistryData]":
     """The spec's "one atomic registry swap" (§3.2b) for a bundle transaction.
 
@@ -466,6 +477,11 @@ def apply_owned_swap(*, slug: str, new_entries: "list[dict]",
                       if isinstance(e, dict) and entry_owner(e) == owner]
     kept = [e for e in plugins
             if not (isinstance(e, dict) and entry_owner(e) == owner)]
+    # An upgrade or rollback can also publish an empty owned set.
+    if unassign_from:
+        for entry in kept:
+            if isinstance(entry, dict) and entry.get("name") in unassign_from:
+                unassign_target(entry, owner)
     kept.extend(copy.deepcopy(e) for e in new_entries)
     raw["plugins"] = kept
     # Whole-branch L: a successful owned swap for a slug clears any prior

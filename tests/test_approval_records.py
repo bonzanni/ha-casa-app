@@ -123,8 +123,9 @@ async def test_each_component_counts_its_own_generations():
 
 
 async def test_a_newer_request_supersedes_a_pending_record():
-    r1, _, _ = await _request()
-    r2, outcome, prev = await _request(identity="id-B", values=VALUES_B)
+    r1, _, _ = await _request(asked="install mtg")
+    r2, outcome, prev = await _request(identity="id-B", values=VALUES_B, asked="change A")
+    assert r2.asked == "change A"
     assert outcome == "superseded_previous"
     assert prev.rid == r1.rid and prev.state == "superseded"
     assert ar.get(r1.rid).state == "superseded"
@@ -143,26 +144,68 @@ async def test_a_newer_request_supersedes_an_approved_record():
 
 
 async def test_an_equal_pending_request_is_asked_again():
-    r1, _, _ = await _request()
-    r2, outcome, prev = await _request()
+    r1, _, _ = await _request(asked="install mtg")
+    _reload()
+    r2, outcome, prev = await _request(asked="send another card")
     assert outcome == "superseded_previous" and prev.rid == r1.rid
-    assert r2.generation == 2
+    assert (r2.generation, r2.asked) == (2, "install mtg")
+
+
+async def test_an_equal_request_after_expiry_keeps_the_original_words():
+    r1, _, _ = await _request(asked="install mtg")
+    ar.expire(r1.rid)
+    _reload()
+    r2, outcome, prev = await _request(asked="send another card")
+    assert (outcome, prev, r2.generation, r2.asked) == ("new", None, 2, "install mtg")
+    assert ar.get(r1.rid).state == "expired"
+
+
+@pytest.mark.parametrize("state", ["pending", "expired"])
+@pytest.mark.parametrize("age, expected", [(86400, "install mtg"), (86401, "try again")])
+async def test_a_repeat_request_keeps_words_for_one_day_after_the_last_update(
+        monkeypatch, state, age, expected):
+    now = 1_800_000_000.0
+    monkeypatch.setattr(time, "time", lambda: now)
+    first, _, _ = await _request(asked="install mtg")
+    if state == "expired":
+        now += 60
+        ar.expire(first.rid)
+    now += age
+    _reload()
+    second, _, _ = await _request(asked="try again")
+    assert second.asked == expected
+
+
+async def test_an_equal_request_after_denial_keeps_the_new_words():
+    r1, _, _ = await _request(asked="install mtg")
+    ar.deny(r1.rid)
+    r2, outcome, prev = await _request(asked="try again")
+    assert (outcome, prev, r2.asked) == ("new", None, "try again")
+    assert ar.get(r1.rid).state == "denied"
+
+
+async def test_an_equal_request_keeps_the_new_words_when_the_first_had_none():
+    await _request(asked="")
+    r2, _, _ = await _request(asked="install mtg")
+    assert r2.asked == "install mtg"
 
 
 async def test_a_used_record_stays_used_and_is_no_longer_current():
-    r1 = await _approved()
+    r1 = await _approved(asked="install mtg")
     assert await _attempt(_origin(r1)) is None
-    r2, outcome, prev = await _request()                 # the same identity again
+    r2, outcome, prev = await _request(asked="install again")
+    assert r2.asked == "install again"
     assert (outcome, prev) == ("new", None)
     assert ar.get(r1.rid).state == "used"
     assert ar.current(KEY).rid == r2.rid and r2.generation == 2
 
 
 async def test_an_equal_approved_identity_is_already_approved_and_nothing_is_written(store):
-    r1 = await _approved()
+    r1 = await _approved(asked="install mtg")
     before = store.read_bytes()
-    r, outcome, prev = await _request()
+    r, outcome, prev = await _request(asked="send another card")
     assert (r.rid, outcome, prev) == (r1.rid, "already_approved", None)
+    assert r.asked == "install mtg"
     assert store.read_bytes() == before
 
 
@@ -175,8 +218,9 @@ async def test_the_run_casa_started_for_the_approval_is_in_progress():
 
 
 async def test_the_same_identity_of_another_kind_is_a_new_request():
-    r1 = await _approved(kind="specialist_install")
-    r2, outcome, prev = await _request(kind="specialist_upgrade")
+    r1 = await _approved(kind="specialist_install", asked="install mtg")
+    r2, outcome, prev = await _request(kind="specialist_upgrade", asked="upgrade mtg")
+    assert r2.asked == "upgrade mtg"
     assert outcome == "superseded_previous" and prev.rid == r1.rid
     assert r2.kind == "specialist_upgrade"
 

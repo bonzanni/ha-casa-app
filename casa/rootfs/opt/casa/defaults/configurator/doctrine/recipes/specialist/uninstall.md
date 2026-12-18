@@ -8,10 +8,8 @@
 2. `specialist_uninstall(slug=...)`. This cascades: any plugin registry entry the slug's
    install/upgrade OWNS (registry name `<slug>.<name>`) is removed automatically as part of this
    ONE call — never `plugin_remove` it yourself (it refuses an owned entry with `kind:
-   "owned_by_specialist"` anyway). An OPERATOR-installed plugin that merely TARGETS the slug (its
-   `targets` list names `specialist:<slug>`) is a DIFFERENT thing and is left alone — it is not
-   removed, just left with a target nothing currently answers (surfaces as `pending_targets` the
-   next time it is reloaded/verified).
+   "owned_by_specialist"` anyway). Casa already took the specialist off the operator-installed
+   plugins listed in `unassigned_from`, so no `plugin_unassign` is needed.
    If a bundled plugin declares an eraser, this call first answers
    `kind: "erase_choice_pending"` and removes nothing: follow "A plugin that can
    erase its own data" in `recipes/plugin/remove.md` with
@@ -74,6 +72,3 @@ model).
   skipping it leaves a stale `delegates.yaml` entry that fails to resolve on the next delegation.
 - Skipping the commit — the agent is gone from disk and from the live registry, but the
   removal and the `delegates.yaml` edits are not recorded.
-- Assuming an operator-installed plugin that targeted the removed slug is gone too — it is NOT
-  cascaded out; only slug-OWNED entries are. Tell the operator it survived as a `pending_targets`
-  entry, and let them decide whether to retarget it or reinstall the specialist.

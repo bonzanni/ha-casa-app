@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-09-02
+last_reviewed: 2026-12-18
 ---
 
 # Specialist bundle transactions
@@ -94,6 +94,16 @@ deletion; the result carries `own_chat: {bot, released}`. A hook's failure is lo
 turns a committed change into a failed one: the next boot reconciles ([`own-voice-lifecycle.md`](own-voice-lifecycle.md)).
 
 ## Contracts & invariants
+
+**INV-SPEC-022**: A specialist uninstall removes its owned plugins and its target and profile on operator plugins with unique names in one registry write. Compensation and boot replay restore the assignments. An upgrade keeps them even when the new version owns no plugins.
+
+The uninstall journals each affected plugin's name, target position and optional profile.
+If a name occurs more than once in the registry, uninstall leaves its operator assignments
+untouched and out of the journal because replay could not tell the entries apart.
+It uses the same edit as `plugin_unassign`, so other targets keep their order and profiles
+and a plugin losing its last target stays registered with `targets: []`. The successful
+result lists those plugins in `unassigned_from` only when there are any. Only uninstall
+passes those names to the swap, so a rollback also preserves operator assignments.
 
 **INV-SPEC-003**: An upgrade failure retains the complete prior active tuple; a rollback restores it.
 

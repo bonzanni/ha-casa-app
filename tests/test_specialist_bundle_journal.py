@@ -132,6 +132,20 @@ def test_valid_payload_tolerates_absent_provenance_but_rejects_nonstring(tmp_pat
     assert journal._valid_payload({**base, "target_root": []}, "mtg") is False
 
 
+@pytest.mark.parametrize("op,assignments", [
+    ("upgrade", {"weather": {"index": 0, "profile": None}}),
+    ("uninstall", []),
+    ("uninstall", {"weather": {"index": -1, "profile": None}}),
+    ("uninstall", {"weather": {"index": 0, "profile": []}}),
+    ("uninstall", {"weather": {"index": 0}}),
+])
+def test_journal_rejects_misplaced_or_malformed_assignments(op, assignments):
+    payload = {"schema_version": 1, "op": op, "slug": "mtg", "state": "in-progress",
+               "before": {"registry_entries": [], "tuple_files": {}, "ack_records": [],
+                          "assignments": assignments}}
+    assert journal._valid_payload(payload, "mtg") is False
+
+
 def test_fsync_write_is_atomic_on_a_torn_write(tmp_path, monkeypatch):
     # Whole-branch K: a crash mid-write must leave the ORIGINAL bytes intact,
     # never a torn hybrid that reconcile_boot would quarantine.

@@ -112,7 +112,7 @@ def _registry():
     bus = MagicMock()
     bus.send = AsyncMock()
     reg = TriggerRegistry(scheduler=sched, app=web.Application(), bus=bus,
-                          on_one_shot_fired=lambda role, name: None)
+                          on_one_shot_fired=lambda role, name, at: None)
     return reg, sched, bus
 
 

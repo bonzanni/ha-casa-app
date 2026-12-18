@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-09-16
+last_reviewed: 2026-12-18
 ---
 
 # Plugin mutation tools
@@ -109,6 +109,11 @@ repair path (INV-TOOL-004).
 
 Enforced by the converge step reporting `activation_committed: true, runtime_ready: false`
 rather than compensating. The next reload — or an explicit verify — is the repair path.
+
+When `plugin_unassign` removes a specialist target whose agent directory is gone, it
+skips that agent's reload. The registry snapshot still refreshes. A no-op unassignment,
+a resident, an installed specialist and `plugin_remove` keep their usual reload checks.
+Specialist uninstall handles its own assignments (INV-SPEC-022).
 
 What it does not cover: it makes no promise about *when* the runtime converges, only that
 the registry's word is already given.

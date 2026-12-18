@@ -2468,37 +2468,18 @@ async def main() -> None:
             "max_instances": 1,          # no overlap of same job
         },
     )
-    # #396: when an agent-owned one_shot reminder fires, its triggers.yaml
-    # entry must go with it — otherwise a reboot would resurrect an
-    # already-delivered reminder. Injected rather than done inside the registry,
-    # which must not learn to write YAML; the registry only calls this for
-    # entries carrying ``managed_by: agent``, so an operator's own one-shot is
-    # never deleted here. CONFIG_DIR is used directly (rather than the
-    # ``agents_dir`` local defined below) so this closure has no late-binding
-    # dependency on statements that run after it.
-    async def _remove_fired_reminder(role: str, name: str) -> None:
-        import reminders
-        # Off the loop: remove_entry takes trigger_write_lock.PASS_LOCK, which a
-        # config_sync pass may hold, and this runs inside the scheduler's _fire
-        # coroutine — a blocking acquire here would stall the loop (#458).
-        outcome = await asyncio.to_thread(
-            reminders.remove_entry,
-            reminders.triggers_path(os.path.join(CONFIG_DIR, "agents"), role),
-            name,
-        )
-        if outcome != "removed":
-            # Not fatal: the sweep redelivers, which is the at-least-once
-            # choice. Logged because it means the entry is still on disk.
-            logger.warning(
-                "one-shot cleanup for %s:%s reported %s", role, name, outcome,
-            )
-        # #513: if that rewrite touched a ${...}-bearing file, the operator is
-        # owed a word about it. Never fatal — a cleanup must not fail because a
-        # courtesy notice could not be sent.
-        try:
-            await notify_placeholder_rewrites(channel_manager)
-        except Exception:  # noqa: BLE001
-            logger.warning("placeholder-rewrite notice failed", exc_info=True)
+    # #396 / #1815: when a one_shot fires, its triggers.yaml entry goes with
+    # it, whoever wrote it, so a fired one-off is not left looking unfired.
+    # Injected rather than done inside the registry, which must not learn to
+    # write YAML. CONFIG_DIR is used directly (rather than the ``agents_dir``
+    # local defined below) so this closure has no late-binding dependency on
+    # statements that run after it.
+    import reminders as _reminders
+    # #513: after a rewrite that touched a ${...}-bearing file the operator is
+    # owed a word; never fatal.
+    _remove_fired_reminder = _reminders.fired_one_shot_remover(
+        os.path.join(CONFIG_DIR, "agents"),
+        after=lambda: notify_placeholder_rewrites(channel_manager))
 
     trigger_registry = TriggerRegistry(
         scheduler=scheduler, app=app, bus=bus,

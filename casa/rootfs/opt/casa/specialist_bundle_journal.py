@@ -346,6 +346,7 @@ def begin(op: str, slug: str, *, before_entries: list[dict],
           consent_identity: str = "", target_root: str = "",
           specialists_dir: "Path | None" = None,
           declared_secret_names: "dict | None" = None,
+          before_assignments: "dict | None" = None,
           ops_dir: Path = OPS_DIR) -> Path:
     """Write `<slug>.<uuid4hex>.json` with the full before-state, fsynced
     (file AND directory). Returns the journal path.
@@ -405,6 +406,8 @@ def begin(op: str, slug: str, *, before_entries: list[dict],
         "declared_secret_names": declared_secret_names,
         "steps_done": [],
     }
+    if before_assignments:
+        payload["before"]["assignments"] = before_assignments
     if lossy:
         # #975: filenames only. Written in the journal's FIRST write, before any
         # mutation, and never changed after — it names the files no restore may
@@ -497,6 +500,7 @@ class BundleTxn:
     # capture is refused before its journal exists. Default () is today's
     # behaviour, which is what every other transaction and a pre-#975 journal get.
     lossy_tuple_files: "tuple[str, ...]" = ()
+    before_assignments: dict = field(default_factory=dict)
 
     def activation_kept(self) -> bool:
         """#975: has this reclassifying upgrade already made its new version
@@ -594,6 +598,16 @@ class BundleTxn:
         kept = [e for e in plugins
                 if not (isinstance(e, dict) and
                         plugin_registry.entry_owner(e) == f"specialist:{self.slug}")]
+        # A delayed boot replay must leave later assignments to other roles alone.
+        target = f"specialist:{self.slug}"
+        for entry in kept:
+            if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
+                continue
+            saved = self.before_assignments.get(entry["name"])
+            if saved and target not in entry["targets"]:
+                entry["targets"].insert(saved["index"], target)
+                if saved["profile"] is not None:
+                    entry.setdefault("profiles", {})[target] = saved["profile"]
         kept.extend(self.before_entries)
         raw["plugins"] = kept
         data.raw = raw
@@ -923,6 +937,14 @@ def _valid_payload(payload: Any, slug: str) -> bool:
             isinstance(e, dict) for e in entries
         ):
             return False
+        assignments = before.get("assignments", {})
+        if not isinstance(assignments, dict) or (assignments and payload["op"] != "uninstall"):
+            return False
+        for saved in assignments.values():
+            if (not isinstance(saved, dict) or not isinstance(saved.get("index"), int)
+                    or saved["index"] < 0 or "profile" not in saved
+                    or saved["profile"] is not None and not isinstance(saved["profile"], str)):
+                return False
         tuple_files = before.get("tuple_files")
         if not isinstance(tuple_files, dict):
             return False
@@ -1065,6 +1087,7 @@ def _reconcile_journals(ops_dir: Path, *, registry_path: Path,
             journal_path=path,
             slug=slug,
             before_entries=before["registry_entries"],
+            before_assignments=before.get("assignments", {}),
             before_tuple_files=before["tuple_files"],
             ack_records=before["ack_records"],
             # #372 (D9b): thread the journal's provenance to the restore-side
