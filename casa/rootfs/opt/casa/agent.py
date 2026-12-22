@@ -337,8 +337,19 @@ def _live_role_map() -> Mapping[str, AgentConfig]:
     return tools._agent_role_map
 
 
-#: How often a main that was woken is looked at until it is connected.
-_WAKE_POLL_S = 0.1
+#: The line waking each main that is being woken, by the main's session key:
+#: its message id, and an event set when its turn has ended, however it ended
+#: (``Agent.wake_main``).
+_wake_turns: dict[str, tuple[str, asyncio.Event]] = {}
+
+
+def _wake_turn_ended(message_id: str) -> None:
+    """The turn of the message *message_id* is over: if it was a line waking
+    a main, whoever waits for it goes on."""
+    for key, (line_id, ended) in list(_wake_turns.items()):
+        if line_id == message_id:
+            del _wake_turns[key]
+            ended.set()
 
 
 def _close_plugin_calls(client_id: str | None, agent_id: str | None) -> None:
@@ -393,6 +404,8 @@ _resumed_mains: set[str] = set()
 #: dispatch until its turn's ``_process`` has returned, however it ended.
 _carry_on_owed: set[str] = set()
 _carry_on_tasks: set[asyncio.Task] = set()
+#: The notices of failed turns on their way to the person (``Agent._on_fact``).
+_notice_tasks: set[asyncio.Task] = set()
 
 
 class _NothingToResume(Exception):
@@ -1726,6 +1739,7 @@ class Agent:
                 )
                 text = _USER_MESSAGES[error_kind]
         finally:
+            _wake_turn_ended(msg.id)
             # Whatever the channel showed while the model wrote stops here,
             # on every way out of the turn — a cancellation included. The
             # reply itself is delivered below, as on a turn that never
@@ -2137,7 +2151,7 @@ class Agent:
         logger.warning("schedule %s: its line for %s ended %s", schedule,
                        self.config.role, outcome)
         import tools
-        await tools.tell_schedule_refusal(str(msg.context.get("schedule_owner") or ""), line)
+        await tools.tell_casa_notice(line, str(msg.context.get("schedule_owner") or ""))
 
     async def _ack_delivery(
         self, msg: BusMessage, error_kind: Any = None,
@@ -4410,7 +4424,7 @@ class Agent:
             except Exception:  # noqa: BLE001 — the fact is still taken in
                 logger.warning("main session: plugin call records not closed",
                                exc_info=True)
-            await self._on_fact(identity, frame, cost, casa)
+            await self._on_fact(identity, frame, cost, casa, state.failure)
 
         return {
             "tree": TreeBinding(identity=identity, state=state,
@@ -4505,7 +4519,8 @@ class Agent:
                                 cid=note.context["cid"])
 
     async def _on_fact(self, identity: MainIdentity, frame: Any,
-                       cost: float | None, casa: bool) -> None:
+                       cost: float | None, casa: bool,
+                       failure: role_tree.PrivateFailure | None = None) -> None:
         """One fact the reader of *identity*'s main reports, awaited between
         two frames of its stream: an ``init``, a helper's start or end, a
         result. *cost* is a result's own cost; *casa* says the frame is in a
@@ -4513,8 +4528,10 @@ class Agent:
 
         At the result of a turn the SDK started, that turn's cost is logged
         the way a turn's is, and the session is marked as just used. A turn
-        of Casa's does both on its own path. Nothing here posts anything or
-        captures anything for memory.
+        of Casa's does both on its own path. *failure* is how a turn with a
+        colleague's message or a helper's completion in it failed: it is
+        logged here and told in a task of its own, so the reader never waits
+        for Telegram. Nothing here captures anything for memory.
 
         The reader waits for this, so it waits for nothing a turn holds: the
         one await is the session registry's own short write."""
@@ -4532,7 +4549,35 @@ class Agent:
             frame, cost_usd=cost,
             started_ms=(started_ms if started_ms is not None
                         else time.monotonic() * 1000))
+        if failure is not None:
+            agents = getattr(active_runtime, "agents", None) or {}
+            senders = {role: agents[role].config for role in failure.senders if role in agents}
+            logger.warning("sdk_turn_failed role=%s error=%s senders=%s",
+                           identity.role, failure.kind, ",".join(senders) or "-")
+            task = asyncio.create_task(self._tell_private_failure(senders))
+            _notice_tasks.add(task)
+            task.add_done_callback(_notice_tasks.discard)
         await self._session_registry.touch(key)
+
+    async def _tell_private_failure(self, senders: dict[str, AgentConfig]) -> None:
+        """Try once to tell the person that a turn the SDK started failed,
+        naming the colleagues in *senders*. Casa says it, not an agent: a
+        turn of an agent's could fail the same way, or start a loop."""
+        if process_stopping():
+            return
+        try:
+            import tools
+            names = [role_tree.display_name(cfg) for cfg in senders.values()]
+            work = "work in the background"
+            if names:
+                what = "a message" if len(names) == 1 else "messages"
+                work = f"{what} from {' and '.join(names)}"
+            line = (f"{role_tree.display_name(self.config)} hit an error on {work} "
+                    "and did not finish. If you still need it, ask again.")
+            await tools.tell_casa_notice(line, *senders, include_resident=True)
+        except Exception as exc:  # noqa: BLE001 — no retry
+            logger.warning("SDK turn notice failed for %s: %s", self.config.role,
+                           type(exc).__name__)
 
     async def _note_to_main(self, identity: MainIdentity, line: str) -> None:
         """Dispatch *line* to *identity*'s main as a line of Casa's own: a
@@ -4611,11 +4656,15 @@ class Agent:
         taken as it is: nothing is written to it and nothing is waited for,
         whatever turn it is in. An idle one is started with a turn of its
         own, a line of Casa's dispatched like any message, and the sender
-        waits until its session is connected, for at most
-        ``role_tree.WAKE_WAIT_S``. A connected main with nothing in flight
-        whose client was built before the plugin environment last changed is
-        started the same way: the line's turn replaces its client, and the
-        sender waits for the new one (:meth:`_main_connected`).
+        waits until that turn has ended, for at most
+        ``role_tree.WAKE_WAIT_S``, past which the colleague is not reached
+        now: a turn that fails closes the client, and a message already
+        waiting behind it would be lost with it (the CLI retries for minutes
+        before it reports an outage). A main another sender is waking is
+        waited for the same way, without a second line. A connected main with
+        nothing in flight whose client was built before the plugin
+        environment last changed is started the same way: the line's turn
+        replaces its client (:meth:`_main_connected`).
 
         The colleague's message itself is delivered by the SDK, not by a
         turn of Casa's, so this is the one place its recipient's plugin
@@ -4633,21 +4682,32 @@ class Agent:
         identity = self._own_main()
         if identity is None:
             return unreachable
-        if self._main_connected(identity):
-            return None
-        bus = getattr(active_runtime, "bus", None)
-        if bus is None:
-            return unreachable
-        line = f"{sender} is about to write to you. Nothing to do yet."
-        if await bus.send_checked(note_message(identity, line)) != "accepted":
-            return unreachable
-        try:
-            async with asyncio.timeout(role_tree.WAKE_WAIT_S):
-                while not self._main_connected(identity):
-                    await asyncio.sleep(_WAKE_POLL_S)
-        except TimeoutError:
-            return unreachable
-        return None
+        key = identity.channel_key
+        if key not in _wake_turns:
+            if self._main_connected(identity):
+                return None
+            bus = getattr(active_runtime, "bus", None)
+            if bus is None:
+                return unreachable
+            note = note_message(
+                identity, f"{sender} is about to write to you. Nothing to do yet.")
+            _wake_turns[key] = (note.id, asyncio.Event())
+            if await bus.send_checked(note) != "accepted":
+                _wake_turn_ended(note.id)
+                return unreachable
+        waking = _wake_turns.get(key)
+        if waking is not None:
+            try:
+                async with asyncio.timeout(role_tree.WAKE_WAIT_S):
+                    await waking[1].wait()
+            except TimeoutError:
+                entry = self._pool._entries.get(key)
+                if entry is None or entry.state not in ("new", "in_turn"):
+                    # Neither connecting nor in a turn: the line's turn may
+                    # never run, and the next sender starts over.
+                    _wake_turn_ended(waking[0])
+                return unreachable
+        return None if self._main_connected(identity) else unreachable
 
     def _chat_unreachable(self) -> str | None:
         """Why this agent's chat with the operator cannot be posted to now:

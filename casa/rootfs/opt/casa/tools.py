@@ -6852,20 +6852,20 @@ async def _start_voice_async_job(
     })
 
 
-async def tell_schedule_refusal(owner_role: str, line: str) -> None:
-    """Try once to tell the operator that a schedule of *owner_role*'s (an
-    entry with ``to``) did not run, or did not finish: *line*, as Casa's own
-    notice through Casa's bot. One attempt, no retry. Only a notice Telegram
-    took is also kept for the agent of *owner_role*'s chat, which reads it as
-    a note at its next turn there that reads the chat's notes (a line asking
-    it to carry on does not); one that was not delivered was not said. With
-    no operator to tell, it only logs."""
+async def tell_casa_notice(line: str, *roles: str, include_resident: bool = False) -> None:
+    """Try once to tell the operator *line*, as Casa's own notice through
+    Casa's bot. One attempt, no retry. Only a notice Telegram took is also
+    kept, once per chat, for the agents of *roles* and, with
+    *include_resident*, for the resident Casa's bot speaks for: each reads it
+    as a note at its next turn that reads the chat's notes (a line asking it
+    to carry on does not); one that was not delivered was not said. With no
+    operator to tell, it only logs."""
     import authz_grants
     import chat_notes
 
     identity = authz_grants._live_operator_identity()
     if identity is None:
-        logger.warning("schedule notice for %s: no operator to tell", owner_role)
+        logger.warning("Casa notice: no operator to tell")
         return
     chat_id, _user_id = identity
     channel = _casa_endpoint()
@@ -6874,16 +6874,23 @@ async def tell_schedule_refusal(owner_role: str, line: str) -> None:
         if channel is not None:
             delivered = await channel.deliver_casa_notice(chat_id, line) is True
     except Exception as exc:  # noqa: BLE001 — nothing more is attempted
-        logger.warning("schedule notice failed: %s", type(exc).__name__)
+        logger.warning("Casa notice failed: %s", type(exc).__name__)
     if not delivered:
         return
     transport = _transport()
-    try:
-        if transport is not None:
-            chat_notes.record(transport.route_for(owner_role), chat_id, line)
-    except Exception as exc:  # noqa: BLE001 — the notice itself was delivered
-        logger.warning("schedule notice not noted for %s: %s", owner_role,
-                       type(exc).__name__)
+    if transport is None:
+        return
+    if include_resident:
+        roles = (channel.default_agent, *roles)
+    noted = set()
+    for role in roles:
+        try:
+            bot = transport.route_for(role)
+            if bot not in noted:
+                chat_notes.record(bot, chat_id, line)
+                noted.add(bot)
+        except Exception as exc:  # noqa: BLE001 — the notice itself was delivered
+            logger.warning("Casa notice not noted for %s: %s", role, type(exc).__name__)
 
 
 # #1678: the input bounds the launch paths enforce, stated where the model
