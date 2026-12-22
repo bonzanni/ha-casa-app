@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.398.4] - 2026-12-22
+
+### Fixed
+
+- The assistant no longer runs out of room when it has many plugin tools. Until now the full description of every tool of every plugin given to the assistant was part of each request, and was added again each time a long conversation was shortened to make room. With the Google Drive, Gmail, Calendar and archive plugins together, that left so little room that an ordinary request with a few steps could end without an answer. The assistant now sees the tools of its plugins by name and loads the description of one when it needs it, as specialists already do. The first use of a plugin tool in a conversation takes a second or two longer. The butler and the concierge, which answer by voice, are unchanged (#1822).
+
 ## [0.398.3] - 2026-12-22
 
 ### Fixed

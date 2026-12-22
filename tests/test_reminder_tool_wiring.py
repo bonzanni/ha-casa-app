@@ -17,8 +17,11 @@ RESIDENTS = ("assistant", "butler", "concierge")
 # these can produce anything that survives a restart, and two of them appear
 # to succeed — which is the whole of #396.
 DENIED = {
-    "CronCreate", "CronDelete", "CronList", "ToolSearch", "Skill(schedule)",
+    "CronCreate", "CronDelete", "CronList", "Skill(schedule)",
 }
+
+# The residents that answer by voice.
+VOICE_RESIDENTS = ("butler", "concierge")
 
 
 def _runtime(role):
@@ -47,3 +50,19 @@ def test_only_the_assistant_gets_the_reminder_tools(role):
     allowed = set(_runtime(role)["tools"]["allowed"])
     assert "mcp__casa-framework__set_reminder" not in allowed
     assert "mcp__casa-framework__cancel_reminder" not in allowed
+
+
+def test_the_assistant_loads_plugin_tools_on_demand():
+    """#1822: with ``ToolSearch`` denied the CLI puts the full definition of
+    every plugin tool into the conversation, and again after each compaction,
+    which left a session with the common plugins no room to work in. The
+    schedulers #396 denied it for are denied by name above, and in code for
+    every session (``claude_runtime.SELF_SCHEDULING_TOOLS``)."""
+    assert "ToolSearch" not in (_runtime("assistant")["tools"].get("disallowed") or [])
+
+
+@pytest.mark.parametrize("role", VOICE_RESIDENTS)
+def test_a_voice_resident_loads_its_tools_up_front(role):
+    """A search is one more model call before the first plugin tool, inside
+    the time a spoken answer has."""
+    assert "ToolSearch" in _runtime(role)["tools"]["disallowed"]
