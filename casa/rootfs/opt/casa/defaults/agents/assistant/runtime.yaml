@@ -82,7 +82,10 @@ tools:
     - CronCreate
     - CronDelete
     - CronList
-    - ToolSearch
+    # ToolSearch is not denied (#1822): without it the CLI puts the full
+    # definition of every plugin tool into the conversation, and again after
+    # each compaction. It cannot load the schedulers above: they are denied
+    # by name here and in code.
     # The built-in `schedule` skill creates cloud routines against a claude.ai
     # account a Casa install has no connection to; it fails at call time.
     - Skill(schedule)
