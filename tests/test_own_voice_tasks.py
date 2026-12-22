@@ -268,6 +268,19 @@ async def _settled():
         await asyncio.sleep(0)
 
 
+async def _late_notice(world):
+    """The notice of an async run, once that run settled. It waits for the
+    notice itself: the run finishes in the background, and a fixed wait ended
+    before it did on a busy machine."""
+    for _ in range(500):
+        if any(getattr(m.content, "delegation_id", "") for m in world.notified):
+            break
+        await asyncio.sleep(0.01)
+    await _settled()
+    (note,) = [m for m in world.notified if getattr(m.content, "delegation_id", "")]
+    return note
+
+
 def _long_answer():
     body = "\n\n".join(f"Paragraph {i}: " + "grocery line " * 40 for i in range(60))
     assert len(body) > 20_000
@@ -299,10 +312,7 @@ async def test_a_task_of_alexs_open_chat_shows_there_whole_and_ellen_gets_her_bo
     payload = await _delegate(mode)
     if mode == "async":
         assert payload["status"] == "pending", payload
-        await asyncio.sleep(0.05)
-        await _settled()
-        (note,) = [m for m in world.notified if getattr(m.content, "delegation_id", "")]
-        result = note.content.text
+        result = (await _late_notice(world)).content.text
     else:
         assert payload["status"] == "ok", payload
         result = payload["text"]
@@ -530,10 +540,7 @@ async def _ellens_result(world, mode, task="How much on groceries in October?"):
     payload = await _delegate(mode, task=task)
     if mode == "async":
         assert payload["status"] == "pending", payload
-        await asyncio.sleep(0.05)
-        await _settled()
-        (note,) = [m for m in world.notified if getattr(m.content, "delegation_id", "")]
-        return payload, note.content.text
+        return payload, (await _late_notice(world)).content.text
     assert payload["status"] == "ok", payload
     return payload, payload["text"]
 
