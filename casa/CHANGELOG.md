@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.398.6] - 2026-12-22
+
+### Fixed
+
+- Uninstalling a plugin no longer offers to erase data that another installed copy of the same plugin still uses. When a specialist brings its own copy of a plugin that an agent also has, the two share one set of saved data and sign-ins; removing either one used to ask "Also erase its data first?", and an Erase tap wiped it for the copy that stayed. Now that removal keeps the data and says who still uses it, and the question comes when the last copy is removed (#1813).
+
 ## [0.398.5] - 2026-12-22
 
 ### Fixed
