@@ -48,6 +48,7 @@ from typing import TYPE_CHECKING, Any
 
 from claude_agent_sdk import (
     TERMINAL_TASK_STATUSES,
+    AssistantMessage,
     ResultMessage,
     SystemMessage,
     TaskNotificationMessage,
@@ -58,6 +59,7 @@ from claude_agent_sdk import (
 
 import scratchpad
 from bus import BusMessage, MessageType
+from error_kinds import ErrorKind, api_error_kind, result_api_error_kind
 from log_cid import new_cid
 
 if TYPE_CHECKING:
@@ -427,6 +429,15 @@ class Seen(Flag):
     PRIVATE = auto()
 
 
+@dataclass(frozen=True)
+class PrivateFailure:
+    """How a turn with a colleague's message or a worker's completion in it
+    failed: the kind of error, and the roles the messages say they came from,
+    each once, in order of arrival (asserted by the sender: for display)."""
+    kind: str
+    senders: tuple[str, ...]
+
+
 class TreeState:
     """The facts Casa reads off a main's message stream.
 
@@ -434,6 +445,8 @@ class TreeState:
     while one the SDK started is (a colleague's message, a worker's
     completion), and ``None`` between turns. ``private`` says that something
     of a colleague's or a worker's has arrived since the last result.
+    ``failure`` says how the turn the last result ended failed, ``None`` when
+    it did not fail or was not private.
     ``workers`` are the workers alive now; ``known`` is every id that was
     ever a worker of this client. ``on_casa_turn``, when given, is called
     each time a turn becomes one Casa started."""
@@ -442,6 +455,9 @@ class TreeState:
                  on_casa_turn: Callable[[], None] | None = None) -> None:
         self.turn: str | None = None
         self.private = False
+        self.failure: PrivateFailure | None = None
+        self._senders: dict[str, None] = {}
+        self._fault: ErrorKind | None = None
         self.workers: dict[str, Worker] = {}
         self.known: set[str] = set()
         self._clock = clock
@@ -474,7 +490,23 @@ class TreeState:
         ``workers``. A completion can also arrive between turns, before the
         ``init`` of the turn that takes it up, so ``private`` falls at a
         result and never at an ``init``."""
+        if (isinstance(frame, AssistantMessage)
+                and getattr(frame, "parent_tool_use_id", None) is None):
+            # The last one counts: the CLI may recover from a fault in a turn.
+            self._fault = api_error_kind(frame)
         if isinstance(frame, ResultMessage):
+            self._observe_origin(getattr(frame, "origin", None))
+            fault = self._fault or result_api_error_kind(frame)
+            kind = fault.value if fault else None
+            subtype = str(getattr(frame, "subtype", None) or "")
+            if not kind and subtype.startswith("error"):
+                kind = subtype
+            if not kind and getattr(frame, "is_error", False):
+                kind = ErrorKind.SDK_ERROR.value
+            self.failure = (PrivateFailure(kind, tuple(self._senders))
+                            if self.private and kind else None)
+            self._senders.clear()
+            self._fault = None
             self.turn = None
             self.private = False
             return Seen.NOTHING
@@ -500,12 +532,24 @@ class TreeState:
             if self.turn is None:
                 self.turn = "sdk"
             return Seen.TURN_BEGAN
-        if isinstance(frame, UserMessage):
-            # A root frame only: a worker's own frames carry a parent id.
-            origin = frame.origin or {}
-            if frame.parent_tool_use_id is None and origin.get("kind") in _PRIVATE_ORIGINS:
-                return self._private()
+        if isinstance(frame, UserMessage) and frame.parent_tool_use_id is None:
+            return self._observe_origin(frame.origin)
         return Seen.NOTHING
+
+    def _observe_origin(self, origin: dict | None) -> Seen:
+        """Note a colleague's message or a worker's completion by its origin,
+        and the role a colleague's message says it came from."""
+        if not origin or origin.get("kind") not in _PRIVATE_ORIGINS:
+            return Seen.NOTHING
+        name = origin.get("name")
+        if origin["kind"] == "peer" and isinstance(name, str):
+            try:
+                sender = parse_main_name(name)
+            except ValueError:  # an asserted numeric suffix too long for int()
+                sender = None
+            if sender is not None:
+                self._senders[sender[0]] = None
+        return self._private()
 
     def _private(self) -> Seen:
         self.private = True

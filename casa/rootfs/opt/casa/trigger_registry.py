@@ -348,9 +348,9 @@ class TriggerRegistry:
                 import tools as tools_mod
                 reason = await agent_mod.schedule_line(role, trig.to, trig.name, trig.prompt)
                 if reason is not None and reason != "no_operator":
-                    await tools_mod.tell_schedule_refusal(
-                        role, f'Schedule "{trig.name}" did not run: '
-                              f'{_not_run_reason(reason, trig.to)}')
+                    await tools_mod.tell_casa_notice(
+                        f'Schedule "{trig.name}" did not run: {_not_run_reason(reason, trig.to)}',
+                        role)
             else:
                 await self._bus.send(BusMessage(
                 type=MessageType.SCHEDULED,

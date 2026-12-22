@@ -46,7 +46,7 @@
     - tests/test_main_prompt.py
     - tests/test_telegram_new_reset.py
   related: [architecture/sdk-client-pool.md, architecture/delegation.md, architecture/own-voice.md, architecture/mcp-and-tools.md, architecture/turn-loop.md, architecture/telegram-reply-drafts.md, architecture/guest-summons.md, architecture/triggers.md]
-  defines_invariants: [INV-TREE-001, INV-TREE-002, INV-TREE-003, INV-TREE-004, INV-TREE-005, INV-TREE-006, INV-TREE-007, INV-TREE-008]
+  defines_invariants: [INV-TREE-001, INV-TREE-002, INV-TREE-003, INV-TREE-004, INV-TREE-005, INV-TREE-006, INV-TREE-007, INV-TREE-008, INV-TREE-009]
   invariant_tests:
     INV-TREE-001: [tests/test_role_tree.py::test_recipient_refusal, tests/test_main_session_options.py::test_the_tree_hook_refuses_and_allows]
     INV-TREE-002: [tests/test_role_tree.py::test_a_worker_is_refused_every_other_tool_of_casas, tests/test_main_session_options.py::test_the_tree_hook_refuses_and_allows, tests/test_role_tree.py::test_a_worker_keeps_plugins_skills_memory_reads_and_the_pad, tests/test_scratchpad_helpers.py::test_a_helpers_pad_call_is_not_refused_and_every_other_refusal_stands]
@@ -56,3 +56,4 @@
     INV-TREE-006: [tests/test_main_carry_on.py::test_a_line_never_starts_a_conversation, tests/test_main_carry_on.py::test_an_agent_that_would_start_afresh_is_not_woken]
     INV-TREE-007: [tests/test_main_turns.py::test_a_note_turn_posts_nothing_and_a_post_on_purpose_in_it_works]
     INV-TREE-008: [tests/test_main_reader.py::test_losing_the_client_with_work_in_flight_reports_it_once, tests/test_main_reader.py::test_a_reset_reports_nothing]
+    INV-TREE-009: [tests/test_main_turns.py::test_a_failed_peer_turn_is_told_once_and_noted_in_both_chats, tests/test_main_turns.py::test_a_failed_completion_or_unknown_peer_is_told_as_background_work, tests/test_main_turns.py::test_only_the_last_root_answer_counts_and_nothing_carries_over, tests/test_main_turns.py::test_stopping_logs_the_failed_peer_turn_without_telling, tests/test_main_turns.py::test_the_reader_continues_while_a_notice_waits_and_a_refusal_leaves_no_note]

@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.398.3] - 2026-12-22
+
+### Fixed
+
+- When one agent passes something to another and the other agent's work on it ends in an error, Casa now tells you, for example "Ellen hit an error on a message from Clara and did not finish. If you still need it, ask again." The same goes for work an agent was doing in the background. Before, the request was lost and nobody heard about it, and the log showed no warning. The agent that sent the message is told too, the next time you talk to it. And when an agent that has been idle cannot be woken because of such an error, the agent writing to it is now told that it can't be reached, where the message used to disappear (#1821).
+
 ## [0.398.2] - 2026-12-18
 
 ### Fixed

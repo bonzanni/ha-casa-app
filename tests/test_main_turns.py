@@ -3,7 +3,7 @@
 For the operator nothing changes: he writes, the agent answers in his chat.
 Behind it the session also has turns he did not start (a colleague's message
 arrives, a helper finishes, Casa writes a line of its own), and none of those
-shows him anything unless the agent posts on purpose.
+shows him model text unless the agent posts on purpose.
 
 Every test drives real agents over real Telegram endpoints with a recording
 bot, on a real bus, and feeds each session's message stream by hand. A fed
@@ -408,6 +408,140 @@ async def test_a_colleagues_turn_posts_nothing(home, caplog):
     assert home.registry.get(ALEX_KEY)["last_active"] > touched
 
 
+FROM_ALEX = {**PEER, "name": f"finance-{OPERATOR}"}
+FROM_ALEX_LINE = ("Ellen hit an error on a message from Alex and did not finish. "
+                  "If you still need it, ask again.")
+BACKGROUND_LINE = ("Alex hit an error on work in the background and did not finish. "
+                   "If you still need it, ask again.")
+
+
+async def _sdk_turn(side, *frames):
+    side.sdk.feed(init(), *frames)
+    await side.sdk.read()
+    await settle()
+
+
+@pytest.mark.parametrize("frames, kind", [
+    ([user(origin=FROM_ALEX), result(is_error=True, words="private")], "sdk_error"),
+    ([text("private", error="invalid_request"), text(parent=IN_A_HELPER),
+      result(origin=FROM_ALEX)], "api_error"),
+    ([result(origin=FROM_ALEX, subtype="error_max_turns")], "error_max_turns"),
+    ([result(origin=FROM_ALEX, stop_reason="refusal")], "refusal"),
+])
+async def test_a_failed_peer_turn_is_told_once_and_noted_in_both_chats(home, caplog, frames, kind):
+    await his_turn(home, home.ellen, "hello")
+    caplog.clear()
+    await _sdk_turn(home.ellen, *frames)
+
+    assert [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING] == [
+        f"sdk_turn_failed role=assistant error={kind} senders=finance"]
+    assert [m["text"] for m in home.ellen.bot.sent] == [FROM_ALEX_LINE]
+    assert chat_notes.drain(CASA_BOT, OPERATOR) == [FROM_ALEX_LINE]
+    assert chat_notes.drain(ALEX_BOT, OPERATOR) == [FROM_ALEX_LINE]
+    assert len(home.ellen.sdk.last.written) == 1 and home.alex.sdk.clients == []
+
+
+async def test_each_known_sender_is_named_once_in_arrival_order(home, monkeypatch):
+    monkeypatch.setitem(agent_mod.active_runtime.agents, "law",
+                        SimpleNamespace(config=_config("law", "Clara")))
+    clara = user(origin={**PEER, "name": f"law-{OPERATOR}"})
+    await his_turn(home, home.ellen, "hello")
+    await _sdk_turn(home.ellen, clara, clara, result(origin=FROM_ALEX, is_error=True))
+
+    line = ("Ellen hit an error on messages from Clara and Alex and did not finish. "
+            "If you still need it, ask again.")
+    assert [m["text"] for m in home.ellen.bot.sent] == [line]
+    assert chat_notes.drain(CASA_BOT, OPERATOR) == [line]  # law shares Casa's bot
+    assert chat_notes.drain(ALEX_BOT, OPERATOR) == [line]
+
+
+@pytest.mark.parametrize("frames", [
+    [notified(W1), init(), result(is_error=True)],
+    [init(), result(origin=COMPLETION, is_error=True)],
+    [init(), user(origin={**PEER, "name": "unknown-42"}), result(is_error=True)],
+    [init(), result(origin={**PEER, "name": "assistant-" + "9" * 5000}, is_error=True)],
+])
+async def test_a_failed_completion_or_unknown_peer_is_told_as_background_work(home, frames):
+    await his_turn(home, home.alex, "hello", started(W1))
+    home.alex.sdk.feed(*frames)
+    await home.alex.sdk.read()
+    await settle()
+    assert [m["text"] for m in home.ellen.bot.sent] == [BACKGROUND_LINE]
+    assert chat_notes.drain(CASA_BOT, OPERATOR) == [BACKGROUND_LINE]
+    assert chat_notes.drain(ALEX_BOT, OPERATOR) == []
+
+
+async def test_only_the_last_root_answer_counts_and_nothing_carries_over(home):
+    from test_main_long_life import compaction
+    await his_turn(home, home.ellen, "hello")
+    await _sdk_turn(home.ellen, user(origin=FROM_ALEX), text(error="server_error"), text(), result())
+    await _sdk_turn(home.ellen, user(origin=FROM_ALEX),
+                    text(error="server_error", parent=IN_A_HELPER), result())
+    *frames, _ = compaction("compact", outcome="failed")
+    home.ellen.sdk.feed(*frames, result(is_error=True))
+    await home.ellen.sdk.read()
+    await settle()
+    assert home.ellen.bot.sent == []
+    await _sdk_turn(home.ellen, text(error="server_error"), result(origin=COMPLETION))
+    await _sdk_turn(home.ellen, result(origin=FROM_ALEX))
+    assert [m["text"] for m in home.ellen.bot.sent] == [
+        "Ellen hit an error on work in the background and did not finish. "
+        "If you still need it, ask again."]
+
+
+async def test_a_peer_sharing_a_failed_turn_of_casas_gets_no_separate_notice(home):
+    await home.bus.send(his("hello", home.ellen))
+    u = await home.ellen.sdk.wrote()
+    home.ellen.sdk.feed(init(), echo(u), user(origin=FROM_ALEX), result(is_error=True))
+    await home.ellen.finished()
+    await settle()
+    assert home.ellen.bot.sent == []
+
+
+async def test_stopping_logs_the_failed_peer_turn_without_telling(home, monkeypatch, caplog):
+    await his_turn(home, home.ellen, "hello")
+    monkeypatch.setattr(agent_mod, "process_stopping", lambda: True)
+    await _sdk_turn(home.ellen, result(origin=FROM_ALEX, is_error=True))
+    assert caplog.messages.count("sdk_turn_failed role=assistant error=sdk_error senders=finance") == 1
+    assert home.ellen.bot.sent == []
+
+
+async def test_a_notice_failure_is_logged_and_the_reader_goes_on(home, monkeypatch, caplog):
+    async def broken(*args, **kwargs):
+        raise RuntimeError("private")
+
+    await his_turn(home, home.ellen, "hello")
+    monkeypatch.setattr(tools_mod, "tell_casa_notice", broken)
+    await _sdk_turn(home.ellen, result(origin=FROM_ALEX, is_error=True))
+    assert caplog.messages.count("SDK turn notice failed for assistant: RuntimeError") == 1
+    await his_turn(home, home.ellen, "again", says="done")
+    assert said(home.ellen.bot) == ["ok", "done"]
+
+
+async def test_the_reader_continues_while_a_notice_waits_and_a_refusal_leaves_no_note(
+        home, monkeypatch):
+    await his_turn(home, home.ellen, "hello")
+    gate = asyncio.Event()
+    attempts = []
+
+    async def held(chat, line):
+        attempts.append((chat, line))
+        await gate.wait()
+        return False
+
+    monkeypatch.setattr(home.ellen.ep, "deliver_casa_notice", held)
+    try:
+        await _sdk_turn(home.ellen, result(origin=FROM_ALEX, is_error=True))
+        assert attempts == [(OPERATOR, FROM_ALEX_LINE)]
+        await his_turn(home, home.ellen, "again", says="done")
+        assert said(home.ellen.bot) == ["ok", "done"]
+    finally:
+        gate.set()
+        await settle()
+    assert attempts == [(OPERATOR, FROM_ALEX_LINE)]
+    assert chat_notes.drain(CASA_BOT, OPERATOR) == chat_notes.drain(ALEX_BOT, OPERATOR) == []
+
+
 def writing(words: str, *, parent: str | None = None) -> StreamEvent:
     """A piece of a message as the model writes it."""
     return StreamEvent(uuid="", session_id="", parent_tool_use_id=parent, event={
@@ -741,13 +875,13 @@ async def test_an_idle_connected_main_behind_on_the_plugin_settings_is_started_a
     assert first.disconnects == 1 and alex.entry().state == "new"
     assert not waking.done()                        # until the new session is connected
     alex.sdk.connect_gate.set()
-    assert await asyncio.wait_for(waking, WAIT) is None
-
+    u = await alex.sdk.wrote()
     assert notes_of(alex) == ["Ellen is about to write to you. Nothing to do yet."]
     assert alex.sdk.last.options.resume == SID      # the conversation he was in
-    u = await alex.sdk.wrote()
+    assert not waking.done()                        # and the line's turn has ended
     alex.sdk.feed(init(), echo(u), text("Standing by."), result())
     await alex.finished()
+    assert await asyncio.wait_for(waking, WAIT) is None
     assert said(alex.bot) == ["ok"]                 # he is shown nothing of it
 
     # the session is on the current settings now: taken as it is
@@ -781,19 +915,84 @@ async def test_waking_an_idle_main_starts_it_with_a_note_turn(home):
 
     waking = asyncio.create_task(alex.agent.wake_main("Ellen"))
     u = await alex.sdk.wrote()
-    assert await asyncio.wait_for(waking, WAIT) is None     # it is there to take a message
+    await settle()
+    assert not waking.done()                        # connected, its turn still running
 
     assert notes_of(alex) == ["Ellen is about to write to you. Nothing to do yet."]
     assert alex.sdk.prompt().endswith("Ellen is about to write to you. Nothing to do yet.")
     assert alex.entry().is_main and alex.entry().state == "in_turn"
     alex.sdk.feed(init(), echo(u), text("Standing by."), result())
     await alex.finished()
+    assert await asyncio.wait_for(waking, WAIT) is None     # it is there to take a message
     assert everything(alex.bot) == ([], [], [], [], [])     # he is shown nothing of it
+    assert agent_mod._wake_turns == {}
+
+
+@pytest.mark.parametrize("ending", [
+    [text(error="invalid_request"), result(is_error=True)],
+    [result(is_error=True)],
+])
+async def test_a_sender_is_refused_when_the_turn_that_wakes_its_colleague_fails(home, ending):
+    """The failed turn closes the client: a message let through before that
+    would have waited in it and been lost with it."""
+    alex = home.alex
+    waking = asyncio.create_task(alex.agent.wake_main("Ellen"))
+    u = await alex.sdk.wrote()
+    alex.sdk.feed(init(), echo(u), *ending)
+    await alex.finished()
+
+    assert await asyncio.wait_for(waking, 1.0) == "Alex can't be reached right now."
+    assert agent_mod._wake_turns == {}
+
+
+async def test_no_sender_is_let_through_while_a_wake_turn_runs(home, monkeypatch):
+    """The CLI retries for minutes before it reports an outage. A sender that
+    has waited long enough is refused, and one that comes, or comes back,
+    meanwhile waits for the same turn."""
+    alex = home.alex
+    monkeypatch.setattr(role_tree, "WAKE_WAIT_S", 0.3)
+    first = asyncio.create_task(alex.agent.wake_main("Ellen"))
+    u = await alex.sdk.wrote()
+    assert alex.entry().state == "in_turn"
+    assert await asyncio.wait_for(first, WAIT) == "Alex can't be reached right now."
+    assert await asyncio.wait_for(alex.agent.wake_main("Ellen"), WAIT) == (
+        "Alex can't be reached right now.")
+
+    monkeypatch.setattr(role_tree, "WAKE_WAIT_S", 60.0)
+    others = [asyncio.create_task(alex.agent.wake_main(who)) for who in ("Ellen", "Clara")]
+    await settle()
+    others.pop().cancel()                           # one that gives up takes nobody along
+    await settle()
+    assert not others[0].done()
+    alex.sdk.feed(init(), echo(u), result())
+    await alex.finished()
+    assert await asyncio.wait_for(others[0], WAIT) is None
+    assert notes_of(alex) == ["Ellen is about to write to you. Nothing to do yet."]
+    assert agent_mod._wake_turns == {}
+
+
+async def test_a_main_slow_to_connect_still_holds_every_sender_until_its_wake_turn_ends(
+        home, monkeypatch):
+    alex = home.alex
+    alex.sdk.connect_gate = asyncio.Event()
+    monkeypatch.setattr(role_tree, "WAKE_WAIT_S", 0.2)
+    assert await asyncio.wait_for(alex.agent.wake_main("Ellen"), WAIT) == (
+        "Alex can't be reached right now.")
+    assert alex.entry().state == "new"
+
+    alex.sdk.connect_gate.set()
+    u = await alex.sdk.wrote()
+    again = asyncio.create_task(alex.agent.wake_main("Ellen"))
+    alex.sdk.feed(init(), echo(u), result(is_error=True))
+    await alex.finished()
+    assert await asyncio.wait_for(again, WAIT) == "Alex can't be reached right now."
+    assert len(notes_of(alex)) == 1 and agent_mod._wake_turns == {}
 
 
 async def test_a_main_that_is_still_connecting_is_waited_for(home):
     """His message is starting the session when a colleague wants to write:
-    the session is not there yet, so the sender waits until it is."""
+    the session is not there yet, so the sender waits for the line's turn,
+    which comes after his."""
     alex = home.alex
     alex.sdk.connect_gate = asyncio.Event()
     await home.bus.send(his("hello", alex))
@@ -804,13 +1003,14 @@ async def test_a_main_that_is_still_connecting_is_waited_for(home):
     await settle()
     assert not waking.done()
     alex.sdk.connect_gate.set()
-    assert await asyncio.wait_for(waking, WAIT) is None
-    assert alex.entry().state in ("warm", "in_turn")
 
     for says in ("hi", "Standing by."):             # his turn, then the line's
         u = await alex.sdk.wrote()
+        assert not waking.done()
         alex.sdk.feed(init(), echo(u), text(says), result())
         await alex.finished()
+    assert await asyncio.wait_for(waking, WAIT) is None
+    assert alex.entry().state == "warm"
     assert said(alex.bot) == ["hi"]
 
 
@@ -833,11 +1033,11 @@ async def test_a_session_of_the_chat_that_is_no_main_is_not_taken_for_one(home, 
 
     waking = asyncio.create_task(alex.agent.wake_main("Ellen"))
     u = await alex.sdk.wrote()
-    assert await asyncio.wait_for(waking, WAIT) is None
     assert notes_of(alex) == ["Ellen is about to write to you. Nothing to do yet."]
     assert alex.entry().is_main
     alex.sdk.feed(init(), echo(u), result())
     await alex.finished()
+    assert await asyncio.wait_for(waking, WAIT) is None
 
 
 async def test_a_main_that_does_not_come_up_cannot_be_reached(home, monkeypatch):
@@ -847,6 +1047,7 @@ async def test_a_main_that_does_not_come_up_cannot_be_reached(home, monkeypatch)
 
     assert await asyncio.wait_for(alex.agent.wake_main("Ellen"), WAIT) == (
         "Alex can't be reached right now.")
+    assert agent_mod._wake_turns == {}              # the next sender wakes it anew
 
 
 @pytest.mark.parametrize("process", ["idle", "connected", "greeting on its way",
@@ -964,10 +1165,10 @@ async def test_the_resident_on_casas_bot_can_be_woken(home):
     ellen.ep._app = app
     waking = asyncio.create_task(ellen.agent.wake_main("Alex"))
     u = await ellen.sdk.wrote()
-    assert await asyncio.wait_for(waking, WAIT) is None
     assert notes_of(ellen) == ["Alex is about to write to you. Nothing to do yet."]
     ellen.sdk.feed(init(), echo(u), result())
     await ellen.finished()
+    assert await asyncio.wait_for(waking, WAIT) is None
     assert everything(ellen.bot) == ([], [], [], [], [])
 
 

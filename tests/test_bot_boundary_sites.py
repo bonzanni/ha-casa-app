@@ -327,7 +327,7 @@ IDENTITY_SITE_HITS = {
         "parse_reply": 1,
     },
     "agent.py": {"build_restricted_webhook_options": 1, "Agent._main_connected": 1,
-                 "Agent.close_main": 1},
+                 "Agent.close_main": 1, "Agent.wake_main": 1},
     "agent_home.py": {"provision_agent_home": 1},
     "agent_lane.py": {"Fault": 1},
     "agent_registry.py": {"KnownAgent": 1},
@@ -613,7 +613,7 @@ IDENTITY_SITE_HITS = {
         "_take_complete_erasures": 1, "_tool_set_plugin_env_reference": 1,
         "_tool_verify_plugin_state": 8, "ask_user._finish_factory._finish": 1,
         "consent_reprompt": 3, "stop_work": 1,
-        "tell_schedule_refusal": 1,
+        "tell_casa_notice": 1,
         "wipe_memory._finish_factory._finish": 1,
         "_casa_confirm_card._finish_factory._settle_confirm_card": 2,
     },
@@ -748,6 +748,9 @@ IDENTITY_FUNCTIONS = {
                                                   "role and the chat: one role, one bot"),
     ("agent.py", "Agent.close_main"): (SAFE, "the agent's own pooled client under its session "
                                              "key, taken to say which one a close is for"),
+    ("agent.py", "Agent.wake_main"): (SAFE, "the agent's own pooled client under its session "
+                                            "key, looked at for whether it is connecting or "
+                                            "in a turn"),
     ("tools.py", "_erase_gate._run"): (SAFE, "Casa's own erase question: always on Casa's bot"),
     ("result_broker.py", "PostRecord"): (NOISE, "a record's fields"),
     ("result_broker.py", "PostEvent"): (NOISE, "an event's fields"),
@@ -903,7 +906,7 @@ ROUTE_READERS = {
     ("stored_call_settler.py", "handle_tap"): (1, ROUTE, "stamped with the receiving endpoint's bot"),
     ("task_model.py", "<module>"): (1, ROUTE, "a requester's stored route is checked against the route keys"),
     ("task_model.py", "Requester.from_json"): (1, ROUTE, "a requester's stored route is checked against the route keys"),
-    ("tools.py", "tell_schedule_refusal"): (1, ROUTE, "resolved for the chat note of a notice Casa's bot delivered: the owning resident's route, the bot its turns drain their notes on"),
+    ("tools.py", "tell_casa_notice"): (1, ROUTE, "resolved for the chat note of a notice Casa's bot delivered: each notified role's route, the bot its turns drain their notes on"),
     ("tools.py", "_record_reply_to"): (1, ROUTE, "a record's reply target is kept only when it is a message of the bot its narration goes out through"),
     ("trigger_registry.py", "_fresh_route"): (2, ROUTE, "stamped where a trigger turn is born"),
 }

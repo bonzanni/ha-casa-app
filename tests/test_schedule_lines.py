@@ -272,7 +272,7 @@ async def test_the_addressed_agents_schedule_lists_the_entry():
 # --- telling him -----------------------------------------------------------------------------
 
 async def test_a_delivered_notice_is_noted_once(home):
-    await tools_mod.tell_schedule_refusal("assistant", NOT_REACHED)
+    await tools_mod.tell_casa_notice(NOT_REACHED, "assistant")
 
     assert notices(home) == [NOT_REACHED]
     assert chat_notes.drain(CASA_BOT, OPERATOR) == [NOT_REACHED]
@@ -286,7 +286,7 @@ async def test_a_notice_that_is_not_delivered_is_tried_once_and_not_noted(home, 
         raise TimeoutError("Timed out")
     monkeypatch.setattr(home.ellen.bot, "send_message", timed_out)
 
-    await tools_mod.tell_schedule_refusal("assistant", NOT_REACHED)
+    await tools_mod.tell_casa_notice(NOT_REACHED, "assistant")
 
     assert tried == [(OPERATOR, NOT_REACHED)]
     assert notices(home) == []
@@ -296,7 +296,7 @@ async def test_a_notice_that_is_not_delivered_is_tried_once_and_not_noted(home, 
 async def test_with_no_operator_a_notice_goes_nowhere(home, monkeypatch):
     monkeypatch.setattr(home.alex.ep, "chat_id", "")
     monkeypatch.setattr(home.ellen.ep, "chat_id", "")
-    await tools_mod.tell_schedule_refusal("assistant", NOT_REACHED)
+    await tools_mod.tell_casa_notice(NOT_REACHED, "assistant")
     assert notices(home) == [] and chat_notes.drain(CASA_BOT, OPERATOR) == []
 
 

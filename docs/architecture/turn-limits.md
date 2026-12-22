@@ -69,7 +69,8 @@ best-effort with its own failure logged; a cut narration whose partial narration
 the chat, which is acknowledged as today
 ([`delegation-announcements.md`](delegation-announcements.md)); and, in a role's main, a
 turn Casa did not start and a line Casa writes there, which get neither the line nor the
-WARNING, since nothing of either is posted ([`role-trees.md`](role-trees.md)).
+WARNING, since nothing of either is posted; the first is told as a turn that ended in an
+error (INV-TREE-009 in [`role-trees.md`](role-trees.md)).
 
 ## Failure behavior
 

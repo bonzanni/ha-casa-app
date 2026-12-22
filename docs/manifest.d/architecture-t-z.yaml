@@ -111,7 +111,7 @@
     - casa/rootfs/opt/casa/casa_core.py::_make_webhook_handler
     - casa/rootfs/opt/casa/tools.py::config_trigger_upsert
     - casa/rootfs/opt/casa/tools.py::config_trigger_delete
-    - casa/rootfs/opt/casa/tools.py::tell_schedule_refusal
+    - casa/rootfs/opt/casa/tools.py::tell_casa_notice
     - casa/rootfs/opt/casa/agent.py::schedule_line
     - casa/rootfs/opt/casa/agent.py::Agent._tell_schedule_outcome
     - casa/rootfs/opt/casa/agent_loader.py::validate_persisted

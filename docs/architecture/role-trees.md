@@ -8,13 +8,9 @@ last_reviewed: 2026-12-03
 
 ## Scope
 
-What a role's *main* is: the one session in which an agent may start background helpers of
-its own role and write to the mains of other roles. It covers which turns run in a main and
-what its options carry; who may write to whom and the one check on a message's recipient;
-the one rule for a helper's call and the record a helper's call is judged by; what a main and
-a helper are told; the one reader that follows a main's stream and the turns Casa starts
-there; the lines Casa itself writes into a main; how long a main lives; and what happens when
-one is lost. It does not cover the pool every session runs on
+A role's *main* can start background helpers of its own role and write to other mains.
+This document covers its turns, options, prompts, recipient check, helper calls and records,
+stream reader, Casa's lines, session lifetime and loss. It does not cover the pool every session runs on
 ([`sdk-client-pool.md`](sdk-client-pool.md)), a resident's delegation and its `<delegates>`
 block ([`delegation.md`](delegation.md)), a specialist's own chat and the tasks it runs
 there ([`own-voice.md`](own-voice.md)), or the draft and the Stop key
@@ -133,18 +129,16 @@ now is dropped before the chat's notes are read. A schedule's line is the one li
 turn is accounted for: where it does not run to its end in the main, Casa makes one attempt
 to tell the operator (INV-TRIG-023 in [`triggers.md`](triggers.md)).
 
-**A colleague is woken before it is written to.** Before a message to another main is let
-through, the tree hook awaits `Agent.wake_main` on the agent Casa runs for that role now: a
-role whose chat the person has not opened, or whose bot is not up, cannot be reached and the
-sender is told why: to have the person open a chat he has never opened, or that the role
-cannot be reached right now when a chat he opened before is not open now, whatever keeps it
-so, or its bot is not up (`Agent._chat_unreachable`); a connected main is taken as it is;
-an idle one, or one idle on outdated plugin settings (INV-TURN-018), is started by a line of
-Casa's ("<sender> is about to write to you. Nothing to do yet.") and the sender waits until
-its session is connected, for at most `role_tree.WAKE_WAIT_S` (60 s; the hook's own timeout is
-that and `hooks.TREE_HOOK_SPARE_S`, 30 s, more). A message Casa lets through is counted in the
-log, whether or not the CLI then delivers it (`peer_messages day=… total=… from=… to=…`, `role_tree.count_peer_message`), in memory, per
-day. The main's fact handler (`Agent._main_client`) logs `helper_started role=… helper=…` and
+**A colleague is woken before it is written to.** The tree hook awaits `Agent.wake_main`
+on the current agent. For an unopened chat, `Agent._chat_unreachable` asks the sender to
+have the person open it. A closed chat or a bot that
+is down is refused. A connected main is used as is. An idle one, or one idle on outdated plugin settings
+(INV-TURN-018), is started by Casa's line "<sender> is about to write to you. Nothing to do yet."
+Every sender waits for that turn's end and is refused if it fails or exceeds
+`role_tree.WAKE_WAIT_S` (60 s). The hook adds
+`hooks.TREE_HOOK_SPARE_S` (30 s). Casa counts allowed messages daily, delivered
+or not (`role_tree.count_peer_message`, log `peer_messages day=… total=… from=… to=…`).
+The main's fact handler (`Agent._main_client`) logs `helper_started role=… helper=…` and
 `helper_ended role=… helper=… status=…` once each as the reader reports a helper's start and
 end (a helper continued by its id starts, and is logged, again), and the tree hook logs
 `helper_refused role=… helper=… tool=…` when it refuses a helper a tool of Casa's; no line carries a
@@ -258,6 +252,15 @@ colleague's message or a helper's completion has arrived since the last result; 
 own stop reports nothing either. What it does not cover: the line that follows a loss can
 reach a replacement agent while the old process is still being terminated.
 
+**INV-TREE-009**: When a turn Casa did not start, with a colleague's message or a helper's completion in it, ends in an error, Casa logs one warning and, unless stopping, makes one attempt to tell the operator.
+
+Enforced by `TreeState.observe`, which reads an error off the result (`is_error`, an `error*`
+subtype, a refusal) or an API fault off the turn's last root assistant frame, and
+`Agent._on_fact`. The notice (`tools.tell_casa_notice`, Casa's bot) names the senders Casa runs
+now and, delivered, is a note for them and the resident.
+What it does not cover: a colleague's message that shared a turn of Casa's or waited behind a
+failed one of his.
+
 ## Failure behavior
 
 **A recipient is refused, or a colleague cannot be reached.** The call is denied with the
@@ -268,7 +271,8 @@ waited fails as a lost connection and the conversation is kept; a loss with work
 followed by the carry-on line. **The stream ends while the main is idle.** The client is
 closed and the next turn connects afresh. **A compaction does not succeed.** A warning is
 logged, the session and its helpers go on, and his message is answered on the conversation as
-it is. **A turn the SDK started ends in an error result.** The client stays as it is.
+it is. **A turn the SDK started ends in an error.** The client stays as it is and
+the operator is told (INV-TREE-009).
 **The pool cannot take a main's turn.** The turn runs on the per-turn path, which is never a
 main: its options keep the clamps, and its prompt is the main's surface its record describes.
 A schedule's line is the exception: it is not run there or anywhere.

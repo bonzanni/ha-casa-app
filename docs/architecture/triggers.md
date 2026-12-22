@@ -234,7 +234,7 @@ it is not caught up.
 ## Failure behavior
 
 **A schedule's line is not handed over, or does not run to its end.** Casa makes one attempt
-per fire to tell the operator, by `tools.tell_schedule_refusal`. The scheduler does not
+per fire to tell the operator, by `tools.tell_casa_notice`. The scheduler does not
 dispatch the request again, and Casa does not retry the notice; the next occurrence fires as
 usual. The fire tells when the line could not be handed over: Casa runs no agent for
 the role (`Schedule "<name>" did not run: that agent is not installed.`), the person has
@@ -321,7 +321,7 @@ there is none today.
 - `casa/rootfs/opt/casa/casa_core.py::_make_webhook_handler`
 - `casa/rootfs/opt/casa/tools.py::config_trigger_upsert`
 - `casa/rootfs/opt/casa/tools.py::config_trigger_delete`
-- `casa/rootfs/opt/casa/tools.py::tell_schedule_refusal`
+- `casa/rootfs/opt/casa/tools.py::tell_casa_notice`
 - `casa/rootfs/opt/casa/agent.py::schedule_line`
 - `casa/rootfs/opt/casa/agent.py::Agent._tell_schedule_outcome`
 - `casa/rootfs/opt/casa/agent_loader.py::validate_persisted`
