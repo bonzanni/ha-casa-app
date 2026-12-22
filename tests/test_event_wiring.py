@@ -591,7 +591,8 @@ def _bundle_world(monkeypatch, tmp_path, events=("mail_arrived",)):
     monkeypatch.setattr(reload_mod, "dispatch", dispatch)
     monkeypatch.setattr(plugin_registry, "reload_snapshot", lambda *a, **k: None)
     monkeypatch.setattr(plugin_registry, "load_registry",
-                        lambda *a, **k: SimpleNamespace(valid=True))
+                        lambda *a, **k: SimpleNamespace(
+                            valid=True, raw={"plugins": entries()}))
     monkeypatch.setattr(
         plugin_registry, "owned_entries_for",
         lambda slug, reg: [e for e in entries()

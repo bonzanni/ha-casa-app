@@ -384,6 +384,185 @@ def test_the_sentence_reads_for_one_or_several_names():
         tools_mod._plugin_data_disclosure(base)
 
 
+# --- #1813: no erasure is offered while the data is shared -------------------
+
+
+def _erasing(monkeypatch, tmp_path, entries):
+    """Resolve every one of *entries* to an artifact that declares both
+    erasers, and record every erase question Casa would post."""
+    import plugin_erase_consent as pec
+    import plugin_registry as preg
+    art = tmp_path / "art"
+    (art / ".claude-plugin").mkdir(parents=True, exist_ok=True)
+    (art / ".mcp.json").write_text(json.dumps({"mcpServers": {"srv": {"command": "x"}}}))
+
+    def resolved(e):
+        return preg.ResolvedPlugin(
+            name=e["name"], artifact_id=e["artifact_id"], path=str(art), version="1",
+            manifest={"name": e.get("manifest_name") or e["name"], "casa": {
+                "eraseTool": "erase_all", "eraseDataOnlyTool": "erase_data",
+                "resultContract": {"version": 1, "tools": {
+                    "erase_all": {"result": "safe"}, "erase_data": {"result": "safe"}}}}})
+
+    monkeypatch.setattr(preg, "resolve_all", lambda: preg.ResolutionResult(
+        registry_valid=True, plugins=[resolved(e) for e in entries]))
+    asked: list = []
+    monkeypatch.setattr(pec, "prompt_erase_choice",
+                        lambda **kw: asked.append(kw) or SimpleNamespace(
+                            created=True, refused=None))
+    return asked
+
+
+@pytest.mark.parametrize("going, staying", [
+    (_owned("fxkeeper", "archive"), _unowned("archive")),
+    (_unowned("archive"), _owned("fxkeeper", "archive")),
+    (_owned("fxkeeper", "archive"), _owned("alex", "archive", "e")),
+])
+def test_an_entry_whose_data_an_installed_entry_still_uses_has_no_eraser_to_offer(
+        monkeypatch, tmp_path, going, staying):
+    """Either copy may be the one that goes, and the other may be owned too.
+    The same entry beside one of another manifest name is offered both erasers."""
+    import tools as tools_mod
+    other = _unowned("notes", "f")
+    for kept, offered in ((staying, []), (other, [going["name"]])):
+        tools_mod, _reg = _wire_file_registry(monkeypatch, tmp_path, [going, kept])
+        _erasing(monkeypatch, tmp_path, [going, kept])
+
+        specs = tools_mod._erase_specs_for([going])
+
+        assert [s.name for s in specs] == offered
+        assert [(s.tool, s.data_tool) for s in specs] == [
+            ("erase_all", "erase_data")] * len(offered)
+
+
+async def test_plugin_remove_of_a_shared_plugin_asks_nothing_and_keeps_the_data(
+        monkeypatch, tmp_path):
+    entries = [_unowned("archive"), _owned("fxkeeper", "archive")]
+    tools_mod, reg = _wire_file_registry(monkeypatch, tmp_path, entries)
+    asked = _erasing(monkeypatch, tmp_path, entries)
+
+    out = await _remove(tools_mod, "archive")
+
+    assert out["ok"] is True and asked == []
+    assert [e["name"] for e in json.loads(reg.read_text())["plugins"]] == [
+        "fxkeeper.archive"]
+    assert out[FIELD] == {"archive": ["fxkeeper.archive"]}
+    assert out["plugin_data_may_remain"] is True and "erasure" not in out
+
+
+async def test_an_erase_tapped_before_the_other_copy_was_installed_erases_nothing(
+        monkeypatch, tmp_path):
+    """The question was open and its Erase tap recorded while `archive` shared
+    with nobody; the owned copy is installed before `erase_data=true` arrives.
+    Without the rule this call consumes the tap and starts the episode."""
+    import asyncio
+    import plugin_erase_consent as pec
+    import plugin_erasure
+    from telegram_channel_double import make_transport
+    entries = [_unowned("archive"), _owned("fxkeeper", "archive")]
+    tools_mod, reg = _wire_file_registry(monkeypatch, tmp_path, entries)
+    _erasing(monkeypatch, tmp_path, entries)
+    monkeypatch.setattr(tools_mod, "_PLUGIN_TOOLS_LOCK", asyncio.Lock())
+    for name, fresh in (("RECORDS", plugin_erasure.ErasureRecords()),
+                        ("QUESTIONS", plugin_erasure.QuestionIds()),
+                        ("FENCE", plugin_erasure.EraseFence())):
+        monkeypatch.setattr(plugin_erasure, name, fresh)
+    monkeypatch.setattr(pec, "CHOICES", pec.ChoiceGrants())
+
+    class _Ch:
+        chat_id = "42"
+        default_agent = "assistant"
+        bot_id = 111
+        has_bot_id = True
+        on_identity = None
+    monkeypatch.setattr(tools_mod, "_channel_manager", make_transport(_Ch()),
+                        raising=False)
+    ran: list = []
+
+    async def episode(specs, *a, **kw):
+        ran.append([s.name for s in specs])
+        return []
+    monkeypatch.setattr(plugin_erasure, "run_erase_episode", episode)
+    question = plugin_erasure.QUESTIONS.open("plugin:archive")
+    pec.CHOICES.mint(pec.EraseChoiceKey(42, 111, 42, "plugin:archive",
+                                        (entries[0]["artifact_id"],), question),
+                     pec.ERASE)
+
+    r = await tools_mod.plugin_remove.handler({"name": "archive", "erase_data": True})
+    out = json.loads(r["content"][0]["text"])
+    for _ in range(5):
+        await asyncio.sleep(0)
+
+    assert out["ok"] is False and out["kind"] == "erase_unavailable"
+    assert "shares its data" in out["detail"]
+    assert ran == []
+    assert len(json.loads(reg.read_text())["plugins"]) == 2
+
+
+async def test_a_row_that_is_not_an_entry_changes_no_removal(monkeypatch, tmp_path):
+    """A registry row whose name is not text sits beside the plugin: the
+    removal goes through as it did, and the row counts as nobody's copy."""
+    import plugin_registry as preg
+    tools_mod, reg = _wire_file_registry(monkeypatch, tmp_path, [_unowned("archive")])
+    for junk in ([], {}):
+        raw = json.loads(reg.read_text())
+        raw["plugins"] = [_unowned("archive"), {"name": junk}]
+        reg.write_text(json.dumps(raw), encoding="utf-8")
+        assert preg.load_registry().valid
+        _erasing(monkeypatch, tmp_path, [_unowned("archive")])
+
+        assert tools_mod._data_shared_with_installed([_unowned("archive")]) == set()
+        r = await tools_mod.plugin_remove.handler(
+            {"name": "archive", "erase_data": False})
+        assert json.loads(r["content"][0]["text"])["ok"] is True
+
+
+def test_an_owned_copy_the_registry_rejects_for_colliding_still_counts(
+        monkeypatch, tmp_path):
+    """The unowned `archive` is also assigned to the specialist, so the
+    registry rejects the specialist's own copy until `archive` is removed, and
+    then accepts it again: it is an entry that stays."""
+    import plugin_registry as preg
+    import tools as tools_mod
+    unowned = {**_unowned("archive"),
+               "targets": ["resident:assistant", "specialist:fxkeeper"]}
+    owned = _owned("fxkeeper", "archive")
+    reg = tmp_path / "registry.json"
+    reg.write_text(json.dumps({"schema_version": 1, "seeded_defaults": [],
+                               "plugins": [unowned, owned]}), encoding="utf-8")
+    real_load = preg.load_registry
+    data = real_load(reg)
+    assert data.valid and [e["name"] for e in data.entries] == ["archive"]
+    assert [i.reason_code for i in data.entry_issues] == ["manifest_name_collision"]
+    monkeypatch.setattr(preg, "load_registry", lambda path=None: real_load(reg))
+    _erasing(monkeypatch, tmp_path, [unowned])
+
+    assert tools_mod._data_shared_with_installed([unowned]) == {"archive"}
+    assert tools_mod._erase_specs_for([unowned]) == []
+
+
+@pytest.mark.asyncio
+async def test_uninstall_of_a_specialist_whose_plugin_is_shared_asks_nothing(
+        monkeypatch, tmp_path):
+    import plugin_registry as preg
+    before = [_owned("mtg", "archive"), _unowned("archive")]
+    real_load = preg.load_registry
+    reg = _write_registry(tmp_path / "before.json", before)
+    # the registry as the uninstall finds it; the file the swap left is read
+    # by its own path
+    monkeypatch.setattr(preg, "load_registry",
+                        lambda path=None: real_load(path or reg))
+    asked = _erasing(monkeypatch, tmp_path, before)
+    _uninstall_with_registry(monkeypatch, tmp_path, ["mtg.archive"],
+                             [_unowned("archive")])
+
+    out = await _uninstall()
+
+    assert out["ok"] is True and asked == []
+    assert out[FIELD] == {"mtg.archive": ["archive"]}
+    assert out["plugin_data_may_remain"] is True and "erasure" not in out
+
+
 # --- the recipes --------------------------------------------------------------
 
 

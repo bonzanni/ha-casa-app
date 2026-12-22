@@ -14970,12 +14970,37 @@ _UNRECORDED_VAULT_ITEMS_NOTE = (
     "they remain.")
 
 
+def _data_shared_with_installed(entries: "list[dict]") -> "set[str]":
+    """The names in *entries* (registry entries about to be removed) whose
+    data directory an entry that stays installed also uses, by the registry
+    as it stands. Empty when the registry cannot be read.
+
+    It reads the registry's rows as written, as the removal's disclosure does
+    (#1810), not only the ones the registry accepts: an owned copy rejected
+    for colliding with the unowned one on a shared target is accepted again,
+    and uses the directory, once the unowned one is removed."""
+    going = {e.get("name"): e.get("manifest_name") or e.get("name")
+             for e in entries if isinstance(e.get("name"), str)}
+    data = plugin_registry.load_registry()
+    if not data.valid:
+        return set()
+    staying = [e for e in data.raw.get("plugins") or []
+               if isinstance(e, dict) and isinstance(e.get("name"), str)
+               and e["name"] not in going]
+    return set(_plugin_data_still_used_by(going, staying))
+
+
 def _erase_specs_for(entries: "list[dict]") -> "list":
     """An :class:`plugin_erasure.EraseSpec` for every registry entry in
     *entries* whose resolved artifact declares a valid ``casa.eraseTool`` or
     ``casa.eraseDataOnlyTool`` (#1067) — each eraser with empty tool names
     when it has no MCP server to call it on, so its erasure can never
-    complete; entries without one are skipped (their removal is today's)."""
+    complete; entries without one are skipped (their removal is today's).
+
+    #1813: so is an entry whose data directory an entry that stays installed
+    also uses. Its eraser would empty that directory, and revoke what it can
+    at the providers, for the one that stays; the removal keeps the data, and
+    its result names who still uses it."""
     import plugin_erasure
     from plugin_grants import plugin_tool_names, protected_map
     from plugin_store import (StoreError, manifest_erase_data_only_tool,
@@ -15001,10 +15026,13 @@ def _erase_specs_for(entries: "list[dict]") -> "list":
                        None)
         return names, any(n in protected for n in names), summary
 
+    shared = _data_shared_with_installed(entries)
     specs = []
     for entry in entries:
         rp = by_name.get(entry.get("name"))
         if rp is None or rp.artifact_id != entry.get("artifact_id"):
+            continue
+        if rp.name in shared:
             continue
         tool = _declared(manifest_erase_tool, rp)
         data_tool = _declared(manifest_erase_data_only_tool, rp)
@@ -15215,11 +15243,11 @@ def _take_complete_erasures(specs: list, question: str) -> "list | None":
 
 _ERASE_UNAVAILABLE = {
     "ok": False, "kind": "erase_unavailable",
-    "detail": ("erase_data=true, but no plugin being uninstalled declares an "
-               "eraser now (it may have been updated since the question), so "
-               "nothing can be erased and nothing was removed. Uninstall "
-               "without erase_data; the operator is asked again if an eraser "
-               "is declared.")}
+    "detail": ("erase_data=true, but no plugin being uninstalled has an "
+               "eraser Casa can run now (it was updated since the question, or "
+               "another installed plugin shares its data), so nothing can be "
+               "erased and nothing was removed. Uninstall without erase_data; "
+               "the operator is asked again if an eraser can run.")}
 
 
 async def _erase_gate(*, tool: str, arg: str, name: str, subject: str,

@@ -81,9 +81,16 @@ eraser runs; your call is the same `erase_data=true` either way.
   nothing is removed yet; end your run with one short line saying the data is
   being erased. Casa starts another run with the eraser's result.
   `kind: "erase_not_confirmed"` means there was no erase tap for this version:
-  call again without `erase_data` to ask. `kind: "erase_unavailable"` means the
-  plugin no longer declares the eraser the operator chose (it was updated):
-  call again without `erase_data`.
+  call again without `erase_data` to ask. `kind: "erase_unavailable"` means
+  Casa can no longer run the eraser the operator chose (the plugin was updated,
+  or another installed plugin now shares its data): call again without
+  `erase_data`.
+- Casa does not ask the question for a plugin whose saved data another
+  installed plugin still uses: its eraser would erase that data for the other
+  one too. The removal goes ahead keeping the data, and its result names that
+  plugin in `plugin_data_still_used_by`. If the operator wanted the data
+  erased, tell them Casa asks when the last plugin that uses it is removed, if
+  that one can erase its data.
 - When the eraser reports the erasure complete, Casa tells you to call
   `erase_data=true` again; that call removes the plugin and its result carries
   `erasure: "complete"` and the plugin's report (`erase_report`, or

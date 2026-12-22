@@ -45,7 +45,8 @@ on; and it is taken after the plugin-tools lock and before the materialize lock,
 nested, never on the event loop.
 
 **An uninstall may ask about erasure before any of this runs.** When an owned plugin
-declares an eraser, `specialist_uninstall` passes the erase step first, at the start of the
+declares an eraser and shares its data with no entry that stays installed (INV-PLUG-067),
+`specialist_uninstall` passes the erase step first, at the start of the
 transaction body — under the mutation lock, on the owned entries as the registry holds them
 there, before the journal is begun: it asks the operator Keep data / Cancel and the erase
 options the plugins declare, runs the chosen erasers on an erase tap, and lets the

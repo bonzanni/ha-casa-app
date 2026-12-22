@@ -91,9 +91,20 @@ assert "erase" on the operator's behalf, nor pick the kind — `erase_data=true`
 kind the tap recorded, so a "keep sign-ins" tap can never become a clean slate or the
 reverse: an `erase_data=true` call that neither finishes a
 complete erasure nor consumes that recorded choice returns `erase_not_confirmed`, and one on
-an uninstall that no longer includes an erasing plugin (an update dropped the eraser, say)
+an uninstall that no longer includes an erasing plugin (an update dropped the eraser, say,
+or another installed entry now shares its data)
 returns `erase_unavailable`, as does one whose plugins no longer all declare the tapped
 kind.
+
+**Data another installed entry uses is not offered for erasure.** The CLI names a plugin's
+data directory after its manifest name alone, so a specialist's own copy and another
+installed entry of the same manifest name share one directory
+([`plugin-removal.md`](plugin-removal.md), INV-TOOL-017). An eraser run for the copy being
+removed would empty that directory, and revoke what it can at the providers, for the copy
+that stays. So `tools._erase_specs_for` leaves such an entry out: for the erase step it is
+a plugin without an eraser. Its removal asks nothing about it, keeps the data, and names in
+`plugin_data_still_used_by` who still uses it. The entry that is removed last shares with
+nobody and, if its own artifact declares an eraser, is asked about as usual.
 
 **The step and the removal see one state.** The erase step runs under the plugin mutation
 lock the removal commits under — `plugin_remove` holds it across both, and a specialist's
@@ -162,7 +173,7 @@ Enforced by `plugin_erasure.parse_erase_result` and by the episode folding every
 outcome to a non-complete record. Reading anything looser as success would let a plugin's
 prose ("done, all erased") remove the one tool that could still finish the job.
 
-**INV-PLUG-036**: An uninstall that includes a plugin whose resolved artifact declares an eraser removes nothing until the operator answers Casa's DM question, which offers an erase option only when every erasing plugin declares that kind of eraser; only an erase tap on the currently open question authorizes an erasure, recorded as a single-use choice of the tapped kind bound to the operator, the uninstall subject, the erasing artifacts and that question and expiring after 300 s, and an erasure it starts runs that kind's eraser and no other; posting a new question replaces the open one and a Keep or Cancel tap or a Keep removal closes it, voiding every earlier choice; and an `erase_data=true` call that finds no complete erasure to finish and cannot consume the open question's choice starts nothing and removes nothing.
+**INV-PLUG-036**: An uninstall that includes a plugin whose resolved artifact declares an eraser, and whose data directory no entry that stays installed uses (INV-PLUG-067), removes nothing until the operator answers Casa's DM question, which offers an erase option only when every erasing plugin declares that kind of eraser; only an erase tap on the currently open question authorizes an erasure, recorded as a single-use choice of the tapped kind bound to the operator, the uninstall subject, the erasing artifacts and that question and expiring after 300 s, and an erasure it starts runs that kind's eraser and no other; posting a new question replaces the open one and a Keep or Cancel tap or a Keep removal closes it, voiding every earlier choice; and an `erase_data=true` call that finds no complete erasure to finish and cannot consume the open question's choice starts nothing and removes nothing.
 
 Enforced by `tools._erase_gate` in front of both removal tools and by
 `plugin_erase_consent`, whose tap hook records the choice in the Telegram callback's commit
@@ -188,6 +199,20 @@ which counts as unused; and the vault items themselves.
 Enforced by `plugin_erasure.parse_unrecorded_vault_items`, carried on the erasure record,
 and `tools._apply_erasure_to_disclosure`. What it does not cover: whether the items exist,
 which only the plugin checked.
+
+**INV-PLUG-067**: An entry being removed whose effective manifest name (`manifest_name`, else `name`) equals that of a registry entry that is not being removed has no eraser for the erase step: the question is not asked for it, a question asked for other plugins of the same uninstall does not name it, and an `erase_data=true` call starts no erasure for it; its removal is the ordinary one.
+
+Enforced by `tools._erase_specs_for`, which both removal tools call under the mutation lock
+on the registry as it stands there, through `tools._data_shared_with_installed` and the
+sharing rule of INV-TOOL-017, which reads the registry's rows as written: a row the registry
+rejects counts as an entry that stays, since an owned copy rejected for colliding with the
+unowned one is accepted again once that one is removed. What it does not cover: an erasure
+the operator authorized before the other entry was installed. The sharing is read when the
+step runs, so an episode already started goes on to run its remaining erasers, and one
+already complete has erased the data. Nor does it
+cover a registry that cannot be read, where the eraser is offered as before; or two plugins
+of one manifest name that are otherwise unrelated, which are treated as sharing because the
+CLI gives them one directory.
 
 ## Failure behavior
 
@@ -238,6 +263,7 @@ the question and reports its data as surviving when it was erased, or the revers
 - `casa/rootfs/opt/casa/plugin_grants.py::plugin_tool_names`
 - `casa/rootfs/opt/casa/tools.py::_erase_gate`
 - `casa/rootfs/opt/casa/tools.py::_erase_specs_for`
+- `casa/rootfs/opt/casa/tools.py::_data_shared_with_installed`
 - `casa/rootfs/opt/casa/tools.py::_deliver_erasure_outcome`
 - `casa/rootfs/opt/casa/tools.py::_apply_erasure_to_disclosure`
 - `casa/rootfs/opt/casa/tools.py::_offered_erase_choices`
@@ -254,6 +280,7 @@ the question and reports its data as surviving when it was erased, or the revers
 - `tests/test_plugin_erase_flow.py`
 - `tests/test_plugin_erase_kinds.py`
 - `tests/test_plugin_erase_fence.py`
+- `tests/test_plugin_data_still_used.py`
 
 **Related**
 - [`architecture/plugin-removal.md`](../architecture/plugin-removal.md)

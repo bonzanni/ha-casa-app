@@ -26,7 +26,9 @@ revocation was performed, save for a plugin its own eraser reported completely e
 report it relays instead (INV-TOOL-007). Why the data outlives the removal, and why the
 answer is disclosure rather than deletion, are stated with that invariant below. Because the
 Claude CLI keys that data directory on the plugin's manifest name alone, the disclosure also
-names the installed entries that keep using the same directory (INV-TOOL-017). The
+names the installed entries that keep using the same directory (INV-TOOL-017), and no
+erasure is offered for a plugin they share it with
+([`plugin-erasure.md`](plugin-erasure.md), INV-PLUG-067). The
 envelope that carries the disclosure is the mutation envelope of
 [`plugin-mutation-tools.md`](plugin-mutation-tools.md), and INV-TOOL-005 there bounds its
 wording.
