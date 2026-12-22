@@ -72,6 +72,16 @@ and its single-use binding are unchanged. On a pinned stored-call turn the store
 check, so a protected tool that is not the stored call is denied before the authorization
 decision — no challenge is posted for it ([`stored-call-buttons.md`](stored-call-buttons.md)).
 
+**A challenge nobody answers is told to the agent it was for.** At its time (ten minutes)
+the card's text becomes its Expired line, and the challenge's target — the agent a decision
+would have continued to — gets one line of Casa's own in its main (`agent.write_line`;
+[`role-trees.md`](role-trees.md)). Nobody tapped, so the line carries none of an operator's
+marks, and what the agent answers to it is not posted. It names the one call, says that it
+did not run, leaves it to the agent to tell the operator with `send_message` and to offer to
+ask again, and tells it not to make the call again unasked (INV-PLUG-065). A challenge
+withdrawn before its time — a new session, a newer card, Casa stopping — changes its card
+only.
+
 Every challenge the coordinator raises — the protected-tool one above and the trigger,
 callback, event, specialist-install and persona-install consents alike — shares the
 operator's attention lane with any machine-timed question already waiting there. The lane
@@ -103,6 +113,17 @@ as Casa's own text when neither is bound, so a challenge raised by a turn that o
 unopened-file line carries the same Casa line as the turn's other
 output ([`output-boundary.md`](output-boundary.md)). A challenge whose request settles while
 its card is being written posts nothing (INV-PLUG-060).
+
+**INV-PLUG-065**: A protected call's challenge that ends unanswered at its time writes one line of Casa's own, naming that call, into the main of the agent its decision was for, after the card's Expired edit; an answer or a withdrawal writes none, and an expiry dispatches no turn in the operator's name.
+
+Enforced by the finish hook `ChallengeCoordinator._make_finish_hook` installs, on the
+broker's `no_answer` outcome alone. One attempt, waited for only until the bus has taken the
+line; it is not written while Casa stops.
+
+What it does not cover: whether the agent then tells the operator (the line asks it to,
+unless the conversation since shows the request is no longer wanted); several cards that
+expire together (one line each); and a target with no main now, or a line the bus does not
+take — that is logged, and the card already says the request expired.
 
 **INV-PLUG-064**: A protected tool call is checked against the tool's listed input schema before any grant is consumed or any challenge raised; a call carrying an argument name, at a level Casa can check, that the schema does not declare at that level is denied, naming it, unless the schema explicitly accepts other names there; and when the schema cannot be had within the wait, or any part of the call is outside what the check models, the call's card carries a line of Casa's own saying its details were not checked.
 
@@ -289,6 +310,7 @@ retires a waiting scheduled question only once its own keyboard is on screen
 - `casa/rootfs/opt/casa/authz_grants.py::ChallengeCoordinator._card_not_shown`
 - `casa/rootfs/opt/casa/authz_grants.py::note_delegation_awaiting_approval`
 - `casa/rootfs/opt/casa/authz_grants.py::_note_approval`
+- `casa/rootfs/opt/casa/agent.py::write_line`
 - `casa/rootfs/opt/casa/authz_grants.py::make_resident_authz_hook`
 - `casa/rootfs/opt/casa/specialist_limits.py::SpecialistLimiter.wait_until_free`
 - `casa/rootfs/opt/casa/tools.py::wait_for_delegation_slot`
@@ -300,6 +322,7 @@ retires a waiting scheduled question only once its own keyboard is on screen
 - `tests/test_pending_approval_pins.py`
 - `tests/test_behind_ellen_approval.py`
 - `tests/test_card_after_reply.py`
+- `tests/test_approval_expiry_line.py`
 
 **Related**
 - [`architecture/plugins.md`](../architecture/plugins.md)

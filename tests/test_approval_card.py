@@ -68,9 +68,9 @@ def test_a_model_card_keeps_its_action_and_a_fallback_has_none():
 def test_reply_line_bounds_and_shape_are_checked():
     def line(**kw):
         return json.dumps({"action": "x", "summary": "s", "lines": [kw]})
-    assert card_from_reply(line(label="l" * 32, value="v" * 160), who="E") is not None
+    assert card_from_reply(line(label="l" * 32, value="v" * 600), who="E") is not None
     assert card_from_reply(line(label="l" * 33, value="v"), who="E") is None
-    assert card_from_reply(line(label="l", value="v" * 161), who="E") is None
+    assert card_from_reply(line(label="l", value="v" * 601), who="E") is None
     assert card_from_reply(line(label="l", value="a\nb"), who="E") is None
     assert card_from_reply(line(label="l", value=3), who="E") is None
     assert card_from_reply(json.dumps(["x"]), who="E") is None
@@ -90,12 +90,14 @@ def test_only_the_first_two_sensitive_lines_are_flagged():
 def test_worst_case_model_card_fits():
     # Every field at its bound in astral characters (two units each), two
     # warning marks: title 2 + 7 + 128 + 4 + 80 + 1 = 222, summary 2 + 240,
-    # line separators 2 + 4, marks 2 * 3, labels 5 * (32 + 2), values 5 * 160.
+    # line separators 2 + 4, marks 2 * 3, labels 5 * (32 + 2), values 5 * 600.
     who = "😀" * 64                                 # display names are capped at 64 code points
     reply = {"action": "😀" * 40, "summary": "😀" * 120,
-             "lines": [{"label": "😀" * 16, "value": "😀" * 80, "sensitive": True} for _ in range(5)]}
+             "lines": [{"label": "😀" * 16, "value": "😀" * 300, "sensitive": True} for _ in range(5)]}
     display, _ = render_card(card_from_reply(json.dumps(reply), who=who))
-    assert utf16_len(display) == 1446
+    assert utf16_len(display) == 3646
+    # Under Telegram's 4,096 with Casa's own note line and what admission prepends.
+    assert utf16_len(display) <= 3700
 
 
 def test_tool_fallback_respects_every_budget():
@@ -135,6 +137,57 @@ def test_tool_fallback_description_is_literal_and_within_budget():
 def test_tool_fallback_quotes_a_scalar_list():
     card = tool_fallback(who="Ellen", plugin="gmail", args={"to": ["a@b.c", "d@e.f"]})
     assert [(l.label, l.value) for l in card.lines] == [("To", '["a@b.c", "d@e.f"]')]
+
+
+def test_a_written_line_has_room_for_every_recipient_of_an_ordinary_send():
+    # #1800: five ordinary addresses on one line are over 160 units; that bound
+    # refused the card that named them all, and Casa's own card then cut the
+    # list after three.
+    to = ", ".join(f"{name}.studio-rossi@example.com" for name in
+                   ("anna.devries", "bram.jansen", "carla.rossi", "daan.smit", "eva.bakker"))
+    reply = json.dumps({"action": "email five people", "summary": "s",
+                        "lines": [{"label": "To", "value": to}]})
+    assert utf16_len(to) > 160
+    assert card_from_reply(reply, who="Ellen").lines[0].value == to
+
+
+GUESTS = [f"guest{i:02d}.studio-rossi@example.com" for i in range(1, 41)]
+
+
+def test_tool_fallback_shows_a_list_of_addresses_whole():
+    # #1800: thirteen addresses were cut to the first three and a character count.
+    card = tool_fallback(who="Ellen", plugin="google-calendar", tool="send_invitation",
+                         args={"guests": GUESTS[:13]})
+    assert card.lines[0].value == json.dumps(GUESTS[:13])
+
+
+def test_tool_fallback_never_cuts_an_item_and_says_how_many_it_does_not_show():
+    card = tool_fallback(who="Ellen", plugin="google-calendar", tool="send_invitation",
+                         args={"guests": GUESTS})
+    value = card.lines[0].value
+    shown, closing = value.rsplit("] and ", 1)
+    kept = json.loads(shown + "]")
+    assert kept == GUESTS[:len(kept)] and 13 < len(kept) < 40
+    assert closing == f"{40 - len(kept)} of 40 not shown"
+    assert utf16_len(value) <= 600
+    # one more item would not have fitted
+    assert utf16_len(json.dumps(GUESTS[:len(kept) + 1])) + utf16_len(
+        " and 40 of 40 not shown") > 600
+
+
+def test_tool_fallback_counts_the_items_of_a_list_whose_first_item_does_not_fit():
+    card = tool_fallback(who="E", plugin="p", args={"notes": ["n" * 700, "b", "c"]})
+    assert card.lines[0].value == '["' + "n" * 118 + "… (714 characters, 3 items)"
+
+
+def test_tool_fallback_escapes_each_item_of_a_long_list():
+    # The first item is the one shown: JSON escapes its line break, Casa its
+    # direction mark.
+    items = ["a\nb\u202ec" + "x" * 300, "y" * 300, "z" * 300]
+    value = tool_fallback(who="E", plugin="p", args={"k": items}).lines[0].value
+    assert value.startswith('["a\\nb\\u202ec')
+    assert "\n" not in value and "\u202e" not in value
+    assert value.endswith("] and 2 of 3 not shown")
 
 
 def test_fit_lines_keeps_a_text_within_the_limit_unchanged():
@@ -228,6 +281,16 @@ def test_the_prompt_keeps_bare_numbers_as_numbers():
     and "bottom-left" on another; the facts carried no frame for either."""
     import approval_card
     assert "never turn a bare number" in approval_card.SYSTEM_PROMPT
+
+
+def test_the_prompt_asks_for_every_recipient_by_name():
+    """#1800: "group them" let nine recipients become "9 people at
+    example.com", and a headline count left a hidden copy out."""
+    import approval_card
+    prompt = approval_card.SYSTEM_PROMPT
+    assert "Recipients are never reduced to a count" in prompt
+    assert "say plainly how many more are not shown" in prompt
+    assert "Every recipient, amount" not in prompt
 
 
 # ---- #1788: the fallback names the tool it approves --------------------------

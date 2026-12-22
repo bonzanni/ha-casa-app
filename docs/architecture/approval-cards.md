@@ -52,7 +52,8 @@ reply must carry the fields `{"action", "summary", "lines"}` as JSON — text ar
 a code fence or a leading sentence, is tolerated, since the reply is read from its first `{` to
 its last `}`, and other keys are ignored — within fixed bounds, counted in UTF-16
 units and checked, never clipped: an action of at most 80 units, a summary of at most 240,
-at most five `Label: value` lines (labels at most 32, values at most 160), each field one line
+at most five `Label: value` lines (labels at most 32, values at most 600, room for a line
+that names a dozen recipients), each field one line
 with no unsafe code point (`card_from_reply`). Only the first two lines marked sensitive carry
 the ⚠️ mark. An invalid reply is asked again only while six seconds of the budget remain. A
 validated reply is cached (64 entries, an hour) under the model, its effort, the kind and a
@@ -84,8 +85,10 @@ route, what it receives and that it grants no turn and no memory. An event: the 
 the event, its emitter and the delivery targets. The erase question: what is uninstalled,
 per offered choice what it does and the erasers it runs, each with its plugin's summary,
 and its notes. The
-system prompt tells the model to keep every recipient, amount, deletion, granted power and
-secret, and every installed name and version, on the card, to say only what the facts
+system prompt tells the model to keep every amount, deletion, granted power and
+secret, and every installed name and version, on the card, to name every recipient one by
+one (only a list of more than about twelve is not named in full: the card then names those
+most worth checking and says how many more it does not show), to say only what the facts
 support (a bare number is given as a number, never turned into a place or a judgement the
 facts do not state), to name the Casa powers an
 install or update grants, to mark at most two lines that a person must not miss (an
@@ -132,7 +135,11 @@ the value it spells; any other string is shown as it is. Serialized JSON keeps i
 escapes (a line break in a list item shows as `\n`); any unsafe code point that remains is
 escaped as `\uXXXX`, a run of backslashes that would run into such an escape is doubled (so
 a literal `\u000a` in a value never reads as an escaped line break), and a value over 160
-units is cut to its first 120 with its length named. At most twelve lines and 2,600 units,
+units is cut to its first 120 with its length named. A list of plain values is not cut that
+way: it is whole within 600 units, and a longer one shows its leading whole items, then how
+many of how many it does not show (`["a@example.com", "b@example.com"] and 25 of 40 not shown`);
+only when not even its first item fits is it cut as a long value is, with its item count
+named beside its length (INV-PLUG-066). At most twelve lines and 2,600 units,
 then `…and N more`. A call with no arguments and no description shows `{}`. All of this is
 display: the grant binds the canonical arguments whatever order or form the card shows
 (INV-PLUG-063). Any card, model-written or fallback, may end with one line Casa adds itself
@@ -210,10 +217,21 @@ and apart from the card.
 
 What it does not cover: names that collide once labelled (`to` and `To` both read `To`; a
 schema declaring both is the plugin's choice), nested order (nested keys stay sorted), a
-list or a value cut past 160 units (two that differ only past the cut read alike; its length
-is named), an empty string against a whitespace-only one, and what falls past twelve lines or
+value cut past 160 units (two that differ only past the cut read alike; its length is
+named), the items of a list past its 600 units (counted, not named), an empty string against a whitespace-only one, and what falls past twelve lines or
 2,600 units, which is counted, not named — declared order puts there what the plugin declared
 last.
+
+**INV-PLUG-066**: Casa's own card for a protected tool call never shows part of an item of a list of plain values: the list is whole, or its leading whole items followed by how many of how many are not shown.
+
+Enforced by `approval_card._fit_list`. Twelve ordinary email addresses fit whole; of forty,
+the card shows the first fifteen or so and says how many of the forty it leaves out.
+
+What it does not cover: which items are shown (the leading ones, whatever they are: an
+address unlike the rest may be among those only counted), a list whose first item alone is
+over the room (cut as a long value, its item count named), a list of objects (one line per
+leaf, as before), and the model-written card, which is asked to name every recipient but is
+not checked against the arguments.
 
 ## Failure behavior
 

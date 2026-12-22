@@ -1,0 +1,251 @@
+{
+  "plugin": "google-calendar",
+  "server": "google-calendar",
+  "source": {
+    "manifest_name": "google-calendar",
+    "version": "0.3.1",
+    "commit": "21c081ea8149",
+    "registered_in": "server/server.py, as the plugin's own tool listing gives it"
+  },
+  "tools": {
+    "send_invitation": {
+      "summary": "Send a calendar invitation to the guests listed: {title}",
+      "description": "Make an entry with guests; Google sends them its invitation unless quiet is set. Google adds a Google Meet link to it. action: write exactly \"Send invitation\". Protected: the user approves each call with a tap.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "Send invitation",
+            "description": "Write exactly the value named in this tool's description; it is what the approval card leads with.",
+            "title": "Action",
+            "type": "string"
+          },
+          "title": {
+            "description": "The title of the new entry.",
+            "title": "Title",
+            "type": "string"
+          },
+          "start": {
+            "description": "When it starts: a local date and time with no UTC offset unless the user named one (2026-12-21T10:00:00). For a whole day, also set with_allDay true and start on the first day.",
+            "title": "Start",
+            "type": "string"
+          },
+          "end": {
+            "description": "When it ends, written like the start. For a whole day, with with_allDay true: the day after the last day.",
+            "title": "End",
+            "type": "string"
+          },
+          "guests": {
+            "description": "The guests' addresses: for a new meeting those to invite, for an existing one the list exactly as you read it.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Guests",
+            "type": "array"
+          },
+          "calendarId": {
+            "default": "",
+            "description": "The calendar's ID; leave empty for your primary calendar.",
+            "title": "Calendarid",
+            "type": "string"
+          },
+          "description": {
+            "default": "",
+            "description": "Notes for the entry; may be empty.",
+            "title": "Description",
+            "type": "string"
+          },
+          "location": {
+            "default": "",
+            "description": "Where it takes place; may be empty.",
+            "title": "Location",
+            "type": "string"
+          },
+          "repeat": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional. Recurrence rules as `RRULE`, `RDATE`, or `EXDATE` strings (per RFC 5545).",
+            "title": "Repeat"
+          },
+          "quiet": {
+            "default": false,
+            "description": "True to send no mail about this; the people on the entry still see the change in their calendars.",
+            "title": "Quiet",
+            "type": "boolean"
+          },
+          "with_addGoogleMeetUrl": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional. Create and add a Google Meet URL. Default: `false`.",
+            "title": "With Addgooglemeeturl"
+          },
+          "with_allDay": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional. Whether the event spans the entire day. If true, start/end times are treated as midnight. Set this to true when the user asks for one or more whole days (for example, \"all day\" or \"block out the entire day on Monday\"), with `start` on the first day and `end` on the day after the last day. Do NOT limit a whole day to working hours. For `OUT_OF_OFFICE` and `FOCUS_TIME`, leave this unset and use midnight-to-midnight times.",
+            "title": "With Allday"
+          },
+          "with_attachments": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional. File attachments. Takes: a list of {\"fileUrl\": string (Required. URL link to the attachment.), \"title\": string (Optional. Attachment title.)}.",
+            "title": "With Attachments"
+          },
+          "with_availability": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional. Availability setting. Takes: \"AVAILABILITY_UNSPECIFIED\" | \"AVAILABILITY_BUSY\" | \"AVAILABILITY_FREE\".",
+            "title": "With Availability"
+          },
+          "with_colorId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional. The color of the event. For a list of color IDs, refer to the documentation of the Event resource.",
+            "title": "With Colorid"
+          },
+          "with_googleMeetUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional. Specific Google Meet URL or meeting ID. Overrides `with_addGoogleMeetUrl`.",
+            "title": "With Googlemeeturl"
+          },
+          "with_guestPermissions": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional. Guest permissions. Takes: {\"guestsCanInviteOthers\": boolean (Optional. Whether guests can invite others.), \"guestsCanModify\": boolean (Optional. Whether guests can modify the event.), \"guestsCanSeeGuests\": boolean (Optional. Whether guests can see other guests.)}.",
+            "title": "With Guestpermissions"
+          },
+          "with_overrideReminders": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional. Reminders override calendar defaults. Takes: a list of {\"method\": string (Required. Delivery method. Possible values are: * `email` - Reminders are sent via email. * `popup` - Reminders are sent via a UI popup.), \"minutes\": integer (Required. Minutes in advance that the reminder is triggered.)}.",
+            "title": "With Overridereminders"
+          },
+          "with_timeZone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional. The time zone the event should be created in, as an IANA Time Zone Database name (for example, `America/Los_Angeles`). Only use this parameter if the user explicitly states a time zone, but always set it when they do, even if that time zone looks like the user's own. Otherwise leave it unset: the server resolves the user's time zone automatically.",
+            "title": "With Timezone"
+          },
+          "with_useDefaultReminders": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional. Whether to use the default reminders for the event. If true, the event will use default reminders. Cannot be set to true if `with_overrideReminders` are specified. If set to false and `with_overrideReminders` is empty or unset, the event will have no reminders. Defaults to `false` if `with_overrideReminders` is set, otherwise defaults to `true`.",
+            "title": "With Usedefaultreminders"
+          },
+          "with_visibility": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional. Visibility of the event. Possible values are: - `default` - Uses the default visibility for events on the calendar. Default value. - `public` - The event is public and event details are visible to all readers of the calendar. - `private` - Only event attendees may view event details.",
+            "title": "With Visibility"
+          }
+        },
+        "required": [
+          "action",
+          "title",
+          "start",
+          "end",
+          "guests"
+        ],
+        "title": "send_invitationArguments"
+      }
+    }
+  }
+}

@@ -332,6 +332,19 @@ CARD_HOLD_S = 20.0
 # with neither a card nor an explanation.
 _CARD_NOT_SHOWN = "The approval request could not be shown — ask again."
 
+# #1802: what the agent a decision would have gone to reads when nobody
+# answered its card in time: a line of Casa's own in its conversation, bound to
+# the one call as the approval and the denial are. Whether and how to tell the
+# operator is the agent's; raising the same card again is not.
+_EXPIRED_LINE = (
+    "[authorization expired]: nobody answered the approval request in time, so "
+    "{role} calling {tool} with these arguments did not run:\n{args}\n"
+    "The person does not see what you write here. Unless the conversation "
+    "since shows they no longer want it, tell them in one short line with "
+    "send_message that it was not approved in time and did not run; you may "
+    "offer to ask again. Do not make the call again unless they ask for it."
+)
+
 
 def short_tool_name(tool_name: str) -> str:
     """The operator-facing short form of *tool_name*: the segment after the
@@ -1505,6 +1518,29 @@ class ChallengeCoordinator:
             self._spawn_continuation(self._after_slot(
                 chat_id, enforcement_role, lambda: _deliver(text, fail_text)))
 
+        async def _tell_expired() -> None:
+            """#1802: nobody answered in time. The agent the decision would
+            have gone to reads so in its own conversation, in a line of Casa's
+            (``_EXPIRED_LINE``), and tells the operator itself. One attempt,
+            not waited for beyond the bus taking the line; a line that is not
+            written is logged, and the card already says the request expired."""
+            if self._stopping:
+                return
+            try:
+                import agent as agent_mod
+                why = await agent_mod.write_line(
+                    target_role,
+                    _EXPIRED_LINE.format(role=enforcement_role, tool=tool_name,
+                                         args=canonical_json),
+                    what="approval expired")
+            except Exception:  # noqa: BLE001 — never raise into the broker's hook
+                logger.warning("approval expired: the line for %s raised",
+                               target_role, exc_info=True)
+                return
+            if why is not None:
+                logger.info("approval expired: %s was not told (%s)",
+                            target_role, why)
+
         async def _finish(outcome: dict) -> None:
             o = outcome.get("outcome") if isinstance(outcome, dict) else None
             if o != "answered":
@@ -1515,6 +1551,8 @@ class ChallengeCoordinator:
                         if isinstance(outcome, dict) else None),
                     literal=True,
                 )
+                if o == "no_answer":
+                    await _tell_expired()
                 return
             action = _action()
             idx = outcome.get("option_index")

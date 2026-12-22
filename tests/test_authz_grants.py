@@ -1601,6 +1601,101 @@ class TestAuthzFinishHook:
         assert sum("expired" in e[2].lower() for e in channel.edits) == 1
         assert channel.dispatches == []
 
+    @staticmethod
+    def _lines(monkeypatch, result=None, log=None):
+        """Every line of Casa's own asked to be written into a main; each is
+        also noted in *log*, the channel's own, as ``("write",)``."""
+        import agent as agent_mod
+        written: list = []
+
+        async def write_line(to_role, line, *, what, **marks):
+            written.append((to_role, line, marks))
+            if log is not None:
+                log.append(("write",))
+            if isinstance(result, Exception):
+                raise result
+            return result
+        monkeypatch.setattr(agent_mod, "write_line", write_line)
+        return written
+
+    async def test_an_expiry_is_told_to_the_agent_the_decision_was_for(
+        self, monkeypatch,
+    ):
+        """#1802: a card nobody answered only changed its own text; the agent
+        that asked still believed the request was open. It reads one line of
+        Casa's own, bound to the one call, after the card says Expired. The
+        line is nobody's tap: nothing is dispatched in the operator's name."""
+        log: list = []
+        written = self._lines(monkeypatch, log=log)
+        broker, coord, channel = _fresh_env(monkeypatch, log=log)
+        canonical = '{"backup_id":"A"}'
+        key, handle = _create(coord, channel, tool_name="restore_backup",
+                              canonical_json=canonical)
+        await handle.settled_post()
+        ch = coord._entries[key]
+        broker._on_timeout(("resident_ask", ch.scope, ch.rid))
+        await _settle()
+
+        [(to_role, line, marks)] = written
+        assert to_role == "finance-full" and marks == {}
+        assert line.startswith("[authorization expired]")
+        assert ("finance calling restore_backup with these arguments did not "
+                f"run:\n{canonical}\n") in line
+        assert "send_message" in line
+        assert "Do not make the call again unless they ask for it." in line
+        # the card says Expired before the agent reads that it did
+        assert [e[0] for e in log] == ["edit", "write"]
+        assert "expired" in channel.edits[-1][2].lower()
+        assert channel.dispatches == []
+
+    @pytest.mark.parametrize("ending", ["approve", "deny", "new_session"])
+    async def test_only_an_expiry_writes_the_expiry_line(
+        self, monkeypatch, ending,
+    ):
+        written = self._lines(monkeypatch)
+        broker, coord, channel = _fresh_env(monkeypatch)
+        key, handle = _create(coord, channel)
+        await handle.settled_post()
+        ch = coord._entries[key]
+        if ending == "new_session":
+            assert broker.cancel_scope(namespace="resident_ask", scope=ch.scope,
+                                       reason="new_session") == 1
+        else:
+            _tap(broker, ch, 0 if ending == "approve" else 1)
+        await _settle()
+
+        assert written == []
+
+    @pytest.mark.parametrize("result", ["unreachable", RuntimeError("bus down")])
+    async def test_an_expiry_line_that_is_not_written_leaves_the_card_expired(
+        self, monkeypatch, result, caplog,
+    ):
+        written = self._lines(monkeypatch, result)
+        broker, coord, channel = _fresh_env(monkeypatch)
+        key, handle = _create(coord, channel)
+        await handle.settled_post()
+        ch = coord._entries[key]
+        broker._on_timeout(("resident_ask", ch.scope, ch.rid))
+        await _settle()
+
+        assert len(written) == 1
+        assert sum("expired" in e[2].lower() for e in channel.edits) == 1
+        assert len(channel.edits) == 1 and channel.dispatches == []
+        # nothing of it reaches the broker that ran the hook
+        assert "finish hook raised" not in caplog.text
+
+    async def test_an_expiry_while_casa_stops_writes_no_line(self, monkeypatch):
+        written = self._lines(monkeypatch)
+        broker, coord, channel = _fresh_env(monkeypatch)
+        key, handle = _create(coord, channel)
+        await handle.settled_post()
+        ch = coord._entries[key]
+        coord._stopping = True
+        broker._on_timeout(("resident_ask", ch.scope, ch.rid))
+        await _settle()
+
+        assert written == []
+
     @pytest.mark.parametrize("scenario,expected_edits", [
         ("approve", 1), ("deny", 1), ("expire", 1), ("unminted", 1),
         ("approve_undelivered", 2), ("deny_undelivered", 2),

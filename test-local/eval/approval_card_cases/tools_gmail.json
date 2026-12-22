@@ -129,6 +129,125 @@
         "title": "erase_gmail_dataArguments",
         "type": "object"
       }
+    },
+    "send_message": {
+      "source": {
+        "version": "0.21.2",
+        "commit": "faf02efe5419",
+        "registered_in": "server/server.py, as the plugin's own tool listing gives it"
+      },
+      "summary": "Send an email: {subject}",
+      "description": "Send a new email now from the user's Gmail: recipients in to (at least one), cc and bcc (bcc is hidden from everyone else); the message in body (plain text, no Markdown) and/or htmlBody (rich HTML). To thread it under a conversation, give replyThreadId or replyToMessageId. attachment_paths: absolute paths of files to attach (from download_attachment or another plugin's handoff). request_id: one per email you mean to send; calling again with the same request_id and recipients and subject answers already_sent: true instead of sending it twice, while the sent log holds Google's confirmation of that send; if the answer carries a note that the sent log could not be written, do not send that email again. After a send came back sent_unconfirmed without a note, every send under its request_id is refused while its pending receipt is in the sent log. from_address: a SendAs alias from list_send_as; with it only plain body works (no htmlBody, includeSignature or threading). Drafts are sent by the user in Gmail, not here. Protected: requires the user's tap-approval.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "to": {
+            "description": "Required. The primary recipients of the email. Each string MUST be a valid plain email address (e.g., \"user@example.com\").",
+            "items": {
+              "type": "string"
+            },
+            "title": "To",
+            "type": "array"
+          },
+          "subject": {
+            "description": "Required. The subject line of the email.",
+            "title": "Subject",
+            "type": "string"
+          },
+          "body": {
+            "default": "",
+            "description": "Optional. The plain text body content of the email. Do NOT format this field with Markdown (such as headers `#`, bold `**`, bullet points `*`, or tables `|`). If formatted rich text is desired, use `htmlBody` instead. If `htmlBody` is also provided, this field is treated as the plain-text alternative.",
+            "title": "Body",
+            "type": "string"
+          },
+          "htmlBody": {
+            "default": "",
+            "description": "Optional. The HTML content of the email. If provided, this will be used as the rich-text version of the email. Use this field (with valid HTML tags such as `p`, `b`, `ul`, `li`, `h1`) whenever rich text formatting is needed.",
+            "title": "Htmlbody",
+            "type": "string"
+          },
+          "cc": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional. The carbon copy recipients of the email. Each string MUST be a valid plain email address (e.g., \"user@example.com\").",
+            "title": "Cc"
+          },
+          "bcc": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional. The blind carbon copy recipients of the email. Each string MUST be a valid plain email address (e.g., \"user@example.com\").",
+            "title": "Bcc"
+          },
+          "includeSignature": {
+            "default": false,
+            "description": "Optional. Whether to append the user's configured Gmail web signature to the email. Defaults to false.",
+            "title": "Includesignature",
+            "type": "boolean"
+          },
+          "replyThreadId": {
+            "default": "",
+            "description": "Optional. The unique identifier of the thread to send this message in. If provided, the sent message will be threaded under the specified thread. Compatible with all scopes including send-only (gmail.send).",
+            "title": "Replythreadid",
+            "type": "string"
+          },
+          "replyToMessageId": {
+            "default": "",
+            "description": "Optional. The unique identifier of the message to reply to. If provided, this message will be threaded in reply to the specified message. Note: Resolving a message by ID requires read permissions (e.g., 'gmail.modify' or 'gmail.compose'). If the caller only has send-only permissions ('gmail.send'), use `replyThreadId` instead.",
+            "title": "Replytomessageid",
+            "type": "string"
+          },
+          "attachment_paths": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Attachment Paths"
+          },
+          "request_id": {
+            "default": "",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "from_address": {
+            "default": "",
+            "title": "From Address",
+            "type": "string"
+          }
+        },
+        "required": [
+          "to",
+          "subject"
+        ],
+        "title": "send_messageArguments"
+      }
     }
   }
 }
