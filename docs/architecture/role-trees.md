@@ -122,10 +122,10 @@ with Casa's notes: `Your helper showed him a link: “…”.` (`role_tree.recor
 main's own conversation, on its bot and at its clearance, marked `synthetic: "tree_note"` and
 carrying none of the marks of a message a person wrote. Nothing the agent answers to it is
 drafted, posted or captured. The lines are: the wake line, the Stop note, the line asking
-it to carry on (`role_tree.CARRY_ON_LINE`), and the line a schedule addressed to the role
-writes at each fire (`role_tree.SCHEDULE_LINE` with the entry's name and prompt, marked
-`schedule` and `schedule_owner`; `agent.schedule_line`). A line for an agent that has no main
-now is dropped before the chat's notes are read. A schedule's line is the one line whose
+it to carry on (`role_tree.CARRY_ON_LINE`), the line for an unanswered approval card
+([`plugin-authorization.md`](plugin-authorization.md)), and the line a schedule addressed
+to the role writes at each fire (`role_tree.SCHEDULE_LINE`). A line for an agent with no
+main now is dropped before the chat's notes are read. A schedule's line is the one line whose
 turn is accounted for: where it does not run to its end in the main, Casa makes one attempt
 to tell the operator (INV-TRIG-023 in [`triggers.md`](triggers.md)).
 

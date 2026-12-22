@@ -882,12 +882,12 @@ _MAIN_ONLY_CALLS = {
                  ("agent.py", "Agent._build_specialist_session_options")},
     # Who a turn's main is: decided once per turn, where the turn is run; the
     # agent's own main, also for waking it, for asking it to carry on and for
-    # writing a schedule's line into it. A
+    # writing a line of Casa's own into it. A
     # main's client is built only by the pooled attempt of that turn.
     "_main_identity": {("agent.py", "Agent._process")},
     "_own_main": {("agent.py", "Agent._main_identity"), ("agent.py", "Agent.wake_main"),
                   ("agent.py", "Agent.ask_to_carry_on"), ("agent.py", "Agent.close_main"),
-                  ("agent.py", "schedule_line")},
+                  ("agent.py", "write_line")},
     "_main_client": {("agent.py", "Agent._process")},
     # What a main and its helper are told: a main's surface, and its helper's
     # definition, and nowhere else.

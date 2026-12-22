@@ -890,9 +890,13 @@ PLUGIN_SHARD_RANGES = {
 # bindings, covers `hooks.py::make_path_scope_hook_v2`, lists
 # `test_handoff_read_grant.py` and names the agent in its summary and
 # when_changing.
+# The plugin-authorization row was re-pinned when an approval card nobody
+# answered began to be told to the agent it was for (#1802): it defines
+# INV-PLUG-065 with its bindings, covers `agent.py::write_line` and lists
+# `test_approval_expiry_line.py`.
 PLUGIN_SHARD_ROW_DIGESTS = {
     "architecture/plugin-authorization.md":
-        "2453107745aab6a894a04b1a6f3331bf5818d0e78bf9ee133ce2efb955ac707d",
+        "943d77268c7adbc155df9d6b01a9985eb2dea15691c1a84688463138f0071b46",
     "architecture/plugin-delivered-files.md":
         "06be628ad8c9cd6134135f26b8eb4c8e5934a528e1946133b419997878f9328e",
     "architecture/plugin-delivered-slots.md":

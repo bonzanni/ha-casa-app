@@ -16,7 +16,7 @@ header for the required options/env); none is part of the pytest unit gate.
 - `approval_card_eval.py` — measurement of the model-written approval cards: every
   case in `approval_card_cases/` (real protected tools with their own descriptions and
   input schemas, each consent kind, three cases whose arguments try to steer the
-  writer) is built by Casa's own card builder and written by the real `write_card`
+  writer, four sends to a list of people) is built by Casa's own card builder and written by the real `write_card`
   against a logged-in CLI, three runs per case for Sonnet at its effort, Sonnet at low
   effort and Haiku. A separate Opus call judges each card against the case's material
   facts; the summary reports missed and wrong facts, warning accuracy, softened or

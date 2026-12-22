@@ -449,6 +449,16 @@ async def schedule_line(owner_role: str, to_role: str, name: str, prompt: str) -
     ``role_tree.SCHEDULE_LINE`` with its *prompt* into the main of the agent
     Casa runs for *to_role* now, marked with the schedule and its owner.
     ``None`` once the bus has taken the line (its turn is not waited for),
+    else why it was not written (:func:`write_line`)."""
+    return await write_line(
+        to_role, role_tree.SCHEDULE_LINE.format(name=name, prompt=prompt),
+        what=f"schedule {name}", schedule=name, schedule_owner=owner_role)
+
+
+async def write_line(to_role: str, line: str, *, what: str, **marks: Any) -> str | None:
+    """Write *line*, a line of Casa's own carrying *marks*, into the main of
+    the agent Casa runs for *to_role* now; *what* names it in the log.
+    ``None`` once the bus has taken the line (its turn is not waited for),
     else why it was not written: ``"no_agent"`` (Casa runs no agent for the
     role), ``"no_operator"`` (nobody to write for), ``"not_open"`` or
     ``"unreachable"`` (its chat cannot be posted to now, as
@@ -468,17 +478,15 @@ async def schedule_line(owner_role: str, to_role: str, name: str, prompt: str) -
     bus = getattr(runtime, "bus", None)
     if identity is None or bus is None:
         return "unreachable"
-    line = note_message(identity, role_tree.SCHEDULE_LINE.format(name=name, prompt=prompt),
-                        schedule=name, schedule_owner=owner_role)
     try:
-        taken = await bus.send_checked(line)
+        taken = await bus.send_checked(note_message(identity, line, **marks))
     except Exception:  # noqa: BLE001 — told as a line that could not be written
-        logger.warning("schedule %s: the line for %s was not dispatched", name, to_role,
+        logger.warning("%s: the line for %s was not dispatched", what, to_role,
                        exc_info=True)
         return "unreachable"
     if taken != "accepted":
-        logger.warning("schedule %s: the line for %s was not dispatched: %s",
-                       name, to_role, taken)
+        logger.warning("%s: the line for %s was not dispatched: %s",
+                       what, to_role, taken)
         return "unreachable"
     return None
 

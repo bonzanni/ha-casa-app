@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.398.5] - 2026-12-22
+
+### Fixed
+
+- When nobody answers an approval card in time, the agent that asked is now told, so it can say that the request was not approved and did not run, and offer to ask again. Before, only the card changed to "Expired": no new message arrived, and the agent went on believing the request was still open (#1802).
+- An approval card for an email or an invitation now names every recipient. An email to five people used to show three of them and a character count, and a longer list could be shown as a number only ("9 people at example.com"). A list too long to name in full, such as forty guests, shows the addresses that stand out and says how many more are not shown. The card Casa writes itself when the usual one cannot be written no longer cuts a list in the middle of an address: it shows whole entries and says how many it leaves out (#1800).
+
 ## [0.398.4] - 2026-12-22
 
 ### Fixed
