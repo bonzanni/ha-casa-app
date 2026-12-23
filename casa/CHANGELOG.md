@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.400.1] - 2026-12-23
+
+### Fixed
+
+- After a restart, an agent is asked not to begin again by itself something that had already failed or ended before the restart, but to tell you it has become possible and ask first. The request Casa makes of each agent after a start, to carry on with what the restart cut off, had let an agent retry a build that had failed minutes earlier, and what it wrote about the retry never reached the chat. The request now also tells the agent that you do not see what it writes in that turn, and to send you what you need to know as a message (#1827).
+
 ## [0.400.0] - 2026-12-23
 
 ### Changed
