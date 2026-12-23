@@ -702,3 +702,19 @@ async def test_a_reload_cancelled_after_the_swap_still_closes_the_old_agent(
     await asyncio.wait_for(closed.wait(), WAIT)
     if path == "agent scope":
         assert tools_mod._agent_role_map["finance"] is new_cfg
+
+
+def test_the_line_keeps_an_agent_to_what_the_interruption_cut_off():
+    """#1827: asked to carry on after a start, an agent began again a build
+    that had failed before the stop, and what it wrote about it was not seen.
+    The line says what is the agent's to pick up, and how the person hears."""
+    # what ended or failed before the interruption is asked about, not begun again
+    assert ("Do not start again something that had already ended or failed before the "
+            "interruption") in CARRY_ON_LINE
+    assert "tell the person and ask" in CARRY_ON_LINE
+    # nothing the agent answers to a line of Casa's is posted
+    assert "The person does not see what you write here" in CARRY_ON_LINE
+    assert "send_message" in CARRY_ON_LINE
+    # and it still opens and ends as it did
+    assert CARRY_ON_LINE.startswith(CARRY_ON_OPENING)
+    assert CARRY_ON_LINE.endswith("If there is nothing, do nothing and say nothing.")

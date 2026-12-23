@@ -632,8 +632,10 @@ back.
 **After a restart.** Casa keeps no list of helpers, and a restart ends them.
 Once Casa is up, each agent with a conversation to return to is asked once,
 without anything being posted, to see what did not finish and carry on with
-what is still wanted. The same happens when an agent's process is lost while
-it had work running.
+it if it is still wanted. It is asked not to begin again something that had
+already ended or failed before the restart: if that has become possible
+since, to tell you and ask first. The same happens when an agent's process is
+lost while it had work running.
 
 All of this applies only to your own conversation with an agent, as the
 configured operator (`telegram_chat_id`): its private chat, and your own
