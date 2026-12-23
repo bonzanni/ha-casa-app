@@ -3942,6 +3942,10 @@ async def _shutdown_cleanup(
     # Channel teardown (Telegram bot, voice, etc.) — resolve in-flight broker
     # work first, then stop the channels.
     await _drain_broker_before_channel_shutdown(channel_manager)
+    # A card's lookup may still be shutting its plugin server down. The cards
+    # themselves were drained just above, so no lookup starts after this.
+    import card_lookup
+    await card_lookup.drain()
 
     # HTTP ingress teardown: close BOTH AppRunners (public 8099 + the internal
     # unix socket). runner.cleanup() drains in-flight requests then closes the

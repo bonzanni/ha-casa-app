@@ -1303,8 +1303,18 @@ class ChallengeCoordinator:
 
         #1791: when the arguments cannot be checked against the tool's listed
         schema, the card carries Casa's own line saying so (``note``). The
-        hook has already refused any undeclared name it could see."""
+        hook has already refused any undeclared name it could see.
+
+        A plugin that declares a describe tool is asked, while the card is
+        written, what this call acts on (``card_lookup``); its answer leads
+        the card. It is asked with the tool's declared name and the canonical
+        arguments, so only when that name is the one that runs (*exact*): a
+        call named by its runtime id gets no lookup, since the plugin would
+        be describing a tool that may not be the one called. The request is
+        built once per registered challenge, so a repeated call that joins a
+        standing card starts no second lookup."""
         import approval_card
+        import card_lookup
         import tool_descriptions
 
         who = _resolve_display_name(display_name, enforcement_role)
@@ -1345,6 +1355,8 @@ class ChallengeCoordinator:
                 order=_schema_order(described.get("inputSchema"))),
             note=("" if _undeclared_args(args, described.get("inputSchema")) == []
                   else UNCHECKED_NOTE),
+            lookup=(card_lookup.for_call(key.artifact_id, short, args)
+                    if exact else None),
         )
 
     # -- owned setup driver -------------------------------------------------
