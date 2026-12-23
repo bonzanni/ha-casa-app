@@ -1,6 +1,7 @@
 """Plugin declarations and direct calls for record names on approval cards."""
 from __future__ import annotations
 
+import asyncio
 import inspect
 import json
 import sys
@@ -88,6 +89,28 @@ async def test_describe_server_records_the_call_and_returns_its_answer(tmp_path)
     assert await pc.call_plugin_tool(pc.sweep_server(rp), "describe_call", args) == answer
     assert _calls(rp) == [{"tool": "describe_call", "args": args}]
     assert _pid(rp) > 0
+
+
+async def test_an_error_answer_is_refused_when_asked(tmp_path):
+    rp = _plugin(tmp_path / "p", answer='{"lines": [{"label": "A", "value": "b"}]}', is_error=True)
+    with pytest.raises(pc.PluginToolError):                       # the plain type, not a group
+        await pc.call_plugin_tool(pc.sweep_server(rp), "describe_call", {}, reject_error=True)
+
+
+async def test_a_waiting_caller_learns_of_an_error_answer_at_once(tmp_path):
+    rp = _plugin(tmp_path / "p", is_error=True, exit_delay=1.5)
+    handed = asyncio.get_running_loop().create_future()
+    task = asyncio.ensure_future(pc.call_plugin_tool(pc.sweep_server(rp), "describe_call", {},
+                                                     handed=handed, reject_error=True))
+    await asyncio.wait({handed}, timeout=1.0)
+    assert handed.done() and isinstance(handed.exception(), pc.PluginToolError) and not task.done()
+    with pytest.raises(pc.PluginToolError):
+        await task
+
+
+async def test_an_error_answer_is_text_by_default(tmp_path):
+    rp = _plugin(tmp_path / "p", answer="oops", is_error=True)
+    assert await pc.call_plugin_tool(pc.sweep_server(rp), "describe_call", {}) == "oops"
 
 
 def _manifest(tools=None, **casa):
