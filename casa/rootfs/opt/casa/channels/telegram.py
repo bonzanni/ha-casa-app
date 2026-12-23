@@ -728,8 +728,9 @@ def _inbound_reply(receipt, cls: _InboundClass) -> str:
     if o is O.FULL:
         days = agent_inbox.RETENTION_S // 86400
         mb = agent_inbox.MAX_BYTES // (1024 * 1024)
+        size = f"{mb // 1024} GB" if mb % 1024 == 0 else f"{mb} MB"
         return (f"I've no room for another file — I keep up to "
-                f"{agent_inbox.MAX_FILES} files and {mb} MB in all. The oldest go "
+                f"{agent_inbox.MAX_FILES} files and {size} in all. The oldest go "
                 f"after {days} days; try again then, or ask me about one I have.")
     if o is O.DOWNLOAD_FAILED:
         return "Telegram wouldn't give me that file — try sending it again."

@@ -75,11 +75,14 @@ read. The guarantee is therefore placed on what `ready/` may contain (INV-INBOX-
 than on the prefix check — and the agent, which has no shell and no writable path there,
 cannot plant anything in it.
 
-**Full means refuse, never evict.** A role holds at most 50 files or 200 MB. A full folder is
-refused before any download, as an early check that decides nothing; the quota scan that
-decides and the rename happen inside one per-role lock, so two concurrent uploads cannot both pass a
+**A full folder drops only what was already handed on.** A role holds at most 200 files or
+1 GB. `share_inbound_file` marks the file it copied (`Inbox.mark_handed_on`, kept in the file's
+meta). When an upload does not fit, marked files are counted out oldest first until it does
+and then removed with their metas (`Inbox._make_room`); when they cannot make the room the
+upload is refused and nothing is removed. The early look before a download removes nothing;
+the scan that decides, the dropping and the rename happen inside one per-role lock, so two concurrent uploads cannot both pass a
 check each ran alone; the file flush happens before the lock is taken and the directory flush
-after it is released, so a slow disk never stalls another arrival. An acknowledged file is
+after it is released, so a slow disk never stalls another arrival. Every other acknowledged file is
 deleted only by age: an hourly sweep removes files seven days after publication, dated from
 the Casa-generated name rather than from `mtime`, so nothing can re-date one.
 
@@ -195,11 +198,11 @@ session sees its content without reading the file again.
 Traversal sequences, separators, NUL and control characters, confusables and overlong names
 are therefore structurally absent from every path, whatever the upload's filename was.
 
-**INV-INBOX-004**: A full inbox refuses the next upload and evicts nothing; the quota check and the publication are one critical section, and an acknowledged file is deleted only by age, seven days after its publication.
+**INV-INBOX-004**: A full inbox drops only files already handed to a plugin, oldest first until the upload fits, and refuses the upload, removing nothing, when they cannot make the room; the quota check, the dropping and the publication are one critical section, and every other acknowledged file is deleted only by age, seven days after its publication.
 
 The one other deletion is the best-effort retraction after a failed directory flush
 (INV-INBOX-005), which only ever touches a file that was never acknowledged. A read racing
-the seven-day boundary fails, and the agent can say so.
+the seven-day boundary, or a drop for room, fails, and the agent can say so.
 
 **INV-INBOX-005**: An upload is acknowledged only after its file and the `ready/` directory were both flushed; a failed file flush publishes nothing, and a failed directory flush yields an uncertain outcome whose reply claims neither that the file was kept nor that it was not.
 
@@ -252,8 +255,9 @@ own refusal.
 uncertainty reply is sent (INV-INBOX-005, INV-FILE-006). Sending the file again is always safe: a re-send is a new file under a new
 name.
 
-**The folder is full.** The refusal says the oldest files go after seven days and offers to
-talk about one already held (INV-INBOX-004).
+**The folder is full.** Files already handed to a plugin make way for the new one; when
+they cannot, the refusal says the oldest files go after seven days and offers to talk about
+one already held (INV-INBOX-004).
 
 **The sweep finds something Casa did not write.** It removes it and logs at WARN; one
 failing inbox never stops the sweep of another.
@@ -272,7 +276,7 @@ standing read grant — decide it as a grant, not as plumbing.
 
 **Passing a file on.** `share_inbound_file` copies a listed file into the plugin handoff
 folder, where for seven days any in-Casa plugin can read it and any agent that holds the
-returned path can `Read` it (INV-HANDOFF-005); the inbox copy and its grant are unchanged. Its contract is in [`plugin-handoff.md`](plugin-handoff.md).
+returned path can `Read` it (INV-HANDOFF-005); the inbox copy stays, marked as handed on, and its grant is unchanged. Its contract is in [`plugin-handoff.md`](plugin-handoff.md).
 
 **Changing the retention or the caps** changes what the acknowledgement and the full-folder
 refusal promise. The reply texts and the tool's description read the constants; the user-facing

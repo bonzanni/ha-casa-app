@@ -291,7 +291,7 @@ def test_every_outcome_has_its_own_honest_line():
     assert f"{days} days" in lines[ai.Outcome.FULL]
     # Full is capacity, not a count: it can be reached by bytes alone.
     assert f"{ai.MAX_FILES} files" in lines[ai.Outcome.FULL]
-    assert f"{ai.MAX_BYTES // (1024 * 1024)} MB" in lines[ai.Outcome.FULL]
+    assert "200 files and 1 GB in all" in lines[ai.Outcome.FULL]
 
 
 def test_a_stored_office_file_is_not_promised_a_read():

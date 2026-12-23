@@ -750,8 +750,10 @@ file to arrive and then acts on all of them in one reply.
 together — an album, or several files within a few seconds — share one such message. If
 Telegram does not take the 👍, Casa says what it saved in words, as before ("Got 3 files: …").
 
-Files can be up to 8 MB, and she holds up to 50 files and 200 MB in all. When that is
-full a new file is refused rather than an old one dropped — the oldest go after seven days.
+Files can be up to 8 MB, and she holds up to 200 files and 1 GB in all. When that is
+full, files she has already passed to a plugin (filed in an archive, attached to an email)
+make way for the new one; if that is not enough the new file is refused — the oldest go
+after seven days.
 Anything else you send, such as a sticker, a voice message, a `.zip` or a `.doc`, gets
 a short reply saying what she can take. Files work only in the direct chat, and only
 the assistant can read them — except a file you send to a
