@@ -27,7 +27,7 @@ import logging
 import re
 import time
 from collections import OrderedDict
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 
 from telegram import MessageEntity
@@ -77,6 +77,12 @@ _CLOSING_LINE_RESERVE = 24
 
 _SENSITIVE_MARK = "⚠️ "
 
+# Lines Casa looked up are added only while the card stays within these sizes
+# (see ``fit_lead``): the first is the ceiling a challenge is measured against
+# when it is written, the second is Telegram's limit on a message's text.
+LEAD_CARD_MAX = 3900
+TELEGRAM_TEXT_MAX = 4096
+
 logger = logging.getLogger(__name__)
 
 
@@ -92,6 +98,11 @@ class Card:
     title: str
     summary: str = ""
     lines: tuple[CardLine, ...] = ()
+    # Lines Casa looked up itself (what a plugin says a call acts on), shown
+    # before ``lines`` in the same form. They are no part of the card the model
+    # or a fallback wrote: ``fit_lead`` drops them, the last first, when the
+    # card would otherwise be too large, and the rest of the card is unchanged.
+    lead: tuple[CardLine, ...] = ()
     # Appended to the title verbatim (it carries its own leading newline);
     # used only by the text fallback.
     body: str = ""
@@ -126,7 +137,7 @@ def render_card(card: Card) -> tuple[str, list[MessageEntity]]:
     summary = _clean(card.summary)
     if summary:
         add("\n\n" + summary)
-    for i, line in enumerate(card.lines):
+    for i, line in enumerate(card.lead + card.lines):
         add("\n\n" if i == 0 else "\n")
         label = _clean(line.label)
         value = _clean(line.value)
@@ -139,6 +150,17 @@ def render_card(card: Card) -> tuple[str, list[MessageEntity]]:
             add(value)
     add(_clean(card.body))
     return "".join(parts), entities
+
+
+def fit_lead(card: Card, *, limit: int, prefix_units: int = 0) -> Card:
+    """*card* with only the lead lines that fit: its rendered text, plus
+    *prefix_units* put in front of it, is at most *limit* UTF-16 units, or no
+    lead line is left. Lead lines go whole and the last goes first; nothing
+    else of the card is touched, so a card too large without them comes back
+    without them and no smaller. A card that fits is returned as it is."""
+    while card.lead and prefix_units + utf16_len(render_card(card)[0]) > limit:
+        card = replace(card, lead=card.lead[:-1])
+    return card
 
 
 def shift_entities(entities: list, prefix: str) -> list:
@@ -476,6 +498,11 @@ class CardRequest:
     # A line Casa adds below whatever card is returned, model-written or
     # fallback, marked and unlabelled; "" for none. Never shown to the model.
     note: str = ""
+    # Asked once while the card is written: the lines to show first on whichever
+    # card is returned (``Card.lead``), or none. It bounds its own time and
+    # raises nothing worth telling. Never shown to the model: it is no part of
+    # ``facts``, of the prompt or of the cache key.
+    lookup: "Callable[[], Awaitable[tuple[CardLine, ...]]] | None" = None
 
 
 def _cut_text(text: str, cap: int) -> str:
@@ -689,6 +716,30 @@ async def _write(req: CardRequest) -> Card:
     return req.fallback
 
 
+def _consume(task: asyncio.Task) -> None:
+    if not task.cancelled():
+        task.exception()
+
+
+async def _lead(looking: "asyncio.Task | None") -> tuple[CardLine, ...]:
+    """The lines *looking* found, waited for as long as it runs; none when it
+    failed, was cancelled or found none."""
+    if looking is None:
+        return ()
+    await asyncio.wait({looking})
+    if looking.cancelled():
+        return ()
+    exc = looking.exception()
+    if exc is not None:
+        logger.warning("approval card lookup failed (%s: %s); the card goes without its lines",
+                       type(exc).__name__, exc)
+        return ()
+    try:
+        return tuple(line for line in looking.result() if isinstance(line, CardLine))
+    except TypeError:
+        return ()
+
+
 async def write_card(req: CardRequest) -> Card:
     """The card the model writes for *req*, or ``req.fallback``. Never raises:
     a timeout, a backend error, a refusal and two invalid replies all end in
@@ -696,13 +747,35 @@ async def write_card(req: CardRequest) -> Card:
     cancelled and the SDK shuts its process down before the fallback is returned:
     usually about five seconds, up to about ten when the process has to be killed.
     The fallback therefore arrives after about 15-20 s, at most about 25 s.
-    ``req.note``, when set, is the last line of whichever card is returned."""
+    ``req.note``, when set, is the last line of whichever card is returned.
+
+    ``req.lookup``, when set, is started before the model is asked and runs
+    beside it; the card is returned when both are done. Its lines become the
+    card's ``lead``, on a model-written card and on a fallback alike, and are
+    kept only while the whole card, note included, stays within
+    ``LEAD_CARD_MAX``. A lookup that fails or finds nothing leaves exactly the
+    card that would have been returned without it."""
+    looking: "asyncio.Task | None" = None
     try:
-        card = await _write(req)
-    except Exception as exc:  # noqa: BLE001 -- an approval must never fail for want of a nicer card
-        logger.warning("approval card could not be written (%s: %s); using the fallback",
-                       type(exc).__name__, exc)
-        card = req.fallback
+        if req.lookup is not None:
+            try:
+                looking = asyncio.ensure_future(req.lookup())
+                looking.add_done_callback(_consume)
+            except Exception as exc:  # noqa: BLE001 -- a lookup that cannot start costs no card
+                logger.warning("approval card lookup could not start (%s: %s)",
+                               type(exc).__name__, exc)
+        try:
+            card = await _write(req)
+        except Exception as exc:  # noqa: BLE001 -- an approval must never fail for want of a nicer card
+            logger.warning("approval card could not be written (%s: %s); using the fallback",
+                           type(exc).__name__, exc)
+            card = req.fallback
+        lead = await _lead(looking)
+    finally:
+        if looking is not None and not looking.done():
+            looking.cancel()
     if req.note:
         card = replace(card, lines=card.lines + (CardLine("", req.note, sensitive=True),))
+    if lead:
+        card = fit_lead(replace(card, lead=lead), limit=LEAD_CARD_MAX)
     return card
