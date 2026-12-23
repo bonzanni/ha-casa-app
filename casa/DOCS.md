@@ -1265,6 +1265,41 @@ is about names: the card shows the values as the agent sent them. Keep the
 plugin to one stdio server, so Casa can list its tools; otherwise its cards
 say the details were not checked.
 
+A plugin can also tell Casa what a protected call acts on, for a call whose
+arguments name a record by an id a person cannot read. Declare one tool in
+`casa.describeTool`. It must be listed in the plugin's result contract as a
+`safe` tool that consumes nothing and calls nothing, and it cannot be one of
+the plugin's protected, setup or erase tools:
+
+```json
+"casa": {
+  "protectedTools": ["forget_account"],
+  "describeTool": "describe_call"
+}
+```
+
+While the card is written, Casa calls that tool once, with
+`{"tool": "forget_account", "arguments": {...}}` (the protected tool's name as
+the manifest spells it, and the call's arguments), and reads a JSON text of
+this shape from its answer:
+
+```json
+{"lines": [{"label": "Account", "value": "Savings, ING"}]}
+```
+
+Up to three lines are shown first on the card, under its summary, as
+"Account: Savings, ING". A label has at most 32 characters and a value at most
+120; a line outside those limits is left out. When the answer takes longer
+than four seconds, is flagged as an error or is not of this shape, the card is
+posted as it would have been without the declaration; the same holds for a
+declaration that does not meet the rules above, and the plugin still installs.
+Casa asks only a plugin with exactly one server, and only about a protected
+tool whose declared name is the name it runs under (a name with a dot is not).
+Answer from what the plugin already holds, and change nothing in that tool.
+The lines say what the record was when the card was written: the approval
+covers the call's arguments, as before. Lines are left out, the last first,
+when the card would otherwise not fit in one message.
+
 ### The result contract: capabilities never pass through the chat
 
 A plugin tool can return a live capability — a sign-in link, a one-time

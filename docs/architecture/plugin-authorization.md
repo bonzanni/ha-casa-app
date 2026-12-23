@@ -101,7 +101,10 @@ plugin's own description of it and one labelled line per argument (INV-PLUG-063)
 tool's input schema is listed, a name it does not declare at a level Casa checks never reaches
 a card, since the hook refuses such a call first; when the call could not be checked — no
 listed schema, even for a call without arguments, or a part of it Casa does not check — the
-card says so in a line of Casa's own (INV-PLUG-064). The canonical
+card says so in a line of Casa's own (INV-PLUG-064). A plugin that declares
+`casa.describeTool` is asked what the call acts on, and its answer leads the card
+([`approval-card-lookup.md`](approval-card-lookup.md)); the grant binds the arguments, never
+that answer. The canonical
 arguments are not on the card, nor is the full tool id, except in place of a declared name that
 does not map one to one to the call (INV-PLUG-063); the grant binds exactly them all the same,
 and registration measures the challenge text Casa renders from them

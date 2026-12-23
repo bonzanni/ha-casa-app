@@ -52,7 +52,7 @@
     - tests/test_telegram_approval_card_io.py
     - tests/test_consent_cards.py
     - tests/test_tool_descriptions.py
-  related: [architecture/plugin-authorization.md, architecture/configurator-approvals.md, architecture/specialist-lifecycle.md, architecture/telegram-rendering.md, architecture/output-boundary.md, architecture/plugin-continuations.md]
+  related: [architecture/approval-card-lookup.md, architecture/plugin-authorization.md, architecture/configurator-approvals.md, architecture/specialist-lifecycle.md, architecture/telegram-rendering.md, architecture/output-boundary.md, architecture/plugin-continuations.md]
   defines_invariants: [INV-PLUG-059, INV-PLUG-060, INV-PLUG-063, INV-PLUG-066]
   invariant_tests:
     INV-PLUG-059: [tests/test_approval_card.py::test_field_content_never_shapes_an_entity, tests/test_telegram_approval_card_io.py::test_explicit_entities_are_sent_as_given_and_render_is_not_called, tests/test_approval_card_posting.py::test_entity_offsets_survive_an_admission_prefix]
