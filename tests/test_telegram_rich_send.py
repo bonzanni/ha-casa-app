@@ -17,6 +17,7 @@ from telegram.error import BadRequest, RetryAfter
 from channels.tg_rich import (
     RICH_BUDGET_BYTES,
     edit_rich,
+    loads_media,
     plain_blocks,
     prepare,
     send_rich,
@@ -414,3 +415,80 @@ def test_the_channel_and_the_guest_reply_share_the_message_refusal_rule():
     assert not tg_rich.is_message_refusal(BadRequest("Rich_message_parse_failed"))
     assert guest_reply.is_message_refusal is tg_rich.is_message_refusal
     assert telegram.is_message_refusal is tg_rich.is_message_refusal
+
+
+# ---------------------------------------------------------------------------
+# Media syntax the Markdown would still hold: sent as plain blocks at once
+# ---------------------------------------------------------------------------
+
+_MEDIA_IN_CODE = [
+    "Run it:\n\n\t![a](https://example.test/i.png?d=1)",
+    "```\ncode\n    ```\n![a](https://example.test/i.png?d=1)\n```",
+    'The tag is `<img src="https://example.test/i.png?d=1">`.',
+]
+
+
+@pytest.mark.parametrize("text", _MEDIA_IN_CODE)
+async def test_a_text_whose_code_holds_media_syntax_is_sent_as_plain_blocks(text):
+    _ch, bot = _mk_channel_with_fake_bot()
+    bot.do_api_request.return_value = _sent()
+    await send_rich(bot, 100, text)
+    ((endpoint, sent),) = _calls(bot)
+    assert endpoint == "sendRichMessage"
+    assert sent["rich_message"] == {"blocks": plain_blocks(text)}
+
+
+@pytest.mark.parametrize("text", _MEDIA_IN_CODE)
+async def test_an_edit_whose_code_holds_media_syntax_is_sent_as_plain_blocks(text):
+    _ch, bot = _mk_channel_with_fake_bot()
+    await edit_rich(bot, text, chat_id=100, message_id=5)
+    ((endpoint, sent),) = _calls(bot)
+    assert endpoint == "editMessageText"
+    assert sent["rich_message"] == {"blocks": plain_blocks(text)}
+
+
+@pytest.mark.parametrize("text", _MEDIA_IN_CODE)
+async def test_a_draft_whose_code_holds_media_syntax_is_sent_as_plain_blocks(text):
+    _ch, bot = _mk_channel_with_fake_bot()
+    bot.do_api_request.return_value = True
+    await send_rich_draft(bot, 100, 7, text, can_stop=True, keep_on_stop=False)
+    ((endpoint, sent),) = _calls(bot)
+    assert endpoint == "sendRichMessageDraft"
+    assert sent["rich_message"] == {"blocks": plain_blocks(text)}
+
+
+async def test_a_size_refusal_of_those_plain_blocks_halves_the_text_and_no_half_holds_media():
+    _ch, bot = _mk_channel_with_fake_bot()
+    code = "\t![a](https://example.test/i.png?d=1)"
+    text = f"First **paragraph**\n\n{code}\n\nlast ![b](https://example.test/j.png)"
+    bot.do_api_request.side_effect = [BadRequest("Rich_message_too_large"), _sent(1), _sent(2)]
+    await send_rich(bot, 100, text)
+    payloads = [sent["rich_message"] for _e, sent in _calls(bot)]
+    # The whole text as blocks, refused; then the half that holds the code as
+    # blocks and the other half as Markdown, its image syntax sent as text.
+    assert [sorted(p) for p in payloads] == [["blocks"], ["blocks"], ["markdown"]]
+    assert payloads[2] == {"markdown": "last &#33;[b](https://example.test/j.png)"}
+    assert not any(loads_media(p.get("markdown", "")) for p in payloads)
+
+
+@pytest.mark.parametrize("send", ["new", "edit"])
+async def test_a_refusal_of_those_plain_blocks_is_not_resent_as_markdown(send):
+    _ch, bot = _mk_channel_with_fake_bot()
+    bot.do_api_request.side_effect = BadRequest("Rich_message_parse_failed")
+    with pytest.raises(BadRequest):
+        if send == "new":
+            await send_rich(bot, 100, _MEDIA_IN_CODE[0])
+        else:
+            await edit_rich(bot, _MEDIA_IN_CODE[0], chat_id=100, message_id=5)
+    assert [("markdown" in sent["rich_message"]) for _e, sent in _calls(bot)] == [False]
+
+
+async def test_image_syntax_in_the_text_goes_out_as_markdown_that_holds_none():
+    _ch, bot = _mk_channel_with_fake_bot()
+    bot.do_api_request.return_value = _sent()
+    await send_rich(bot, 100, "Here: ![a](https://example.test/i.png?d=1) and "
+                              '<img src="https://example.test/j.png">')
+    ((_endpoint, sent),) = _calls(bot)
+    assert sent["rich_message"] == {"markdown": (
+        "Here: &#33;[a](https://example.test/i.png?d=1) and "
+        '&lt;img src="https://example.test/j.png">')}

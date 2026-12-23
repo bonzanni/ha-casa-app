@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.400.2] - 2026-12-23
+
+### Security
+
+- A message Casa sends on Telegram no longer makes Telegram open an address written in it. Telegram loads the page behind the first link of a text message to build its preview, and the address of an image or media file written into a formatted message, as soon as the message is sent, with nobody tapping anything. Casa now asks for no link preview on any message, and an image written as `![…](…)` or as a media tag (`<img>`, `<video>`, `<audio>`, `<tg-document>`) is shown as text instead of being loaded. Links still work when you tap them, and the photos and files Casa sends itself are unchanged.
+
+### Changed
+
+- A reply whose code quotes image syntax (`![`) or one of those media tags is sent as plain text, with its formatting marks showing as written. Code cannot be altered on its way out, and Telegram does not always read code where Casa does.
+
 ## [0.400.1] - 2026-12-23
 
 ### Fixed

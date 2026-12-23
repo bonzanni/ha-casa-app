@@ -711,3 +711,56 @@ class TestRequestBoundaryWiring:
             assert isinstance(installed, _SurrogateSafeRequest)
             assert kwargs == {}
             chain.get_updates_request.assert_not_called()
+
+    async def test_every_built_application_asks_for_no_link_preview(
+        self, patched_application_builder, mock_bus,
+    ):
+        """Each Application the channel builds, the reconnect rebuilds
+        included, gets defaults that turn link previews off; what those
+        defaults do to a request is pinned against the real library by
+        tests/test_telegram_link_previews.py."""
+        from channels.telegram import TelegramChannel
+        import channels.telegram as telegram_mod
+        telegram_mod._RECONNECT_INITIAL_MS = 1
+        telegram_mod._RECONNECT_CAP_MS = 4
+        telegram_mod._PROBE_INTERVAL = 0.05
+        telegram_mod._PROBE_TIMEOUT = 0.05
+
+        chains: list[MagicMock] = []
+
+        def builder_override():
+            chain = MagicMock()
+            chain.token = MagicMock(return_value=chain)
+
+            def build_once():
+                app = _make_fake_application()
+                patched_application_builder.append(app)
+                return app
+
+            chain.build = build_once
+            chains.append(chain)
+            return chain
+
+        from telegram.ext import Application
+        Application.builder = builder_override  # type: ignore[assignment]
+
+        ch = TelegramChannel(
+            bot_token="t", chat_id="123",
+            default_agent="assistant", bus=mock_bus,
+        )
+        await ch.start()
+        patched_application_builder[0].bot.get_me = AsyncMock(
+            side_effect=_FakeNetworkError("connection reset"),
+        )
+        for _ in range(300):
+            await asyncio.sleep(0.01)
+            if len(patched_application_builder) >= 2:
+                break
+        await ch.stop()
+
+        assert len(chains) >= 2, "the supervisor should have rebuilt at least once"
+        for chain in chains:
+            assert chain.defaults.call_count == 1
+            (installed,), kwargs = chain.defaults.call_args
+            assert kwargs == {}
+            assert installed.link_preview_options.is_disabled is True

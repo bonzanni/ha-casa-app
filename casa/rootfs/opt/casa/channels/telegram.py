@@ -40,7 +40,9 @@ from io import BytesIO
 from collections.abc import Collection
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Literal
 
-from telegram import InputFile, ReactionTypeEmoji, ReplyParameters, Update
+from telegram import (
+    InputFile, LinkPreviewOptions, ReactionTypeEmoji, ReplyParameters, Update,
+)
 from telegram.constants import ChatAction
 from telegram.request import HTTPXRequest
 from telegram.error import (
@@ -58,6 +60,7 @@ from telegram.ext import (
     Application,
     CallbackQueryHandler,
     ContextTypes,
+    Defaults,
     MessageHandler,
     TypeHandler,
     filters,
@@ -1137,6 +1140,11 @@ class TelegramChannel(Channel):
         # not. A no-argument HTTPXRequest carries the same pool size, HTTP
         # version and timeouts the builder would have installed (PTB 22.8).
         builder.request(_SurrogateSafeRequest())
+        # Telegram loads the page behind a message's first link to build its
+        # preview, as soon as the message is sent. No message of this bot
+        # asks for one.
+        builder.defaults(Defaults(
+            link_preview_options=LinkPreviewOptions(is_disabled=True)))
         if not self.is_casa:
             # An agent's own bot: every update passes its chat's lifecycle
             # first (holding while the bot is not ready for its agent).
