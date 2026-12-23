@@ -143,7 +143,7 @@ the page is the site's own sign-in, `{"verdict": "sign_in" | "not_sign_in", "fie
 relayed as a string, the run's spec digest or null, and for `action` optionally a base64 PNG
 of the page. Casa hashes exactly the UTF-8
 bytes it received and runs one clean-context call (`action_judgement._ask_check`: Opus
-5.5 at effort high, fixed whatever the model map says; the measured rulebook for the kind,
+5.6 at effort high, fixed whatever the model map says; the measured rulebook for the kind,
 `rulebooks/*.txt`, byte for byte, as the system prompt; no tools, no settings sources, no
 session, and `--strict-mcp-config` with `ENABLE_CLAUDEAI_MCP_SERVERS=false`, so a connector
 of the login never sits beside a page). For `action` the model reads `{"context": {"operator_words": …}, "packet": …}`,

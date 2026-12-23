@@ -14,14 +14,14 @@ from pathlib import Path
 
 
 CLAUDE_CLI_PATH = "/usr/local/bin/claude"
-CLAUDE_CLI_VERSION = "2.1.293"
+CLAUDE_CLI_VERSION = "2.1.357"
 
 # #1111: the SDK fails the whole query on any stream-json line longer than
 # ``max_buffer_size`` (1 MiB when unset). A built-in ``Read`` of a PDF carries
 # the file's base64 twice on one line (the tool result's document block and
 # ``tool_use_result``), so a ~400 KB PDF already overflowed the default. The
 # CLI inlines a whole PDF up to 20 MiB and refuses a larger one (measured on
-# 2.1.273; the CLI changelog through the pinned 2.1.293 records no change to
+# 2.1.273; the CLI changelog through the pinned 2.1.357 records no change to
 # either limit)
 # (above 3 MiB it first tries ``pdftoppm`` page rendering, absent from this
 # image, and falls back to inlining). Two base64 copies of 20 MiB are ~53.4 MiB,

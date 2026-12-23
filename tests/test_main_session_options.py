@@ -291,8 +291,8 @@ async def test_a_helper_runs_on_its_mains_model_and_effort(home):
     """Set on the definition, never left to the CLI's default for an unset
     field: a full model id and the effort Casa passes for it."""
     for agent, msg, model, effort in (
-            (home.assistant, _typed(), "claude-opus-5-5", "medium"),
-            (home.finance, _typed("finance", bot=FINANCE_BOT), "claude-sonnet-5-5", "medium")):
+            (home.assistant, _typed(), "claude-opus-5-6", "medium"),
+            (home.finance, _typed("finance", bot=FINANCE_BOT), "claude-sonnet-5-6", "medium")):
         opts = await _built(agent, msg)
         helper = _helper(opts, agent.config.role)
         assert (helper.model, helper.effort) == (model, effort)
@@ -309,7 +309,7 @@ async def test_a_role_may_name_its_helpers_model(home):
 
     helper = _helper(opts, "assistant")
     assert (helper.model, helper.effort) == ("claude-haiku-5-5", "low")
-    assert (opts.model, opts.effort) == ("claude-opus-5-5", "medium")
+    assert (opts.model, opts.effort) == ("claude-opus-5-6", "medium")
 
 
 def _offered_casa_tools(opts) -> list[str]:
@@ -471,8 +471,8 @@ def _assistant_with_session(tmp_path, session: dict):
 
 
 @pytest.mark.parametrize("value, model", [("haiku", "claude-haiku-5-5"),
-                                          ("sonnet", "claude-sonnet-5-5"),
-                                          ("opus", "claude-opus-5-5"),
+                                          ("sonnet", "claude-sonnet-5-6"),
+                                          ("opus", "claude-opus-5-6"),
                                           ("claude-sonnet-5", "claude-sonnet-5")])
 def test_the_helper_model_setting_loads_as_a_full_model_id(tmp_path, value, model):
     assert _assistant_with_session(tmp_path, {"helper_model": value}).session.helper_model == model

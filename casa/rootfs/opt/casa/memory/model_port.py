@@ -2,7 +2,7 @@
 
 Every model call the memory package makes goes through a :class:`ModelPort`.
 Production uses :class:`SdkModelPort`, a one-shot ``query`` of the Agent SDK
-on Opus 5.5 at the effort Casa passes for it, with no tools, no settings
+on Opus 5.6 at the effort Casa passes for it, with no tools, no settings
 source and no session persistence (the utility one-shot settings, so the
 CLI's own transcript cleanup is never enabled, INV-MEM-021), bounded by
 :data:`TIMEOUT_S`. Tests pass a deterministic double; no test calls a model.

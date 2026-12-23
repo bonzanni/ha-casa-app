@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.400.0] - 2026-12-23
+
+### Changed
+
+- Casa moves to the 5.6 Claude models. The assistant now runs on Claude Opus 5.6. Every agent that runs on `sonnet` now runs on Claude Sonnet 5.6: the configurator and the specialists that name it, such as finance. The voice assistants stay on Claude Haiku 5.5, the newest Haiku. The `primary_agent_model` and `voice_agent_model` options keep their values: `opus` and `sonnet` now mean Claude Opus 5.6 and Claude Sonnet 5.6. Nothing needs changing in your settings.
+- The configurator moves from Claude Sonnet 5 at high effort to Claude Sonnet 5.6 at medium effort, the effort every agent on `sonnet` runs at.
+- Casa Browser's check of each step now runs on Claude Opus 5.6 (it was Claude Opus 5.5), still at high effort.
+- The bundled Claude Code tool moves from 2.1.293 to 2.1.357. The 5.6 models need 2.1.354 or newer.
+
 ## [0.399.1] - 2026-12-23
 
 ### Fixed
