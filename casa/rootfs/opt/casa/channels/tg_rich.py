@@ -14,6 +14,13 @@ module changes only what Telegram would otherwise misread or drop:
 * For both characters, a backslash that was already escaping the character
   (an odd run of backslashes before it) is dropped with it, so ``living\\_room``
   becomes ``living&#95;room``.
+* The ``!`` of every ``![`` outside code is sent as the entity ``&#33;``, and
+  the media tags are not among the supported ones. Telegram loads the URL of
+  an image or of a media tag itself, as soon as the message is sent, so no
+  rich message carries one. The replacement is the last step, made on the
+  prepared text. Code cannot be changed, and Telegram does not find code
+  everywhere CommonMark does, so a message whose prepared Markdown still
+  holds either is sent as :func:`plain_blocks` (:func:`loads_media`).
 * ``[label](time:<ISO 8601>)`` becomes ``<tg-time unix="N">label</tg-time>``,
   with no display format; an unparseable target leaves the label as text.
 * A button written in the text stays a button only when it is a URL or a
@@ -117,13 +124,26 @@ FORMAT_GUIDE: str = (
     "Telegram makes it tappable. Everywhere else (files, "
     "emails, tool fields, records) write dates plainly.")
 
-# The tag names Telegram's rich HTML accepts. Any other "<name" is text.
-_TAGS = frozenset("""a b strong i em u ins s strike del code mark sub sup tg-spoiler tg-emoji img
+# The tag names of Telegram's rich HTML that Casa sends as tags. Any other
+# "<name" is text. The media tags (img, video, audio, tg-document, and figure,
+# figcaption, tg-collage and tg-slideshow, which only hold media) are left
+# out: Telegram loads a media block's URL itself when the message is sent, so
+# no text Casa sends as Markdown may hold one (:func:`loads_media`).
+_TAGS = frozenset("""a b strong i em u ins s strike del code mark sub sup tg-spoiler tg-emoji
 tg-time tg-math tg-math-block tg-reference h1 h2 h3 h4 h5 h6 p pre footer hr ul ol li input br
-blockquote cite aside video audio tg-document figure figcaption tg-map tg-collage tg-slideshow
+blockquote cite aside tg-map
 table caption tr th td details summary tg-button tg-button-row tg-thinking""".split())
 
 _ENTITY = {"_": "&#95;", "<": "&lt;"}
+# "![" opens Markdown's image syntax, a media block too; the entity shows "!".
+_IMAGE_OPEN = "!["
+_NO_IMAGE = "&#33;["
+# What makes Telegram load a URL when a rich message is sent as Markdown:
+# image syntax, or a media tag, matched as Telegram reads tag names: in any
+# ASCII case, directly after the "<", and ended by anything but a letter, a
+# digit, "-" or "." ("<audio_file src=…>" is an audio tag to Telegram and
+# "<audio.wav>" is not; measured).
+_MEDIA = re.compile(r"!\[|</?(?:img|video|audio|tg-document)(?![A-Za-z0-9.-])", re.I | re.A)
 _LABEL_ENTITY = {"&": "&amp;", "<": "&lt;", ">": "&gt;", "_": "&#95;"}
 
 # A "<" opens a tag only when the whole construct is tag syntax: every
@@ -720,10 +740,11 @@ def _is_refused_button_tag(tag: re.Match[str]) -> bool:
 
 
 def _encode(segment: str) -> str:
-    """Encode ``_`` and stray ``<`` in a stretch of text that holds no code.
+    """Encode ``_``, stray ``<`` and the ``!`` of every ``![`` in a stretch of
+    text that holds no code.
 
     Link destinations, bare URLs and the text of supported tags (their
-    attributes included) are copied as written."""
+    attributes included) are otherwise copied as written."""
     out: list[str] = []
     ends = _destination_ends(segment) if "](" in segment else {}
     i = 0
@@ -739,6 +760,11 @@ def _encode(segment: str) -> str:
                 escaped = segment[j]
                 if escaped in _ENTITY:
                     out.append("\\" * (j - i - 1) + _ENTITY[escaped])
+                elif segment.startswith(_IMAGE_OPEN, j):
+                    # "\![" is a "!" and a link: the same, without the backslash.
+                    out.append("\\" * (j - i - 1) + "!")
+                    i = j + 1
+                    continue
                 else:
                     out.append(segment[i:j + 1])
                 i = j + 1
@@ -775,7 +801,8 @@ def _encode(segment: str) -> str:
             continue
         out.append(_ENTITY.get(ch, ch))
         i += 1
-    return "".join(out)
+    # Everywhere in the result, the stretches copied as written included.
+    return "".join(out).replace(_IMAGE_OPEN, _NO_IMAGE)
 
 
 def _normalized(markdown: str) -> str:
@@ -1108,6 +1135,29 @@ def is_message_refusal(exc: BaseException) -> bool:
     return "can't be edited" in message or "message to edit not found" in message
 
 
+def loads_media(prepared: str) -> bool:
+    """Whether Telegram, reading *prepared* as Markdown, could find a media
+    block in it, whose URL it loads itself when the message is sent.
+
+    :func:`prepare` leaves image syntax only in what it reads as code, and
+    a media tag's name there or in text it copies as written (a tag's
+    attribute, a link destination). Telegram does not find code in every
+    place CommonMark does (a line indented with a TAB, a fence closed by an
+    indented line), so the answer does not go by where the syntax is."""
+    return _MEDIA.search(prepared) is not None
+
+
+def _message(text: str, *, draft: bool = False) -> dict:
+    """*text* as the rich message to send: its Markdown, or plain paragraphs
+    when the Markdown could hold a media block."""
+    prepared = prepare(text)
+    if loads_media(prepared):
+        if not draft:    # a draft is sent again at every step of the stream
+            logger.info("rich message sent as plain text: it holds media syntax")
+        return {"blocks": plain_blocks(text)}
+    return {"markdown": prepared}
+
+
 async def _post_message(bot: Any, chat_id: Any, rich_message: dict, *,
                         reply_parameters: Any, reply_markup: Any, kw: dict) -> Any:
     """One ``sendRichMessage``. When Telegram refuses a message whose reply
@@ -1158,8 +1208,9 @@ async def _send_part(bot: Any, chat_id: Any, part: str, *, reply_parameters: Any
             record(message)
         return [message]
 
+    message = _message(part)
     try:
-        return landed(await _post_message(bot, chat_id, {"markdown": prepare(part)},
+        return landed(await _post_message(bot, chat_id, message,
                                           reply_parameters=reply_parameters,
                                           reply_markup=reply_markup, kw=kw))
     except BadRequest as exc:
@@ -1167,6 +1218,8 @@ async def _send_part(bot: Any, chat_id: Any, part: str, *, reply_parameters: Any
         halves = (_halves(part) if is_size_refusal(exc) and depth < _MAX_HALVINGS
                   else None)
         if halves is None:
+            if "blocks" in message:
+                raise
             logger.warning("rich message sent as plain text: %s", type(exc).__name__)
             return landed(await _post_message(bot, chat_id, {"blocks": plain_blocks(part)},
                                               reply_parameters=reply_parameters,
@@ -1236,10 +1289,11 @@ async def edit_rich(bot: Any, markdown: str, *, chat_id: Any = None, message_id:
                 return True
             raise
 
+    message = _message(text)
     try:
-        return await edit({"markdown": prepare(text)})
+        return await edit(message)
     except BadRequest as exc:
-        if is_message_refusal(exc):
+        if is_message_refusal(exc) or "blocks" in message:
             raise
         logger.warning("rich edit sent as plain text: %s", type(exc).__name__)
         return await edit({"blocks": plain_blocks(markdown)})
@@ -1261,7 +1315,7 @@ async def send_rich_draft(bot: Any, chat_id: Any, draft_id: int, markdown: str, 
     try:
         await bot.do_api_request(
             "sendRichMessageDraft",
-            api_kwargs=_api_kwargs({"markdown": prepare(markdown)}, chat_id=chat_id,
+            api_kwargs=_api_kwargs(_message(markdown, draft=True), chat_id=chat_id,
                                    draft_id=draft_id, can_stop=can_stop,
                                    keep_on_stop=keep_on_stop))
     except RetryAfter as exc:

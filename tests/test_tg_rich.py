@@ -10,6 +10,7 @@ from channels.tg_rich import (
     RICH_MAX_BLOCKS,
     flatten,
     is_size_refusal,
+    loads_media,
     plain_blocks,
     prepare,
     split,
@@ -1040,3 +1041,107 @@ def test_a_credited_quote_reads_back_as_the_body_then_the_name():
     rich = {"blocks": [{"type": "blockquote", "credit": [{"text": "Finance"}],
                         "blocks": [{"type": "paragraph", "text": [{"text": "Q3 report"}]}]}]}
     assert flatten(rich).split("\n") == ["Q3 report", "Finance"]
+
+
+# ---------------------------------------------------------------------------
+# Media: Telegram loads a media block's URL itself when a message is sent
+# ---------------------------------------------------------------------------
+
+_U = "https://example.test/i.png?d=1"
+
+
+@pytest.mark.parametrize("text, sent", [
+    (f"![a]({_U})", f"&#33;[a]({_U})"),
+    (f"![]({_U})", f"&#33;[]({_U})"),
+    (f"!![]({_U})", f"!&#33;[]({_U})"),
+    (f"[![a]({_U})](https://example.test/)", f"[&#33;[a]({_U})](https://example.test/)"),
+    (f"> ![a]({_U})", f"> &#33;[a]({_U})"),
+    (f"- ![a]({_U})", f"- &#33;[a]({_U})"),
+    (f"| a |\n|---|\n| ![a]({_U}) |", f"| a |\n|---|\n| &#33;[a]({_U}) |"),
+    (f"<aside>![a]({_U})</aside>", f"<aside>&#33;[a]({_U})</aside>"),
+    (f"<details><summary>s</summary>\n\n![a]({_U})\n\n</details>",
+     f"<details><summary>s</summary>\n\n&#33;[a]({_U})\n\n</details>"),
+    (f"![a][r]\n\n[r]: {_U}", f"&#33;[a][r]\n\n[r]: {_U}"),
+    (f"![r]\n\n[r]: {_U}", f"&#33;[r]\n\n[r]: {_U}"),
+    # Inside what is otherwise copied as written: a bare URL, a link
+    # destination, a tag's attribute.
+    (f"https://example.test/a![]({_U})", f"https://example.test/a&#33;[]({_U})"),
+    (f"[a](x ![]({_U}))", f"[a](x &#33;[]({_U}))"),
+    (f'<a href="x ![]({_U})">t</a>', f'<a href="x &#33;[]({_U})">t</a>'),
+    # The entity makes a backslash before the "!" unnecessary.
+    (f"\\![a]({_U})", f"&#33;[a]({_U})"),
+    (f"\\\\![a]({_U})", f"\\\\&#33;[a]({_U})"),
+])
+def test_image_syntax_outside_code_is_sent_as_text(text, sent):
+    assert prepare(text) == sent
+    assert not loads_media(prepare(text))
+
+
+def test_an_exclamation_mark_that_opens_no_image_is_untouched():
+    text = "Done! [link](https://example.test/) and !(x) and a! b"
+    assert prepare(text) == text
+
+
+_MEDIA_NAMES = ("img", "video", "audio", "tg-document", "figure", "figcaption",
+                "tg-collage", "tg-slideshow")
+
+
+def _no_media_tag(sent: str) -> bool:
+    return not loads_media(sent) and not any(
+        f"<{name}" in sent.lower() or f"</{name}" in sent.lower() for name in _MEDIA_NAMES)
+
+
+@pytest.mark.parametrize("tag", [
+    f'<img src="{_U}"/>', f'<video src="{_U}"></video>', f'<audio src="{_U}"></audio>',
+    f'<tg-document src="{_U}"></tg-document>',
+    f'<figure><img src="{_U}"/><figcaption>c</figcaption></figure>',
+    f'<tg-collage><img src="{_U}"/></tg-collage>',
+    f'<tg-slideshow><video src="{_U}"></video></tg-slideshow>',
+    f'text <b><img src="{_U}"/></b>',
+    "<figure>c</figure>", "<tg-collage></tg-collage>",
+])
+def test_a_media_tag_is_sent_as_text(tag):
+    # Each is tag syntax Casa would keep were the name a supported one.
+    sent = prepare(tag)
+    assert _no_media_tag(sent)
+    assert sent.replace("&lt;", "<") == tag
+
+
+@pytest.mark.parametrize("tag", [
+    f'<IMG SRC="{_U}">', f"<img src='{_U}'>", f"<img src={_U}>", f'<img\tsrc="{_U}"/>',
+    # Telegram ends the name at "_" and ":": these are media tags to it.
+    f'<audio_file src="{_U}"></audio_file>', f'<img:x src="{_U}"/>',
+])
+def test_a_media_tag_in_a_spelling_telegram_reads_and_casa_does_not_is_text(tag):
+    assert _no_media_tag(prepare(tag))
+
+
+@pytest.mark.parametrize("text", [
+    f"`![a]({_U})`",
+    f"```\n![a]({_U})\n```",
+    f"\t![a]({_U})",              # Telegram reads no code in a line indented with a TAB
+    f"    ![a]({_U})",
+    f"```\ncode\n    ```\n![a]({_U})\n```",   # nor a fence closed by an indented line
+    f'`<img src="{_U}">`',
+    f'```html\n<VIDEO SRC="{_U}"></VIDEO>\n```',
+    f'    <audio src="{_U}">',
+    f'`</tg-document>`',
+    f'\t<audio_file src="{_U}">',     # an audio tag to Telegram
+    f'<a title="<img>">t</a>',        # an attribute is copied as written
+])
+def test_media_syntax_left_in_code_is_found(text):
+    # Code passes byte for byte, so the syntax is still there to be found.
+    assert loads_media(prepare(text))
+
+
+@pytest.mark.parametrize("text", [
+    "plain `code` and ```\nfn main() {}\n```",
+    "`a != b`, `arr[0]!` and `!(x)`",
+    "`<imgx>` `<videos>` `<audio-x>` `< img>` `<b>`",
+    # Not media tags to Telegram: a "." after the name, a letter that is "i"
+    # only by Unicode case folding.
+    "[x](<audio.wav>) `<video.mp4>` `<img.png>` `<\u0131mg>` `<v\u0130deo>`",
+    f"[a]({_U}) <{_U}> {_U}",
+])
+def test_text_with_no_media_syntax_is_sent_as_markdown(text):
+    assert not loads_media(prepare(text))

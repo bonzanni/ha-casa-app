@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-20
+last_reviewed: 2026-12-23
 ---
 
 # Telegram rendering
@@ -59,6 +59,18 @@ classifies content and never validates the agent's Markdown before sending it.
 - **An escaping backslash goes with the character it escaped.** For both characters, a
   backslash run of odd length before it loses one backslash, so `living\_room` becomes
   `living&#95;room` and `\<5` becomes `&lt;5`.
+- **The `!` of every `![` becomes `&#33;`, and a media tag is text** (INV-TG-028). Telegram
+  loads the address of an image (`![…](…)`) or of a media tag itself, as soon as the message
+  is sent, so no rich message carries one. `img`, `video`, `audio` and `tg-document`, and
+  `figure`, `figcaption`, `tg-collage` and `tg-slideshow`, which only hold them, are not in
+  the tag list, so their `<` goes out as `&lt;`. The `![` is replaced last, on the prepared
+  text and everywhere outside code, link destinations, bare URLs and tag attributes
+  included; in text a `\![` loses the backslash, which the entity makes unnecessary. Code
+  cannot be changed, and Telegram does not find code everywhere CommonMark does (a line
+  indented with a TAB, a fence closed by an indented line), so a message whose prepared
+  Markdown still holds `![` or one of the four tags (`tg_rich.loads_media`: in code, or the
+  tag's name in an attribute or a link destination) is sent as plain paragraph blocks at
+  once.
 - **A single line break stays a line break.** Telegram reads a line break inside a
   paragraph as CommonMark does, as a space, so lines written one under another (a call
   summary, a quote of several lines, a list item continued on the next line, a fold's body)
@@ -224,6 +236,22 @@ sender; an edit refused because the message cannot be edited or is gone, which p
 once; a text so long its plain blocks pass the budget, which is clipped with `…`; and the empty
 draft and the messages that keep classic entities above.
 
+**INV-TG-028**: No rich message is sent as Markdown holding `![` or an opening or closing `img`, `video`, `audio` or `tg-document` tag: outside code each is sent as text, and a message whose prepared Markdown still holds one is sent as plain paragraph blocks, as a new message, an edit and a draft alike.
+
+Enforced in `tg_rich._encode`, which writes the `!` of every `![` as `&#33;` and, with the
+media tags out of `_TAGS`, their `<` as `&lt;`; and in `tg_rich._message`, the one place
+`send_rich`, `edit_rich` and `send_rich_draft` build what they send, which reads the prepared
+Markdown with `loads_media` and sends `plain_blocks` when it finds either. Such a message is
+never sent as Markdown afterwards, whatever Telegram answers: a refusal of it is a refusal
+of plain blocks (INV-TG-026), except that a new message refused for its size is still cut in
+two when it can be, each half built by `_message` like any text. A tag name ends where Telegram ends it: `<audio_file src=…>` is an audio tag to
+Telegram (measured, as `:` after the name is) and counts as one here; `<audio.wav>` is not.
+
+What it does not cover: a link, which Telegram does not load from a rich message and the
+reader may tap; the link preview of a text message, turned off where the bot is built
+([`telegram.md`](telegram.md), INV-TG-029); the photos and files Casa uploads itself; and a
+media form Telegram adds later, which is unknown to `_MEDIA` until it is named there.
+
 **INV-TG-010**: A single message sent without entities, whose text has no formatting span and whose display fits one message, shows that text's display — its markdown escapes consumed, as the rich path shows it — never the authored backslashes.
 
 Enforced in `tg_richtext.render`, whose display for a span-less text is that text with its
@@ -236,6 +264,11 @@ and error lines alike — whose Markdown Telegram parses itself, so their escape
 written; and the few fixed Casa lines still sent as plain text, which never parse markdown.
 
 ## Failure behavior
+
+**A message's prepared Markdown still holds media syntax.** That message goes out as plain
+paragraph blocks, so its formatting shows as written (of a text split into several messages,
+only the one that holds it); an INFO line says so (not for a draft, sent at every step of a
+stream).
 
 **Telegram refuses a message.** A new message is split on a size refusal and resent as plain
 blocks on any other; an edit is resent as plain blocks on any refusal of its text; a refused
@@ -258,6 +291,10 @@ literal, and a conversion failure degrades to no entities.
 
 **A new character Casa must encode** joins `tg_rich._ENTITY` and follows the one rule: sent as
 its entity outside code, an escaping backslash dropped with it.
+
+**A new construct whose address Telegram loads** joins `tg_rich._MEDIA`, after a send on a
+real chat shows the load: the rule is measured against Telegram, not read from its
+documentation.
 
 ## Source & test map
 

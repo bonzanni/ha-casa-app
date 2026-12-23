@@ -304,6 +304,12 @@ def _install_telegram_stubs() -> None:
 
     tg_ext.Application.builder = _application_builder
     tg_ext.ContextTypes = MagicMock()
+
+    class _FakeDefaults:
+        def __init__(self, link_preview_options=None):
+            self.link_preview_options = link_preview_options
+
+    tg_ext.Defaults = _FakeDefaults
     tg_ext.MessageHandler = MagicMock()
     tg_ext.TypeHandler = MagicMock()
     tg_ext.filters = MagicMock()

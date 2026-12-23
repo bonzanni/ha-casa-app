@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-10
+last_reviewed: 2026-12-23
 ---
 
 # The Telegram channel
@@ -177,6 +177,18 @@ What it does not cover: a bot injected from outside the channel; values nested i
 JSON-encoded parameters, which the library escapes and the platform judges; where the
 surrogate came from; and the polling pool, which carries no Casa-authored text.
 
+**INV-TG-029**: Every application the Telegram channel builds gives its bot defaults that turn the link preview off, so each text message, text edit and guest-query answer the bot sends through the client library's own methods asks Telegram for no preview.
+
+Enforced where the channel builds its application, beside the request class: Telegram loads
+the page behind a text message's first link to build the preview, as soon as the message is
+sent, and no Casa message needs one. The installation on every rebuild is pinned in-process;
+what the defaults put in each request is pinned against the real client library.
+
+What it does not cover: a bot injected from outside the channel; rich messages, which are
+raw calls the defaults do not reach and which have no link preview
+([`telegram-rendering.md`](telegram-rendering.md), INV-TG-028, for what they do load); and a
+link the reader taps.
+
 **At DEBUG, the same request class writes one line per message it posts or edits and per
 tap it answers.** The line (`_log_bot_api_call`, logger `channels.telegram`) names the Bot
 API method, the status, the bot's public id, the chat, the message id (an inline message,
@@ -250,6 +262,7 @@ route's authentication, and the channel rebuild.
 - `tests/test_telegram_reconnect.py`
 - `tests/test_telegram_surrogate_boundary.py`
 - `tests/test_telegram_bot_api_debug_line.py`
+- `tests/test_telegram_link_previews.py`
 
 **Related**
 - [`architecture/overview.md`](../architecture/overview.md)

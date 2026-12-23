@@ -116,6 +116,9 @@ class _Apps:
             def request(self, _request):
                 return self
 
+            def defaults(self, _defaults):
+                return self
+
             def update_queue(self, _queue):
                 return self
 
