@@ -1310,7 +1310,9 @@ class ChallengeCoordinator:
         the card. It is asked with the tool's declared name and the canonical
         arguments, so only when that name is the one that runs (*exact*): a
         call named by its runtime id gets no lookup, since the plugin would
-        be describing a tool that may not be the one called. The request is
+        be describing a tool that may not be the one called. Nor does a call
+        of a plugin with more than one server (*server* is named only then):
+        the describe tool is not told which server the call is for. The request is
         built once per registered challenge, so a repeated call that joins a
         standing card starts no second lookup."""
         import approval_card
@@ -1356,7 +1358,7 @@ class ChallengeCoordinator:
             note=("" if _undeclared_args(args, described.get("inputSchema")) == []
                   else UNCHECKED_NOTE),
             lookup=(card_lookup.for_call(key.artifact_id, short, args)
-                    if exact else None),
+                    if exact and not server else None),
         )
 
     # -- owned setup driver -------------------------------------------------

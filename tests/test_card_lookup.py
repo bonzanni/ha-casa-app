@@ -382,8 +382,13 @@ async def test_drain_ends_a_lookup_still_tearing_down(tmp_path, monkeypatch):
     try:
         assert await cl.lookup(rp, "describe_call", "forget", {}) == ()
         assert cl._TASKS
+        # The timed-out call is already shutting its server down. A drain that
+        # cancelled it a second time would stop that and wait for the server.
+        await asyncio.sleep(0.3)
+        start = time.monotonic()
     finally:
         await cl.drain()
+    assert time.monotonic() - start < 6.0
     assert not cl._TASKS
     assert len(_calls(rp)) == 1
     with pytest.raises(ProcessLookupError):
@@ -422,6 +427,8 @@ async def test_cancelling_a_lookup_leaves_its_call_tracked(tmp_path):
             with pytest.raises(asyncio.CancelledError):
                 await task
         assert cl._TASKS
+        # Nothing drains here: the cancelled lookup ends its own call.
+        await _wait_for_teardown()
     finally:
         await cl.drain()
     assert not cl._TASKS
