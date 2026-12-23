@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.399.1] - 2026-12-23
+
+### Fixed
+
+- Sending many files no longer ends in "I've no room for another file" for days. An agent now holds up to 200 files and 1 GB (it was 50 files and 200 MB), and when that is full, files it has already passed to a plugin, such as ones filed in an archive, make way for the new one. A file that was not passed on is still kept its seven days, and a new file is refused only when the files already passed on cannot make enough room (#1829).
+
 ## [0.399.0] - 2026-12-23
 
 ### Added
