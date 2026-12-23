@@ -1159,6 +1159,17 @@ class ChallengeCoordinator:
             # exactly that prefix (measured in UTF-16 units by shift_entities).
             assert _body.endswith(display)
             prefix = _body[:len(_body) - len(display)]
+            # Lines Casa looked up (the card's lead) are sent only while the
+            # whole text, admission lines included, fits one Telegram message:
+            # the ones that do not fit are dropped whole, and the card and its
+            # entities are rendered again without them. It is the same
+            # admission over the shorter text; nothing here awaits.
+            fitted = approval_card.fit_lead(
+                card, limit=approval_card.TELEGRAM_TEXT_MAX,
+                prefix_units=utf16_len(prefix))
+            if fitted is not card:
+                display, entities = approval_card.render_card(fitted)
+                _body = _body.with_text(prefix + display)
             mid = await channel.post_dm_keyboard(
                 chat_id=chat_id, request_id=rid, text=_body,
                 options=options, **red,

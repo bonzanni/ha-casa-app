@@ -394,3 +394,132 @@ async def test_the_red_buttons_reach_the_post_with_and_without_a_card(
 
     assert [p["danger"] for p in channel.posts] == [(1,), (1,)]
     assert [p["options"] for p in channel.posts] == [tuple(options)] * 2
+
+
+# --- Lines Casa looked up are sent only while the whole text fits Telegram's limit ---------
+
+FULL_REPLY = json.dumps({
+    "action": "a" * 80, "summary": "s" * 240,
+    "lines": [{"label": f"Line {i}" + "L" * 26, "value": "v" * 600, "sensitive": False}
+              for i in range(5)],
+})
+LEADS = (CardLine("Account", "Savings, ING"), CardLine("Bank", "ING Bank N.V."),
+         CardLine("Holder", "Lesina Holding"))
+
+
+async def _leads():
+    return LEADS
+
+
+def _spans(entities):
+    return [(e.type, e.offset, e.length) for e in entities]
+
+
+async def _post_with_note(monkeypatch, note, *, lookup=_leads):
+    """One card with three looked-up lines, posted from a turn whose scope puts
+    *note* in front of it. Returns the post, the scope and how often the scope
+    admitted a text."""
+    approval_card.clear_cache()
+    _install_ask(monkeypatch, _Ask(FULL_REPLY))
+    channel = _Channel()
+    coordinator = authz_grants.ChallengeCoordinator()
+    scope = _scope()
+    scope.arm(ob.InheritedNote(note))
+    admissions = []
+    real_admit = ob.TurnScope.admit
+
+    def counting(self, *args, **kwargs):
+        admissions.append(args)
+        return real_admit(self, *args, **kwargs)
+    monkeypatch.setattr(ob.TurnScope, "admit", counting)
+    token = agent_mod.origin_var.set({"turn_scope": scope})
+    try:
+        handle = _register(coordinator, channel, card_request=_request(lookup=lookup))
+    finally:
+        agent_mod.origin_var.reset(token)
+    assert await handle.settled_post() == "posted"
+    assert len(channel.posts) == 1
+    return channel.posts[0], scope, len(admissions)
+
+
+def _model_card(lead=LEADS) -> Card:
+    card = approval_card.card_from_reply(FULL_REPLY, who="Ellen")
+    return approval_card.replace(card, lead=lead)
+
+
+def _note_for(prefix_units: int) -> str:
+    """A note whose admission prefix (the note and a blank line) measures
+    *prefix_units* UTF-16 units, with astral characters in it so that counting
+    it in code points comes out short."""
+    assert prefix_units >= 2 + 2 * 8 + 1
+    return "😀" * 8 + "x" * (prefix_units - 2 - 2 * 8)
+
+
+async def test_only_the_lead_lines_that_do_not_fit_are_dropped(monkeypatch, _fresh_broker):
+    display = render_card(_model_card())[0]
+    note = _note_for(4097 - utf16_len(display))
+    prefix = note + "\n\n"
+    assert len(prefix) + utf16_len(display) <= 4096       # counting the prefix with len() would keep the line
+    assert utf16_len(prefix + display) == 4097
+
+    post, scope, admitted = await _post_with_note(monkeypatch, note)
+
+    want_text, want_entities = render_card(_model_card(LEADS[:2]))
+    assert post["text"] == prefix + want_text
+    assert utf16_len(post["text"]) <= 4096
+    assert _spans(post["entities"]) == _spans(approval_card.shift_entities(want_entities, prefix))
+    assert _bold_spans(post["text"], post["entities"])[:3] == [
+        "🔐 Allow Ellen to " + "a" * 80 + "?", "Account:", "Bank:"]
+    # Still the scope's own admission, made once, and confirmed by the post.
+    assert isinstance(post["text"], ob.Admitted) and post["text"].annotations == (note,)
+    assert admitted == 1
+    assert len(scope.operator_sends) == 1 and scope.operator_sends_delivered
+
+
+async def test_a_card_of_exactly_the_limit_keeps_its_lead_lines(monkeypatch, _fresh_broker):
+    display, entities = render_card(_model_card())
+    note = _note_for(4096 - utf16_len(display))
+    prefix = note + "\n\n"
+    assert utf16_len(prefix + display) == 4096
+
+    post, _scope_, _ = await _post_with_note(monkeypatch, note)
+
+    assert post["text"] == prefix + display
+    assert _spans(post["entities"]) == _spans(approval_card.shift_entities(entities, prefix))
+
+
+async def test_all_lead_lines_go_when_none_fits(monkeypatch, _fresh_broker):
+    bare_text, bare_entities = render_card(_model_card(()))
+    note = _note_for(4096 - utf16_len(bare_text))
+    prefix = note + "\n\n"
+
+    post, scope, _ = await _post_with_note(monkeypatch, note)
+
+    assert post["text"] == prefix + bare_text and utf16_len(post["text"]) == 4096
+    assert _spans(post["entities"]) == _spans(approval_card.shift_entities(bare_entities, prefix))
+    assert isinstance(post["text"], ob.Admitted)
+    assert len(scope.operator_sends) == 1 and scope.operator_sends_delivered
+
+
+async def test_lead_lines_that_fit_are_all_sent(monkeypatch, _fresh_broker):
+    note = "(Ellen 😀 wrote this without opening “invoice.pdf”.)"
+    display, entities = render_card(_model_card())
+
+    post, _scope_, admitted = await _post_with_note(monkeypatch, note)
+
+    assert post["text"] == note + "\n\n" + display
+    assert _spans(post["entities"]) == _spans(approval_card.shift_entities(entities, note + "\n\n"))
+    assert admitted == 1
+
+
+async def test_the_same_card_without_lead_lines_is_sent_as_before(monkeypatch, _fresh_broker):
+    note = "(Ellen 😀 wrote this without opening “invoice.pdf”.)"
+    bare_text, bare_entities = render_card(_model_card(()))
+
+    async def nothing():
+        return ()
+    post, _scope_, _ = await _post_with_note(monkeypatch, note, lookup=nothing)
+    plain, _scope2, _ = await _post_with_note(monkeypatch, note, lookup=None)
+
+    assert post["text"] == plain["text"] == note + "\n\n" + bare_text
+    assert _spans(post["entities"]) == _spans(plain["entities"])
