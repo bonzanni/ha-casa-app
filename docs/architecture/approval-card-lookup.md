@@ -103,8 +103,12 @@ tool description that is not cached yet comes before it and is no part of the lo
 **The answer does not wait for the server to exit.** It is handed over from inside the client
 session; shutting the server down goes on in a tracked task. A lookup that runs out of time, or
 whose card is cancelled, cancels its call and leaves that same task to end the server. Casa's
-stop cancels and awaits what is left (`card_lookup.drain`), after the cards still being written
-are drained, so a lookup one of them started is included.
+stop awaits what is left (`card_lookup.drain`), after the cards still being written
+are drained, so a lookup one of them started is included. It cancels only a call still
+waiting for its answer (`plugin_continuations.cancel_call`): one that has left its session is
+shutting its server down by the client's own sequence, and a cancel delivered there would
+switch off the step that ends the server. What has not ended after five seconds is cancelled
+outright (`plugin_continuations.drain_calls`).
 
 ## Contracts & invariants
 
@@ -174,7 +178,7 @@ not start). Neither the agent nor the operator is told; nothing was lost.
 `{"lines": []}` is the ordinary answer for a call with nothing to name.
 
 **The plugin's server answers and then lingers.** The card does not wait; the tracked task ends
-the server.
+the server, also when Casa is stopped meanwhile.
 
 ## Extension points
 

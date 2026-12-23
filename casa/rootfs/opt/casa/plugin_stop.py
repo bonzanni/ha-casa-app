@@ -88,7 +88,7 @@ async def call_stop(rp, tool: str, args: dict) -> dict:
     handed over from inside the client session, so the caller never waits on the stdio
     teardown, which then runs in the same tracked task. A timeout, a failure or any other
     shape is ``not_taken`` (a listing: no requests)."""
-    from plugin_continuations import call_plugin_tool, sweep_server
+    from plugin_continuations import call_plugin_tool, cancel_call, sweep_server
     server = sweep_server(rp)
     if server is None:
         return {"requests": []} if "ref" not in args else {"outcome": "not_taken"}
@@ -101,8 +101,7 @@ async def call_stop(rp, tool: str, args: dict) -> dict:
                                  return_when=asyncio.FIRST_COMPLETED)
     if handed.done() and not handed.cancelled():
         return _parse(handed.result(), args)
-    if not task.done():
-        task.cancel()
+    cancel_call(task)
     logger.warning("stop tool call did not answer (%s)", "timeout" if not done else "failed")
     return _parse("", args)
 
@@ -322,6 +321,6 @@ async def tell_line(bot_id: int, chat_id: int, role: str, outcome: str, *,
 
 
 async def drain() -> None:
-    for t in list(_TASKS):
-        t.cancel()
-    await asyncio.gather(*list(_TASKS), return_exceptions=True)
+    """At Casa's stop: end the stop calls still running or shutting their server down."""
+    from plugin_continuations import drain_calls
+    await drain_calls(_TASKS)
