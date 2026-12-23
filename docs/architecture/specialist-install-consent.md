@@ -38,10 +38,21 @@ inputs, digests left out (`specialist_install_consent.install_card_request`). It
 asks the question — install which component at which version as which specialist, or update
 which specialist to which version — and the mission follows; then what the specialist comes
 with (its `Casa tools:` when the role grants any, its persona, its dependencies and,
-per bundled plugin, its manifest name, version, source, MCP servers, protected tools and the
-secrets it requires or only references); then the action line; and the digests last. The
+per bundled plugin, its manifest name, version, source, MCP servers, protected tools, the
+hosts its pictures come from and the secrets it requires or only references); then the
+action line; and the digests last. The
 root digest the approval binds is shown whole; the component, dependency and plugin-content
 digests it covers are shown by their first sixteen hex characters (`SHORT_DIGEST_HEX`).
+
+**A bundled plugin's picture hosts are disclosed with it.** A plugin whose manifest names
+hosts in `casa.pictureHosts` ([`telegram-pictures.md`](telegram-pictures.md)) gets a
+`  Pictures from: …` line, after its protected tools and before its secrets, the hosts in
+declaration order, and the card's
+facts carry them as `pictures_from`; a plugin that names none, or whose declaration is
+invalid, gets neither. The hosts are read at inspection
+(`plugin_store.declared_picture_hosts`), reported as `picture_hosts` on each
+`specialist_install_inspect` plugin row, and attested in the receipt row like the other
+surfaces; a row naming no host attests exactly as a receipt row without the field.
 
 **A role may say it suits the voice concierge; the configurator asks, Casa wires nothing.**
 The optional role field `voice_handoff` (a boolean; absent means false) is read off the

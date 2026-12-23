@@ -206,6 +206,13 @@ uniqueness, **not that the named tool exists**; a typo produces a declaration th
 nothing. And it applies only to the resident and specialist paths; what a protected call
 then needs is [`plugin-authorization.md`](plugin-authorization.md).
 
+**Naming picture hosts** is a manifest declaration too: `casa.pictureHosts` lists the hosts
+the pictures of a Telegram reply may come from. An invalid one refuses neither an install
+nor an update; it names no host. The `plugin_add` and `plugin_update` results and
+`verify_plugin_state` report the valid hosts as `picture_hosts` (`verify_plugin_state`
+reports none for an artifact that fails its check). The form, the rule and how the hosts
+of every plugin are joined are [`telegram-pictures.md`](telegram-pictures.md).
+
 **Declaring system requirements** is strict the same way the other manifest extensions
 are: an absent declaration means none, but a present-but-malformed one (a non-list value,
 a non-object member, or a requirement without a safe executable `verify_bin` name)

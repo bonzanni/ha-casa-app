@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.401.0] - 2026-12-23
+
+### Added
+
+- A reply on Telegram can show a picture, when the picture is on a host that an installed plugin names. A plugin names its hosts in its manifest (`casa.pictureHosts`), and an agent writes the picture as `![name](address)`. A picture from any other host, or with an address that is not plain, still shows as text. While the reply is being written the picture shows as a link, and when Telegram cannot load it the reply is sent again with the picture as a link.
+- The hosts a plugin names are shown on a specialist's install and update card ("Pictures from: …"), in the result of adding or updating a plugin, and in a plugin's status.
+
 ## [0.400.3] - 2026-12-23
 
 ### Fixed

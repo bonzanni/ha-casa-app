@@ -375,6 +375,8 @@ def render_install_consent_message(inspection: Any, *, mode: str = "install",
             items.append(f"  MCP servers: {', '.join(row.mcp_servers)}")
         if row.protected_tools:
             items.append(f"  Protected tools: {', '.join(row.protected_tools)}")
+        if row.picture_hosts:
+            items.append(f"  Pictures from: {', '.join(row.picture_hosts)}")
         if row.env_names:
             items.append(f"  Secrets required: {', '.join(row.env_names)}")
         exempt = getattr(row, "exempt_env_names", ()) or ()
@@ -477,6 +479,8 @@ def _plugin_facts(row: Any, tools: "list[dict] | None", already_set: "set[str]")
              "protected_tools": [dict(t) for t in tools],
              "secrets_required": required,
              "env_referenced_not_required": list(getattr(row, "exempt_env_names", ()) or ())}
+    if row.picture_hosts:
+        facts["pictures_from"] = list(row.picture_hosts)
     # #1566: an update usually keeps settings an earlier install wired; without
     # this the card read every required name as something still to give.
     set_now = [n for n in required if n in already_set]

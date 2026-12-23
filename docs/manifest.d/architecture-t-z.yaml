@@ -68,7 +68,7 @@
     - tests/test_telegram_link_fallback.py
     - tests/test_telegram_link_fallback_shapes.py
     - tests/test_telegram_plain_escapes.py
-  related: [architecture/telegram.md, architecture/telegram-reply-drafts.md, architecture/overview.md]
+  related: [architecture/telegram.md, architecture/telegram-reply-drafts.md, architecture/telegram-pictures.md, architecture/overview.md]
   defines_invariants: [INV-TG-010, INV-TG-025, INV-TG-026, INV-TG-028]
   invariant_tests:
     INV-TG-028: [tests/test_tg_rich.py::test_image_syntax_outside_code_is_sent_as_text, tests/test_tg_rich.py::test_a_media_tag_is_sent_as_text, tests/test_tg_rich.py::test_media_syntax_left_in_code_is_found, tests/test_telegram_rich_send.py::test_a_text_whose_code_holds_media_syntax_is_sent_as_plain_blocks, tests/test_telegram_rich_send.py::test_an_edit_whose_code_holds_media_syntax_is_sent_as_plain_blocks, tests/test_telegram_rich_send.py::test_a_draft_whose_code_holds_media_syntax_is_sent_as_plain_blocks, tests/test_telegram_rich_send.py::test_a_refusal_of_those_plain_blocks_is_not_resent_as_markdown]

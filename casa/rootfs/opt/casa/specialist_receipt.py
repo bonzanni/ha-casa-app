@@ -70,6 +70,7 @@ class PluginReceiptRow:
     # disclosed at consent, never an ask. Attested like the other three.
     env_names: tuple[str, ...] = ()
     exempt_env_names: tuple[str, ...] = ()
+    picture_hosts: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +89,9 @@ class SourceReceipt:
 def _attested_row(row: PluginReceiptRow) -> dict:
     d = asdict(row)
     del d["staged_path"]
+    # An empty declaration and an omitted field have the same digest.
+    if not row.picture_hosts:
+        del d["picture_hosts"]
     return d
 
 
@@ -157,6 +161,7 @@ def _from_json(raw: dict) -> "SourceReceipt | None":
                 # still fails closed on any genuine tamper.
                 mcp_servers=tuple(r.get("mcp_servers") or ()),
                 protected_tools=tuple(r.get("protected_tools") or ()),
+                picture_hosts=tuple(r.get("picture_hosts") or ()),
                 env_names=tuple(r.get("env_names") or ()),
                 exempt_env_names=tuple(r.get("exempt_env_names") or ()),
             )

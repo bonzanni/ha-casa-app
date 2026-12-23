@@ -12635,7 +12635,7 @@ def _setup_fields(manifest: dict) -> dict:
 def _resolved_observability(name: str, *, manifest: dict | None = None) -> dict:
     """granted_tools + required_env_vars for the freshly-activated plugin (best
     effort — reads the just-reloaded snapshot; resolve_all finds it regardless
-    of target), plus the declared ``setup_tool``.
+    of target), plus the declared setup tool and picture hosts.
 
     #241: the setup field comes from ``manifest`` — the manifest of the artifact
     this mutation JUST published/activated — when provided, NOT from the resolved
@@ -12645,17 +12645,19 @@ def _resolved_observability(name: str, *, manifest: dict | None = None) -> dict:
     in (legacy callers)."""
     for rp in plugin_registry.resolve_all().plugins:
         if rp.name == name:
-            setup = _setup_fields(
-                manifest if manifest is not None else rp.manifest)
+            published = manifest if manifest is not None else rp.manifest
             return {"granted_tools": grants_for_resolved(rp),
                     "required_env_vars": required_env_vars_for_resolved(rp),
-                    **setup}
+                    "picture_hosts": list(plugin_store.declared_picture_hosts(published)),
+                    **_setup_fields(published)}
     # Not in the resolved snapshot yet (shouldn't happen right after activation)
     # — still surface the just-published artifact's setup contract if we have it.
     if manifest is not None:
         return {"granted_tools": [], "required_env_vars": [],
+                "picture_hosts": list(plugin_store.declared_picture_hosts(manifest)),
                 **_setup_fields(manifest)}
-    return {"granted_tools": [], "required_env_vars": [], "setup_tool": None}
+    return {"granted_tools": [], "required_env_vars": [], "setup_tool": None,
+            "picture_hosts": []}
 
 
 @tool(
@@ -12864,6 +12866,7 @@ async def specialist_install_inspect(args: dict) -> dict:
             {"scoped_name": row.scoped_name, "manifest_name": row.manifest_name,
              "version": row.version, "mcp_servers": list(row.mcp_servers),
              "protected_tools": list(row.protected_tools),
+             "picture_hosts": list(row.picture_hosts),
              # #994: `env_names` is what the withhold gate holds on — the
              # install recipe asks the operator for these. `exempt_env_names`
              # (defaulted or setup-provisioned) is disclosure only.
@@ -16717,6 +16720,8 @@ def _tool_verify_plugin_state(
         "reserved_env": reserved_env,
         "granted_tools": granted,
         "protected_tools": sorted(protected_tools),
+        "picture_hosts": (list(plugin_store.declared_picture_hosts(manifest))
+                          if checksum_valid else []),
         "protected_tool_summaries": protected_tool_summaries,
         "targets": target_rows,
         "stale_targets": stale_targets,

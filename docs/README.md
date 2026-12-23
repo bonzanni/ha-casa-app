@@ -75,6 +75,7 @@ which is keyed on what you are about to do rather than on subsystem names.
 | job persistence, restart recovery, or what a stop does to a delegation | [`architecture/jobs-and-delivery.md`](architecture/jobs-and-delivery.md) |
 | logging, correlation ids, redaction, or a health surface | [`architecture/observability.md`](architecture/observability.md) |
 | personas, bindings, prompt composition, the per-surface admission ceilings, or the binding digest | [`architecture/personality.md`](architecture/personality.md) |
+| pictures in a Telegram reply, the strict picture form, a plugin's casa.pictureHosts declaration or the approved hosts, or what a refused message holding a picture does | [`architecture/telegram-pictures.md`](architecture/telegram-pictures.md) |
 | plugin environment resolution or withholding, the plugin env conf file, or the plugin media outbox | [`architecture/plugin-runtime.md`](architecture/plugin-runtime.md) |
 | plugin installation, artifact identity, or protected-tool declarations | [`architecture/plugins.md`](architecture/plugins.md) |
 | plugin mutation sequencing, a plugin or specialist mutation envelope, what a result may say about an integration being live, re-issuing a plugin-consent DM on demand, or when a reconcile pass posts a plugin-consent card again | [`architecture/plugin-mutation-tools.md`](architecture/plugin-mutation-tools.md) |

@@ -135,6 +135,28 @@ async def test_plugin_add_happy_activates_and_sequences(monkeypatch, tmp_path):
                       "reload_snapshot", "dispatch:assistant"]
 
 
+@pytest.mark.parametrize("operation", ["add", "update"])
+@pytest.mark.parametrize("casa, expected", [
+    ({"pictureHosts": ["z.example", "a.example"]}, ["z.example", "a.example"]),
+    ({"pictureHosts": ["*.example"]}, []),
+    ({}, []),
+])
+async def test_plugin_result_picture_hosts(monkeypatch, tmp_path, operation, casa, expected):
+    st = _State()
+    published = _pr()
+    published.manifest["casa"] = casa
+    tools_mod = _wire(monkeypatch, tmp_path, st, publish=published)
+    if operation == "add":
+        result = await tools_mod.plugin_add.handler({
+            "name": "probe", "repo": "o/r", "ref": "v1", "targets": ["resident:assistant"]})
+    else:
+        st.raw["plugins"].append(_entry())
+        result = await tools_mod.plugin_update.handler({"name": "probe", "new_ref": "v2"})
+    payload = json.loads(result["content"][0]["text"])
+    assert payload["ok"] is True
+    assert payload["picture_hosts"] == expected
+
+
 async def test_resolved_observability_prefers_fresh_manifest(monkeypatch):
     """#241: the setup declaration must be read from the freshly-published
     manifest (the artifact just activated), NOT a resolve_all() snapshot that
@@ -147,6 +169,7 @@ async def test_resolved_observability_prefers_fresh_manifest(monkeypatch):
     STALE = {"name": "elevenlabs"}                      # old artifact: no setup
     FRESH = {"name": "elevenlabs",
              "casa": {"setupTool": "setup_elevenlabs_voicemail",
+                      "pictureHosts": ["cdn.example"],
                       "triggers": [{"name": "voicemail"}]}}
     rp = types.SimpleNamespace(name="elevenlabs", manifest=STALE,
                                manifest_name="elevenlabs")
@@ -164,6 +187,7 @@ async def test_resolved_observability_prefers_fresh_manifest(monkeypatch):
         "elevenlabs")["setup_tool"] is None
     # The fix: the freshly-published manifest is authoritative.
     fresh = tools_mod._resolved_observability("elevenlabs", manifest=FRESH)
+    assert fresh["picture_hosts"] == ["cdn.example"]
     assert fresh["setup_tool"] == "setup_elevenlabs_voicemail"
     # #451: there is no setup_via_consent any more — nothing classifies a
     # runner at mutation time, because there is only one runner.
