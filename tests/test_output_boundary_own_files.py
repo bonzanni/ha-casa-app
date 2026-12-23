@@ -257,6 +257,42 @@ async def test_a_refused_or_failed_share_records_no_hand_off(inbox, handoff, mon
         "(Alex hasn't opened “a.pdf”.)",)
 
 
+async def test_sharing_a_file_marks_that_file_as_handed_on_and_no_other(inbox, handoff):
+    """#1829: the mark is what lets a full inbox drop the file. It goes on the
+    file that was copied, by Casa's own name for it — here the second file's
+    display name is the first file's Casa name."""
+    first = (await inbox.publish(PDF, ".pdf", "a.pdf")).name
+    second = (await inbox.publish(PDF, ".pdf", first)).name
+    f = next(x for x in inbox.list_files() if x.name == second)
+    text = await _call(tools.share_inbound_file, {"path": f.path}, _scope())
+    assert text.startswith("Shared ")
+    assert inbox.handed_on(second) and not inbox.handed_on(first)
+
+
+async def test_a_share_that_did_not_happen_marks_nothing(inbox, handoff, monkeypatch):
+    name = (await inbox.publish(PDF, ".pdf", "a.pdf")).name
+    [f] = inbox.list_files()
+    await _call(tools.share_inbound_file, {"path": f.path + ".nope"}, _scope())
+
+    def boom(*a, **k):
+        raise casa_handoff.HandoffError("storage_failed", "disk full")
+    monkeypatch.setattr(casa_handoff, "publish", boom)
+    await _call(tools.share_inbound_file, {"path": f.path}, _scope())
+    assert not inbox.handed_on(name)
+
+
+async def test_a_mark_that_cannot_be_written_does_not_fail_the_share(
+        inbox, handoff, monkeypatch):
+    await inbox.publish(PDF, ".pdf", "a.pdf")
+    [f] = inbox.list_files()
+
+    def boom(name):
+        raise OSError(28, "no space")
+    monkeypatch.setattr(inbox, "mark_handed_on", boom)
+    text = await _call(tools.share_inbound_file, {"path": f.path}, _scope())
+    assert text.startswith("Shared ")
+
+
 async def test_a_share_with_no_handoff_folder_records_no_hand_off(inbox, monkeypatch):
     await inbox.publish(PDF, ".pdf", "a.pdf")
     [f] = inbox.list_files()

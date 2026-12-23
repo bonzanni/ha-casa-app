@@ -77,8 +77,9 @@ this file" into "mail this credential".
 
 **Sharing an inbound file copies it.** `share_inbound_file(path)` takes a path exactly as
 `list_inbound_files` shows it, publishes a copy as producer `casa` under the operator's
-filename, and returns the handoff path plus the seven-day retention. The inbox copy is
-untouched and keeps its own retention. A share that published its copy counts, for the
+filename, and returns the handoff path plus the seven-day retention. The inbox copy
+stays and is marked as handed on: a full inbox may drop it for a new file before its own
+retention ends ([`inbound-files.md`](inbound-files.md)). A share that published its copy counts, for the
 turn that made it, as acting on that file: for a file the turn's obligation holds, it clears the "hasn't opened" line as a
 successful `Read` does ([`output-boundary.md`](output-boundary.md)); a refused or failed share
 records nothing. A file with no recorded operator name is named by its

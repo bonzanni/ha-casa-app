@@ -276,6 +276,136 @@ async def test_a_full_folder_refuses_and_evicts_nothing(inbox, monkeypatch):
     assert _staging(inbox) == []
 
 
+# -- room made from files already handed to a plugin (#1829) ------------------
+
+def _meta(ib):
+    return sorted(os.listdir(ib.meta_dir))
+
+
+async def _stored(ib, n, data=PDF):
+    """``n`` published files, oldest first, each with a publication time of its own."""
+    names = []
+    for i in range(n):
+        names.append((await ib.publish(data, ".pdf", f"{i}.pdf")).name)
+        time.sleep(0.002)
+    return names
+
+
+async def test_a_full_folder_drops_the_oldest_handed_on_file_for_a_new_one(
+        inbox, monkeypatch, caplog):
+    monkeypatch.setattr(ai, "MAX_FILES", 3)
+    a, b, c = await _stored(inbox, 3)
+    inbox.mark_handed_on(c)
+    inbox.mark_handed_on(b)
+    with caplog.at_level(logging.INFO, logger="agent_inbox"):
+        receipt = await inbox.publish(PDF, ".pdf", "fourth.pdf")
+    assert receipt.outcome is ai.Outcome.STORED
+    assert _ready(inbox) == sorted([a, c, receipt.name])      # b, the older marked one
+    assert f"{b}.json" not in _meta(inbox)
+    assert inbox.handed_on(c) and not inbox.handed_on(a)
+    assert [r.getMessage() for r in caplog.records if "made room" in r.getMessage()] == [
+        "inbox assistant: made room: dropped 1 handed-on file(s)"]
+
+
+async def test_handed_on_files_go_oldest_first_until_the_upload_fits(inbox, monkeypatch):
+    monkeypatch.setattr(ai, "MAX_BYTES", len(PDF) * 4)
+    a, b, c, d = await _stored(inbox, 4)
+    for name in (a, b, c, d):
+        inbox.mark_handed_on(name)
+    receipt = await inbox.publish(PDF + PDF[9:], ".pdf", "two-files-big.pdf")
+    assert receipt.outcome is ai.Outcome.STORED
+    assert _ready(inbox) == sorted([c, d, receipt.name])       # two went, no third
+
+
+async def test_when_handed_on_files_cannot_make_the_room_nothing_is_dropped(
+        inbox, monkeypatch):
+    monkeypatch.setattr(ai, "MAX_BYTES", len(PDF) * 3)
+    names = await _stored(inbox, 3)
+    inbox.mark_handed_on(names[0])
+    receipt = await inbox.publish(PDF + PDF[9:], ".pdf", "two-files-big.pdf")
+    assert receipt.outcome is ai.Outcome.FULL
+    assert _ready(inbox) == sorted(names)
+    assert inbox.handed_on(names[0])
+    assert _staging(inbox) == []
+
+
+async def test_a_file_that_was_not_handed_on_is_never_dropped_for_room(inbox, monkeypatch):
+    monkeypatch.setattr(ai, "MAX_FILES", 2)
+    names = await _stored(inbox, 2)
+    for _ in range(3):
+        assert (await inbox.publish(PDF, ".pdf", "more.pdf")).outcome is ai.Outcome.FULL
+    assert _ready(inbox) == sorted(names)
+
+
+async def test_room_that_handed_on_files_can_make_is_not_refused_before_the_download(
+        inbox, monkeypatch):
+    monkeypatch.setattr(ai, "MAX_FILES", 1)
+    [first] = await _stored(inbox, 1)
+    inbox.mark_handed_on(first)
+    fetched = False
+
+    async def fetch(cap):
+        nonlocal fetched
+        fetched = True
+        assert _ready(inbox) == [first]        # the early look removes nothing
+        return PDF
+    receipt = await inbox.receive(fetch, ext=".pdf", display_name="x.pdf",
+                                  declared_size=len(PDF))
+    assert fetched and receipt.outcome is ai.Outcome.STORED
+    assert _ready(inbox) == [receipt.name]
+
+
+async def test_a_mark_is_only_for_a_file_the_folder_holds_under_casas_name(inbox):
+    [stored] = await _stored(inbox, 1)
+    before = _meta(inbox)
+    gone = "1700000000000-0123456789abcdef.pdf"
+    for name in ("0.pdf", "../" + stored, stored + "x", gone, ""):
+        inbox.mark_handed_on(name)
+        assert not inbox.handed_on(name)
+    assert _meta(inbox) == before
+    assert not inbox.handed_on(stored)
+
+
+async def test_a_mark_keeps_the_name_the_operator_gave_the_file(inbox):
+    [stored] = await _stored(inbox, 1)
+    inbox.mark_handed_on(stored)
+    assert inbox.handed_on(stored)
+    assert [f.display_name for f in inbox.list_files()] == ["0.pdf"]
+    assert inbox.sweep() == {"foreign": 0, "expired": 0, "orphan_meta": 0}
+    assert inbox.handed_on(stored)
+
+
+async def test_a_file_whose_details_were_lost_can_still_be_marked(inbox, monkeypatch):
+    monkeypatch.setattr(ai, "MAX_FILES", 1)
+    [stored] = await _stored(inbox, 1)
+    os.unlink(os.path.join(inbox.meta_dir, f"{stored}.json"))
+    inbox.mark_handed_on(stored)
+    assert inbox.handed_on(stored)
+    assert (await inbox.publish(PDF, ".pdf", "next.pdf")).outcome is ai.Outcome.STORED
+    assert stored not in _ready(inbox)
+
+
+async def test_a_handed_on_file_that_cannot_be_removed_leaves_the_folder_full(
+        inbox, monkeypatch):
+    monkeypatch.setattr(ai, "MAX_FILES", 1)
+    [stored] = await _stored(inbox, 1)
+    inbox.mark_handed_on(stored)
+    real_unlink = os.unlink
+
+    def refuse(path, *a, **k):
+        if path == stored:
+            raise PermissionError(13, "no")
+        return real_unlink(path, *a, **k)
+    monkeypatch.setattr(ai.os, "unlink", refuse)
+    receipt = await inbox.publish(PDF, ".pdf", "next.pdf")
+    assert receipt.outcome is ai.Outcome.FULL
+    assert _ready(inbox) == [stored]
+
+
+def test_the_limits():
+    assert (ai.MAX_FILES, ai.MAX_BYTES) == (200, 1024 * 1024 * 1024)
+
+
 async def test_a_full_folder_is_refused_before_downloading(inbox, monkeypatch):
     monkeypatch.setattr(ai, "MAX_FILES", 1)
     await inbox.publish(PDF, ".pdf", "first.pdf")
@@ -353,13 +483,13 @@ async def test_two_uploads_cannot_both_pass_the_ceiling(inbox, monkeypatch):
     and both would publish."""
     monkeypatch.setattr(ai, "MAX_FILES", 2)
     await inbox.publish(PDF, ".pdf", "first.pdf")
-    real_check = inbox._capacity_ok
+    real_check = inbox._make_room
 
-    def slow_check(incoming):
-        ok = real_check(incoming)
+    def slow_check(incoming, **kw):
+        ok = real_check(incoming, **kw)
         time.sleep(0.1)          # widen the window between check and rename
         return ok
-    monkeypatch.setattr(inbox, "_capacity_ok", slow_check)
+    monkeypatch.setattr(inbox, "_make_room", slow_check)
     a, b = await asyncio.gather(inbox.publish(PDF, ".pdf", "a.pdf"),
                                 inbox.publish(PDF, ".pdf", "b.pdf"))
     assert sorted([a.outcome.value, b.outcome.value]) == ["full", "stored"]

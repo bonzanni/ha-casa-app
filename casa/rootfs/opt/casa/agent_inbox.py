@@ -25,8 +25,10 @@ in ``hooks.py`` is lexical and does not resolve links.
 
 What this module deliberately does NOT do:
 
-* evict to make room — a full folder refuses the next upload; the only deletion
-  of an acknowledged file is age;
+* drop a file that was not handed to a plugin to make room — a full folder
+  drops only files ``share_inbound_file`` already copied to the handoff folder
+  (``Inbox.mark_handed_on``), oldest first, and refuses the upload when that
+  cannot make the room; every other acknowledged file is deleted only by age;
 * sweep ``staging/`` by age — an unlinked ``.part`` still open keeps its inode
   and fails at rename. Instead a download is held in memory (bounded by the cap)
   under a deadline, so a hung download leaves nothing on disk; a ``.part`` exists
@@ -72,9 +74,10 @@ _MB = 1024 * 1024
 CAP_BYTES = 8 * _MB
 #: Retention of an acknowledged file. The acknowledgement promises it.
 RETENTION_S = 7 * 24 * 3600
-#: Per-role capacity, enforced at publication. Full means refuse, never evict.
-MAX_FILES = 50
-MAX_BYTES = 200 * _MB
+#: Per-role capacity, enforced at publication. A full folder drops files
+#: already handed to a plugin and otherwise refuses (``Inbox._make_room``).
+MAX_FILES = 200
+MAX_BYTES = 1024 * _MB
 #: Deadline on one download. The bytes are in memory until then, so hitting it
 #: leaves nothing on disk.
 UPLOAD_DEADLINE_S = 300
@@ -283,7 +286,8 @@ class Inbox:
           Age comes from the name, not ``mtime``: nothing can re-date it.
         * A meta file whose published file is gone is removed.
 
-        Never removes a file for capacity."""
+        Never removes a file for capacity: that is ``_make_room``'s, at an
+        upload."""
         assert self._ready_fd is not None and self._meta_fd is not None
         now_s = time.time() if now is None else now
         stats = {"foreign": 0, "expired": 0, "orphan_meta": 0}
@@ -377,16 +381,8 @@ class Inbox:
         return self._display_name(name)
 
     def _display_name(self, name: str) -> str:
-        try:
-            with open(os.path.join(self.meta_dir, f"{name}.json"),
-                      encoding="utf-8") as fh:
-                meta = json.load(fh)
-            dn = meta.get("display_name")
-            if isinstance(dn, str) and dn:
-                return dn
-        except (OSError, ValueError):
-            pass
-        return name
+        dn = self._read_meta(name).get("display_name")
+        return dn if isinstance(dn, str) and dn else name
 
     # -- publication ------------------------------------------------------
 
@@ -424,23 +420,102 @@ class Inbox:
         except OSError as exc:
             logger.warning("inbox %s: could not remove %s: %s", self.role, part, exc)
 
-    def _capacity_ok(self, incoming: int) -> bool:
-        """Counts every entry in ``ready/`` — a foreign entry the sweep has not
-        removed yet still occupies space. ``lstat`` only: bounded work, fit to
-        run inside the publication lock."""
+    def _read_meta(self, name: str) -> dict:
+        try:
+            with open(os.path.join(self.meta_dir, f"{name}.json"),
+                      encoding="utf-8") as fh:
+                meta = json.load(fh)
+        except (OSError, ValueError):
+            return {}
+        return meta if isinstance(meta, dict) else {}
+
+    def _published(self, entry: str) -> bool:
+        """Is ``entry`` a regular, single-link file of ``ready/`` under a
+        Casa name?"""
+        assert self._ready_fd is not None
+        m = _NAME_RE.match(entry)
+        if m is None or m.group(3) not in INBOUND_POLICIES:
+            return False
+        try:
+            st = os.lstat(entry, dir_fd=self._ready_fd)
+        except OSError:
+            return False
+        return stat.S_ISREG(st.st_mode) and st.st_nlink == 1
+
+    def mark_handed_on(self, name: str) -> None:
+        """Record that the published file ``name`` (Casa's name for it, never
+        the operator's) was copied to the plugin handoff folder. A marked file
+        is what ``_make_room`` may drop when the folder is full. Anything that
+        is not a published file of this folder is left alone."""
+        if not self._published(name):
+            return
+        meta = self._read_meta(name)
+        meta["handed_on"] = True
+        atomic_io.atomic_write_json(
+            os.path.join(self.meta_dir, f"{name}.json"), meta, mode=0o600)
+
+    def handed_on(self, name: str) -> bool:
+        return self._published(name) and self._read_meta(name).get("handed_on") is True
+
+    def _make_room(self, incoming: int, *, drop: bool) -> bool:
+        """Is there room for ``incoming`` more bytes in one more file, counting
+        the room that files already handed to a plugin can give?
+
+        Counts every entry in ``ready/`` — a foreign entry the sweep has not
+        removed yet still occupies space. When the folder is full, published
+        files that carry the mark are counted out, oldest publication first,
+        until the upload fits. If it then fits and ``drop`` is set, exactly
+        those files and their metas are removed; if it cannot fit, nothing is
+        removed. A file without the mark is never counted out. ``lstat`` plus,
+        in the full case only, one small meta read per published file: bounded
+        work, fit to run inside the publication lock."""
         assert self._ready_fd is not None
         count = 0
         total = 0
+        published: list[tuple[int, str, int]] = []
         for entry in os.listdir(self._ready_fd):
             try:
-                total += os.lstat(entry, dir_fd=self._ready_fd).st_size
+                st = os.lstat(entry, dir_fd=self._ready_fd)
             except FileNotFoundError:
                 continue
             count += 1
-        return count < MAX_FILES and total + incoming <= MAX_BYTES
+            total += st.st_size
+            m = _NAME_RE.match(entry)
+            if (m is not None and m.group(3) in INBOUND_POLICIES
+                    and stat.S_ISREG(st.st_mode) and st.st_nlink == 1):
+                published.append((int(m.group(1)), entry, st.st_size))
+
+        def fits() -> bool:
+            return count < MAX_FILES and total + incoming <= MAX_BYTES
+
+        going: list[str] = []
+        for _published_ms, entry, size in sorted(published):
+            if fits():
+                break
+            if self._read_meta(entry).get("handed_on") is True:
+                going.append(entry)
+                count -= 1
+                total -= size
+        if not fits():
+            return False
+        if drop and going:
+            for entry in going:
+                try:
+                    os.unlink(entry, dir_fd=self._ready_fd)
+                except FileNotFoundError:
+                    pass
+                except OSError as exc:
+                    logger.warning("inbox %s: could not drop a handed-on file "
+                                   "for room: %s", self.role, exc)
+                    return False
+                self._drop_meta(entry)
+            logger.info("inbox %s: made room: dropped %d handed-on file(s)",
+                        self.role, len(going))
+        return True
 
     def _publish_locked(self, part: str, size: int, ext: str) -> tuple[Outcome, str]:
-        """The critical section: final quota scan, final ``fstat``, rename.
+        """The critical section: final quota scan — which is also where
+        handed-on files are dropped for room — final ``fstat``, rename.
         Bounded metadata work only — the file flush happened before the lock
         was taken and the directory flush happens after it is released.
 
@@ -448,7 +523,7 @@ class Inbox:
         here, immediately before the rename, so the seven days the
         acknowledgement promises start at publication, not before the flush."""
         assert self._staging_fd is not None and self._ready_fd is not None
-        if not self._capacity_ok(size):
+        if not self._make_room(size, drop=True):
             return Outcome.FULL, ""
         fd = os.open(part, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC,
                      dir_fd=self._staging_fd)
@@ -547,9 +622,11 @@ class Inbox:
         and would orphan the file it was creating."""
         if declared_size is not None and declared_size > CAP_BYTES:
             return Receipt(Outcome.TOO_LARGE, size=declared_size)
-        # Early and non-authoritative: spares a download into a full folder. The
-        # authoritative check is the one under the lock at publication.
-        if not await asyncio.to_thread(self._capacity_ok, declared_size or 0):
+        # Early and non-authoritative: spares a download into a folder that is
+        # full even without its handed-on files. It removes nothing; the check
+        # that decides, and drops, is the one under the lock at publication.
+        if not await asyncio.to_thread(
+                lambda: self._make_room(declared_size or 0, drop=False)):
             return Receipt(Outcome.FULL)
         try:
             async with asyncio.timeout(UPLOAD_DEADLINE_S):

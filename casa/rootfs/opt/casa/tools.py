@@ -8286,7 +8286,8 @@ async def list_inbound_files(args: dict) -> dict:
     "under the name the operator gave the file, to pass to the plugin tool "
     "that needs it (for example as an email attachment). Call it whenever a "
     "plugin tool needs one of those files — the operator does not need to be "
-    "asked. The shared copy is kept 7 days; your own copy is unchanged.",
+    "asked. The shared copy is kept 7 days; your own copy stays until its "
+    "7 days are up, or until your inbox is full and needs the room.",
     {"path": str},
 )
 async def share_inbound_file(args: dict) -> dict:
@@ -8325,6 +8326,13 @@ async def share_inbound_file(args: dict) -> dict:
     _scope = _current_scope(_origin)
     if _scope is not None:
         _scope.note_handed_off(match.path)
+    # #1829: the copy exists, so a full inbox may drop this file for a new
+    # one. By Casa's name for the file; best-effort — an unmarked file is
+    # only kept its full seven days.
+    try:
+        await asyncio.to_thread(inbox.mark_handed_on, match.name)
+    except OSError as exc:
+        logger.warning("share_inbound_file: hand-on mark not written: %s", exc)
     return _text_result(
         f'Shared "{out["filename"]}". Pass this path to the plugin tool:\n'
         f'{out["path"]}\nThe shared copy is kept {casa_handoff.RETENTION_S // 86400} days.')
