@@ -35,8 +35,9 @@ environment (`plugin_continuations.sweep_server`) and calls the tool through
 are every loaded specialist's resolved plugins that declare the tool, by the sweep's own
 resolution (`plugin_stop.stop_plugins` over `plugin_continuations.declaring_plugins`). The
 answer is handed over from inside the client session, so the caller never waits for the
-server's teardown, which runs on in a tracked task that Casa's stop cancels and awaits
-(`plugin_stop.drain`, after the continuations drain).
+server's teardown, which runs on in a tracked task that Casa's stop awaits, cancelling only
+a call still waiting for its answer (`plugin_stop.drain`, after the continuations drain; the
+rule is in [`approval-card-lookup.md`](approval-card-lookup.md)).
 
 **What the tool answers.** Called with no arguments, `{"requests": [{"ref", "tasks",
 "state"}]}`: what is running. Called with `{"ref": "request:<key>"}`, the outcome of stopping

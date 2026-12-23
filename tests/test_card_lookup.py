@@ -498,3 +498,167 @@ async def test_for_call_starts_nothing_until_called(tmp_path, monkeypatch):
     finally:
         await cl.drain()
     assert len(_calls(rp)) == 1
+
+
+# -- Casa's stop and a server that lingers after its input closes (#1834) -----------------
+
+def _gone(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    return False
+
+
+@pytest.fixture
+async def casa_cancels():
+    """Each cancel of a plugin call that Casa's own code requests. The client library
+    cancels the same task from inside its scopes, so the task's own count says nothing."""
+    seen: list[str] = []
+
+    class _Task(asyncio.tasks._PyTask):
+        def cancel(self, msg=None):
+            caller = sys._getframe(1).f_code.co_filename
+            if "call_plugin_tool" in repr(self.get_coro()) and "site-packages" not in caller:
+                seen.append(Path(caller).name)
+            return super().cancel(msg)
+
+    loop = asyncio.get_running_loop()
+    loop.set_task_factory(lambda loop, coro, **kw: _Task(coro, loop=loop, **kw))
+    yield seen
+    loop.set_task_factory(None)
+
+
+async def _closing(task):
+    for _ in range(400):
+        if task in pc._CLOSING:
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("the call never left its session")
+
+
+async def _call(rp, **kw):
+    """A tracked plugin call as the lookup and the stop call start it."""
+    handed = asyncio.get_running_loop().create_future()
+    task = asyncio.create_task(pc.call_plugin_tool(
+        pc.sweep_server(rp), "describe_call", {"tool": "forget", "arguments": {}},
+        handed=handed, **kw))
+    return task, handed
+
+
+async def _in_the_call(rp):
+    for _ in range(400):
+        if _calls(rp):
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("the server never got the call")
+
+
+async def test_a_stop_right_after_an_answer_does_not_wait_for_a_lingering_server(tmp_path,
+                                                                                 casa_cancels):
+    rp = _plugin(tmp_path / "p", answer=_ANSWER, exit_delay=30)
+    assert await cl.lookup(rp, "describe_call", "forget", {}) == _LINES
+    await asyncio.sleep(0.3)
+    start = time.monotonic()
+    await cl.drain()
+    assert casa_cancels == []                     # left to the client's own shutdown
+    # The client's own sequence ended the server (two seconds, then it is terminated):
+    # well under the drain's grace, after which the call would be cancelled.
+    assert time.monotonic() - start < pc.DRAIN_GRACE_S - 0.5
+    assert not cl._TASKS
+    assert _gone(_pid(rp))
+
+
+async def test_a_call_that_failed_before_its_answer_is_left_to_shut_down_too(tmp_path, casa_cancels):
+    rp = _plugin(tmp_path / "p", tools=("forget",), exit_delay=30)    # the describe tool is not served
+    task, handed = await _call(rp)
+    await _closing(task)
+    assert not handed.done()
+    start = time.monotonic()
+    await pc.drain_calls({task})
+    assert casa_cancels == []
+    assert time.monotonic() - start < pc.DRAIN_GRACE_S - 0.5
+    assert isinstance(task.exception(), BaseException) and _gone(_pid(rp))
+
+
+async def test_a_call_that_is_shutting_its_server_down_is_not_cancelled(tmp_path):
+    rp = _plugin(tmp_path / "p", answer=_ANSWER, exit_delay=30)
+    task, handed = await _call(rp)
+    assert await handed == _ANSWER
+    await asyncio.sleep(0.1)
+    start = time.monotonic()
+    assert pc.cancel_call(task) is False
+    assert task.cancelling() == 0
+    assert await task == _ANSWER
+    assert time.monotonic() - start < 4.5
+    assert _gone(_pid(rp))
+
+
+async def test_a_call_waiting_for_its_answer_is_cancelled_once(tmp_path):
+    rp = _plugin(tmp_path / "p", delay=30)
+    task, _handed = await _call(rp)
+    await _in_the_call(rp)
+    start = time.monotonic()
+    assert pc.cancel_call(task) is True
+    assert pc.cancel_call(task) is False          # a second cancel would land in the shutdown
+    assert task.cancelling() == 1
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert time.monotonic() - start < 4.5
+    assert _gone(_pid(rp))
+
+
+async def test_a_lookup_cut_off_during_the_stop_cancels_its_call_once(tmp_path, monkeypatch,
+                                                                      casa_cancels):
+    """The stop's drain and the lookup's own budget both end the same call: one cancel."""
+    monkeypatch.setattr(cl, "LOOKUP_BUDGET_S", 0.6)
+    rp = _plugin(tmp_path / "p", delay=30)
+    looking = asyncio.create_task(cl.lookup(rp, "describe_call", "forget", {}))
+    await _in_the_call(rp)
+    draining = asyncio.create_task(cl.drain())    # cancels the call ...
+    assert await looking == ()                    # ... and then the budget runs out
+    await draining
+    assert casa_cancels == ["plugin_continuations.py"]
+    assert not cl._TASKS and _gone(_pid(rp))
+
+
+async def test_a_cancelled_lookup_cancels_its_call_once(tmp_path, casa_cancels):
+    rp = _plugin(tmp_path / "p", delay=30)
+    looking = asyncio.create_task(cl.lookup(rp, "describe_call", "forget", {}))
+    await _in_the_call(rp)
+    [call] = cl._TASKS
+    assert pc.cancel_call(call) is True           # as the stop's drain does
+    looking.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await looking
+    await cl.drain()
+    assert casa_cancels == ["plugin_continuations.py"]
+    assert _gone(_pid(rp))
+
+
+async def test_the_drain_ends_a_shutdown_that_does_not_end_by_itself(tmp_path, monkeypatch):
+    monkeypatch.setattr(pc, "DRAIN_GRACE_S", 0.5)
+    rp = _plugin(tmp_path / "p", answer=_ANSWER, exit_delay=30)
+    task, handed = await _call(rp)
+    assert await handed == _ANSWER
+    await asyncio.sleep(0.3)
+    task.cancel()             # a cancel inside the shutdown: nothing ends the server now
+    await asyncio.sleep(0.2)
+    start = time.monotonic()
+    await pc.drain_calls({task})
+    assert 0.4 < time.monotonic() - start < 2.5
+    assert task.done() and _gone(_pid(rp))
+
+
+async def test_a_call_that_has_ended_is_not_cancelled():
+    async def _ended():
+        return "x"
+    task = asyncio.create_task(_ended())
+    assert await task == "x"
+    assert pc.cancel_call(task) is False
+
+
+async def test_the_drain_of_nothing_returns_at_once():
+    start = time.monotonic()
+    await pc.drain_calls(set())
+    assert time.monotonic() - start < 0.1

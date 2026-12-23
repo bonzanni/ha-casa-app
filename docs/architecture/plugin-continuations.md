@@ -225,7 +225,7 @@ pass is skipped and logged; the next minute tries again. An unusable `sweep_agai
 nothing, and an unusable `unless_delivered` holds nothing. **Casa restarts.** The queue is
 empty; bindings survive, so the first sweep re-finds every run still needing a driver.
 **Casa stops.** Pending and running continuations are cancelled, then any stop call still
-tearing down its server (`plugin_stop.drain`), before delegation settlements drain; a running turn is cancelled and given its bounded teardown before its
+tearing down its server is awaited (`plugin_stop.drain`), before delegation settlements drain; a running turn is cancelled and given its bounded teardown before its
 lane and permit are released.
 
 ## Extension points

@@ -102,7 +102,7 @@ async def lookup(rp, describe_tool: str, tool: str, args: dict) -> tuple[CardLin
             await asyncio.wait({handed, task}, timeout=LOOKUP_BUDGET_S,
                                return_when=asyncio.FIRST_COMPLETED)
         except asyncio.CancelledError:
-            task.cancel()
+            plugin_continuations.cancel_call(task)
             # An error answer may have arrived just as the caller was cancelled.
             if not handed.cancel() and not handed.cancelled():
                 handed.exception()
@@ -120,7 +120,7 @@ async def lookup(rp, describe_tool: str, tool: str, args: dict) -> tuple[CardLin
                 raise RuntimeError("no answer handed over")
         else:
             handed.cancel()
-            task.cancel()
+            plugin_continuations.cancel_call(task)
             logger.info("card lookup for %s: no answer in time", rp.name)
     except plugin_continuations.PluginToolError:
         logger.info("card lookup for %s: error answer", rp.name)
@@ -152,9 +152,5 @@ def for_call(artifact_id: str, tool: str, args: dict) -> Callable[[], Awaitable[
 
 
 async def drain() -> None:
-    """Cancel outstanding calls and wait for their servers to shut down."""
-    tasks = list(_TASKS)
-    for task in tasks:
-        if not task.cancelling():
-            task.cancel()
-    await asyncio.gather(*tasks, return_exceptions=True)
+    """At Casa's stop: end outstanding calls and wait for their servers to shut down."""
+    await plugin_continuations.drain_calls(_TASKS)

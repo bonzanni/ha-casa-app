@@ -66,6 +66,7 @@ import os
 import re
 import time
 import uuid
+import weakref
 from pathlib import Path
 from typing import Any
 
@@ -594,13 +595,52 @@ class PluginToolError(RuntimeError):
     """The plugin flagged its answer as a tool error."""
 
 
+#: The calls that have left their client session: from there the MCP stdio client shuts
+#: the server down by itself (it closes the server's input, waits about two seconds, then
+#: terminates the process group and, about two more seconds later, kills it). A cancel
+#: delivered inside that sequence is not its timeout: it switches the terminating step
+#: off, and the process is then waited for with nothing ending it.
+_CLOSING: "weakref.WeakSet[asyncio.Task]" = weakref.WeakSet()
+
+#: How long Casa's stop waits for tracked calls to end by themselves before it cancels
+#: what is left: a little more than the client's own shutdown takes at most.
+DRAIN_GRACE_S = 5.0
+
+
+def cancel_call(task: asyncio.Task) -> bool:
+    """Cancel a tracked :func:`call_plugin_tool` task, unless it is already shutting its
+    server down or already being cancelled: a cancel then would land in that shutdown
+    (``_CLOSING``). True when the cancel was requested."""
+    if task in _CLOSING or task.cancelling():
+        return False
+    return task.cancel()
+
+
+async def drain_calls(tasks) -> None:
+    """At Casa's stop: end the tracked plugin calls and wait for their servers. A call
+    still waiting for its answer is cancelled; one that is shutting its server down is
+    left to it. What has not ended after ``DRAIN_GRACE_S`` is cancelled outright, which
+    ends the wait and the server process the client started; a process that one started
+    is not reached by that."""
+    tasks = [t for t in tasks if not t.done()]
+    if not tasks:
+        return
+    for t in tasks:
+        cancel_call(t)
+    _, late = await asyncio.wait(tasks, timeout=DRAIN_GRACE_S)
+    for t in late:
+        t.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+
+
 async def call_plugin_tool(server: dict, tool: str, args: dict, *,
                            handed: "asyncio.Future | None" = None, reject_error: bool = False) -> str:
     """Start the server, call *tool* with *args*, return the result's text. With *handed*,
     the text is also set on that future from inside the client session, so a caller waiting
     on it never waits for the stdio teardown, which goes on in this coroutine. With
     *reject_error*, an answer flagged as an error sets PluginToolError on the future
-    at once and raises it here after teardown."""
+    at once and raises it here after teardown. A caller that keeps the task ends it with
+    :func:`cancel_call`, never with a bare cancel."""
     from mcp import ClientSession
     from mcp.client.stdio import StdioServerParameters, stdio_client
 
@@ -608,20 +648,26 @@ async def call_plugin_tool(server: dict, tool: str, args: dict, *,
                                    env=server["env"], cwd=server["cwd"])
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
-            await session.initialize()
-            listed = await session.list_tools()
-            if tool not in {t.name for t in listed.tools}:
-                raise LookupError("the declared tool is not served")
-            result = await session.call_tool(tool, args)
-            error = None
-            if reject_error and result.isError:
-                error = PluginToolError("the plugin reported a tool error")
-                if handed is not None and not handed.done():
-                    handed.set_exception(error)
-            else:
-                text = "".join(getattr(c, "text", "") for c in (result.content or []))
-                if handed is not None and not handed.done():
-                    handed.set_result(text)
+            try:
+                await session.initialize()
+                listed = await session.list_tools()
+                if tool not in {t.name for t in listed.tools}:
+                    raise LookupError("the declared tool is not served")
+                result = await session.call_tool(tool, args)
+                error = None
+                if reject_error and result.isError:
+                    error = PluginToolError("the plugin reported a tool error")
+                    if handed is not None and not handed.done():
+                        handed.set_exception(error)
+                else:
+                    text = "".join(getattr(c, "text", "") for c in (result.content or []))
+                    if handed is not None and not handed.done():
+                        handed.set_result(text)
+            finally:
+                # However the session's body ended: the shutdown starts here.
+                current = asyncio.current_task()
+                if current is not None:
+                    _CLOSING.add(current)
     # Raising inside either context would wrap the error in an exception group.
     if error is not None:
         raise error

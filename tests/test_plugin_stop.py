@@ -34,6 +34,7 @@ from channels.telegram import TelegramChannel, _parse_callback_data
 from config import AgentConfig, CharacterConfig, MemoryConfig
 from plugin_registry import ResolutionResult, ResolvedPlugin
 from telegram_channel_double import make_transport
+from test_card_lookup import casa_cancels  # noqa: F401 — the fixture
 from two_endpoints import CASA_BOT
 
 try:
@@ -1112,3 +1113,35 @@ async def test_a_card_sent_with_a_reply_keyboard_cannot_be_edited_and_is_a_quiet
     assert len(tries) == 2
     assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
     assert sum("can't be edited" in r.getMessage() for r in caplog.records) == 2
+
+
+# -- Casa's stop and a server that lingers after its input closes (#1834) -----------------
+
+async def test_a_stop_of_casa_right_after_the_answer_does_not_wait_for_a_lingering_server(
+        env, casa_cancels):
+    rp = env.use(_plugin(env.tmp / "p", exit_delay=30))
+    out = await plugin_stop.call_stop(rp, "stop_runs", {"ref": "request:k1"})
+    assert out["outcome"] == "stopped"
+    await asyncio.sleep(0.3)
+    start = time.monotonic()
+    await plugin_stop.drain()
+    assert casa_cancels == []                     # left to the client's own shutdown
+    # the client's own sequence ended the server, well inside the drain's grace
+    assert time.monotonic() - start < pc.DRAIN_GRACE_S - 0.5
+    assert not plugin_stop._TASKS
+
+
+async def test_a_stop_call_cut_off_during_casas_stop_is_cancelled_once(env, monkeypatch,
+                                                                       casa_cancels):
+    monkeypatch.setattr(plugin_stop, "STOP_CALL_TIMEOUT_S", 0.6)
+    rp = env.use(_plugin(env.tmp / "p", delay=30))
+    calling = asyncio.create_task(plugin_stop.call_stop(rp, "stop_runs", {"ref": "request:k1"}))
+    for _ in range(400):
+        if _calls(rp):
+            break
+        await asyncio.sleep(0.01)
+    draining = asyncio.create_task(plugin_stop.drain())     # cancels the call ...
+    assert await calling == {"outcome": "not_taken"}        # ... and then its time runs out
+    await draining
+    assert casa_cancels == ["plugin_continuations.py"]
+    assert not plugin_stop._TASKS

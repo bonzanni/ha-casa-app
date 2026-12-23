@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.400.3] - 2026-12-23
+
+### Fixed
+
+- Stopping or restarting Casa right after a plugin answered an approval card's lookup or a Stop no longer waits for a plugin server that is slow to exit. The stop cancelled the call in the middle of the server's shutdown, which switched off the step that ends the server, so Casa waited for as long as the server lingered (#1834).
+
 ## [0.400.2] - 2026-12-23
 
 ### Security
