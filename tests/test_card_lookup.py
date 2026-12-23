@@ -4,13 +4,21 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import logging
+import os
+import shutil
 import sys
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+import card_lookup as cl
 import plugin_continuations as pc
 import plugin_store
+import tool_descriptions as td
+from approval_card import CardLine
 from plugin_registry import ResolvedPlugin
 
 DESCRIBE_SERVER = r'''
@@ -50,12 +58,13 @@ time.sleep(float(os.environ.get("EXIT_DELAY", "0")))
 
 def _plugin(root: Path, *, answer='{"lines": []}', is_error=False, delay=0.0, init_delay=0.0,
             exit_delay=0.0, declare="describe_call", protected=("forget",), name="bank-feed",
-            artifact="art-1") -> ResolvedPlugin:
+            artifact="art-1", tools=("describe_call", "forget")) -> ResolvedPlugin:
     root.mkdir(parents=True, exist_ok=True)
     (root / "srv.py").write_text(DESCRIBE_SERVER)
     (root / ".mcp.json").write_text(json.dumps({"mcpServers": {name: {
         "command": sys.executable, "args": ["${CLAUDE_PLUGIN_ROOT}/srv.py"],
         "env": {"CALLS_OUT": str(root / "calls.jsonl"), "PID_OUT": str(root / "pid"),
+                "TOOLS": json.dumps(tools),
                 "DELAY": str(delay), "INIT_DELAY": str(init_delay), "EXIT_DELAY": str(exit_delay)}}}}))
     if is_error:
         (root / "is_error").touch()
@@ -177,3 +186,308 @@ def test_the_store_reads_the_key_in_one_place_only():
     own = inspect.getsource(plugin_store.manifest_describe_tool)
     assert src.count("describeTool") == own.count("describeTool")      # no other reader: not validate_manifest, not artifact_verdict
     assert src.count("manifest_describe_tool(") == 1                   # its def; the store never calls it
+
+
+def test_the_limits_are_the_agreed_ones():
+    assert (cl.LOOKUP_BUDGET_S, cl.LINES_MAX, cl.LABEL_MAX, cl.VALUE_MAX) == (4.0, 3, 32, 120)
+
+
+def test_parse_keeps_label_and_value():
+    assert cl.parse_answer('{"lines":[{"label":"Account","value":"Savings, ING"}]}') == (CardLine("Account", "Savings, ING"),)
+
+
+def test_parse_ignores_other_keys():
+    text = '{"lines":[{"label":"A","value":"b","argument":"x","sensitive":true}],"text":"SANDBOX"}'
+    assert cl.parse_answer(text) == (CardLine("A", "b"),)
+
+
+@pytest.mark.parametrize("oversized", [{"label": "x" * 33, "value": "b"},
+                                       {"label": "A", "value": "x" * 121}])
+def test_parse_drops_only_the_line_that_does_not_fit(oversized):
+    rows = [{"label": "A", "value": "first"}, oversized, {"label": "B", "value": "last"}]
+    assert cl.parse_answer(json.dumps({"lines": rows})) == (CardLine("A", "first"), CardLine("B", "last"))
+
+
+def test_parse_is_quick_on_long_runs():
+    for value, expected in [("Account" + " " * 2_000_000 + "value", (CardLine("B", "last"),)),
+                            ("\n" * 1_000_000 + "ok", (CardLine("A", "ok"), CardLine("B", "last")))]:
+        text = json.dumps({"lines": [{"label": "A", "value": value}, {"label": "B", "value": "last"}]})
+        start = time.monotonic()
+        assert cl.parse_answer(text) == expected
+        assert time.monotonic() - start < 0.5
+
+
+def test_parse_survives_deep_nesting():
+    assert cl.parse_answer("[" * 10_000 + "]" * 10_000) == ()
+
+
+def test_parse_keeps_at_most_three():
+    rows = [{"label": "A", "value": str(i)} for i in range(5)]
+    assert cl.parse_answer(json.dumps({"lines": rows})) == (
+        CardLine("A", "0"), CardLine("A", "1"), CardLine("A", "2"))
+
+
+def test_parse_skips_a_line_out_of_shape():
+    rows = ["bad", {"label": "A"}, {"label": 7, "value": "b"}, {"label": "", "value": "b"},
+            {"label": "A", "value": "   "}]
+    rows.extend({"label": "A", "value": v} for v in (7, True, None, ["x"], {"a": 1}))
+    rows.append({"label": "B", "value": "last"})
+    assert cl.parse_answer(json.dumps({"lines": rows})) == (CardLine("B", "last"),)
+
+
+@pytest.mark.parametrize("field,limit", [("label", 32), ("value", 120)])
+def test_parse_limits_are_inclusive(field, limit):
+    def row(text):
+        return {"label": "A", "value": "b", field: text}
+
+    full = "x" * limit
+    astral = "🏦" * limit
+    rows = [row(full), row(full + "x"), row(astral), row(full[:-1] + "\u202e"),
+            row("  \n" + full + " \n ")]
+    assert cl.parse_answer(json.dumps({"lines": rows})) == (
+        CardLine(**row(full)), CardLine(**row(astral)), CardLine(**row(full)))
+
+
+@pytest.mark.parametrize("field", ["label", "value"])
+def test_parse_cleans_label_and_value_alike(field):
+    for raw, clean in [("Sav\n ings", "Sav ings"), ("a\r\n\r\nb", "a b"), ("a\n \nb", "a b"),
+                       ("Account  12", "Account  12"), ("safe\u202egpj", r"safe\u202egpj")]:
+        row = {"label": "A", "value": "b", field: raw}
+        assert cl.parse_answer(json.dumps({"lines": [row]})) == (CardLine(**{**row, field: clean}),)
+
+
+def test_parse_of_anything_else_is_no_lines():
+    valid = '{"lines":[{"label":"A","value":"b"}]}'
+    for text in ("", "not json", "[]", '{"lines": 3}', '{"line": []}', "Error: " + valid,
+                 f"```json\n{valid}\n```"):
+        assert cl.parse_answer(text) == ()
+
+
+def test_a_long_ignored_key_costs_no_line():
+    text = json.dumps({"lines": [{"label": "A", "value": "b"}], "text": "x" * 5_000_000})
+    start = time.monotonic()
+    assert cl.parse_answer(text) == (CardLine("A", "b"),)
+    assert time.monotonic() - start < 0.5
+
+
+_ANSWER = '{"lines":[{"label":"Account","value":"Savings, ING"}]}'
+_LINES = (CardLine("Account", "Savings, ING"),)
+
+
+async def test_lookup_asks_once_with_the_tool_and_its_arguments(tmp_path):
+    rp = _plugin(tmp_path / "p", answer='{"lines":[{"label":"Account","value":"Savings, ING"}]}')
+    try:
+        lines = await cl.lookup(rp, "describe_call", "forget", {"account_id": "3f9c"})
+    finally:
+        await cl.drain()
+    assert lines == (CardLine("Account", "Savings, ING"),)
+    assert _calls(rp) == [{"tool": "describe_call", "args": {"tool": "forget", "arguments": {"account_id": "3f9c"}}}]
+
+
+async def test_nothing_is_remembered_between_lookups(tmp_path):
+    rp = _plugin(tmp_path / "p", answer=_ANSWER)
+    args = {"account_id": "3f9c"}
+    try:
+        assert await cl.lookup(rp, "describe_call", "forget", args) == _LINES
+        _set_answer(rp, '{"lines":[{"label":"Account","value":"Current"}]}')
+        assert await cl.lookup(rp, "describe_call", "forget", args) == (CardLine("Account", "Current"),)
+    finally:
+        await cl.drain()
+    assert _calls(rp) == [{"tool": "describe_call", "args": {"tool": "forget", "arguments": args}}] * 2
+
+
+def _logs(caplog):
+    return [record for record in caplog.records if record.name == "card_lookup"]
+
+
+@pytest.mark.parametrize("case,reason,calls", [
+    ("error", "error answer", 1),
+    ("unserved", "failed: LookupError", 0),
+    ("slow", "no answer in time", 1),
+    ("malformed", "answer not readable", 1),
+    ("two_servers", "no single stdio server", 0),
+    ("gone", "no single stdio server", 0),
+    ("no_program", "failed: ", 0),
+])
+async def test_each_failure_gives_no_lines_one_log_line_and_no_retry(
+        tmp_path, monkeypatch, caplog, case, reason, calls):
+    root = tmp_path / "p"
+    rp = _plugin(root, answer="not json" if case == "malformed" else _ANSWER,
+                 is_error=case == "error", delay=5 if case == "slow" else 0)
+    if case == "slow":
+        monkeypatch.setattr(cl, "LOOKUP_BUDGET_S", 0.4)
+    elif case == "gone":
+        shutil.rmtree(rp.path)
+    elif case in ("two_servers", "no_program"):
+        config = root / ".mcp.json"
+        servers = json.loads(config.read_text())["mcpServers"]
+        if case == "two_servers":
+            servers["second"] = servers[rp.name]
+        else:
+            servers[rp.name]["command"] = str(root / "no-such-program")
+        config.write_text(json.dumps({"mcpServers": servers}))
+
+    with caplog.at_level(logging.INFO, logger="card_lookup"):
+        try:
+            assert await cl.lookup(rp, "other" if case == "unserved" else "describe_call", "forget", {}) == ()
+        finally:
+            await cl.drain()
+    record, = _logs(caplog)
+    assert record.levelno == logging.INFO
+    assert rp.name in record.getMessage() and reason in record.getMessage()
+    assert len(_calls(rp)) == calls
+
+
+async def test_an_empty_answer_logs_nothing(tmp_path, caplog):
+    rp = _plugin(tmp_path / "p")
+    with caplog.at_level(logging.INFO, logger="card_lookup"):
+        try:
+            assert await cl.lookup(rp, "describe_call", "forget", {}) == ()
+        finally:
+            await cl.drain()
+    assert _logs(caplog) == []
+    assert len(_calls(rp)) == 1
+
+
+async def test_one_budget_covers_start_and_answer(tmp_path, monkeypatch):
+    monkeypatch.setattr(cl, "LOOKUP_BUDGET_S", 1.0)
+    rp = _plugin(tmp_path / "p", answer=_ANSWER, init_delay=0.7, delay=0.7)
+    start = time.monotonic()
+    try:
+        assert await cl.lookup(rp, "describe_call", "forget", {}) == ()
+        assert time.monotonic() - start < 2.0
+        # A late answer must still let the call finish shutting down on its own.
+        await _wait_for_teardown()
+    finally:
+        await cl.drain()
+    assert len(_calls(rp)) == 1
+
+
+async def test_a_timely_answer_does_not_wait_for_the_server_to_exit(tmp_path):
+    rp = _plugin(tmp_path / "p", answer=_ANSWER, exit_delay=1.5)
+    start = time.monotonic()
+    try:
+        assert await cl.lookup(rp, "describe_call", "forget", {}) == _LINES
+        assert time.monotonic() - start < 1.0
+        assert cl._TASKS
+    finally:
+        await cl.drain()
+    assert not cl._TASKS
+    assert len(_calls(rp)) == 1
+
+
+async def test_drain_ends_a_lookup_still_tearing_down(tmp_path, monkeypatch):
+    monkeypatch.setattr(cl, "LOOKUP_BUDGET_S", 0.3)
+    rp = _plugin(tmp_path / "p", delay=30)
+    try:
+        assert await cl.lookup(rp, "describe_call", "forget", {}) == ()
+        assert cl._TASKS
+    finally:
+        await cl.drain()
+    assert not cl._TASKS
+    assert len(_calls(rp)) == 1
+    with pytest.raises(ProcessLookupError):
+        os.kill(_pid(rp), 0)
+
+
+async def _wait_for_teardown():
+    async with asyncio.timeout(8):
+        while cl._TASKS:
+            await asyncio.sleep(0.01)
+
+
+async def test_a_timed_out_lookup_shuts_its_server_down_by_itself(tmp_path, monkeypatch):
+    monkeypatch.setattr(cl, "LOOKUP_BUDGET_S", 0.3)
+    rp = _plugin(tmp_path / "p", delay=30)
+    try:
+        assert await cl.lookup(rp, "describe_call", "forget", {}) == ()
+        await _wait_for_teardown()
+        assert len(_calls(rp)) == 1
+        with pytest.raises(ProcessLookupError):
+            os.kill(_pid(rp), 0)
+    finally:
+        await cl.drain()
+
+
+async def test_cancelling_a_lookup_leaves_its_call_tracked(tmp_path):
+    rp = _plugin(tmp_path / "p", delay=30)
+    task = asyncio.create_task(cl.lookup(rp, "describe_call", "forget", {}))
+    try:
+        try:
+            async with asyncio.timeout(3):
+                while not _calls(rp):
+                    await asyncio.sleep(0.01)
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        assert cl._TASKS
+    finally:
+        await cl.drain()
+    assert not cl._TASKS
+    assert len(_calls(rp)) == 1
+    with pytest.raises(ProcessLookupError):
+        os.kill(_pid(rp), 0)
+
+
+async def test_plugin_for_gives_the_plugin_of_that_artifact_only(tmp_path):
+    first = _plugin(tmp_path / "first", artifact="art-1", tools=("forget",))
+    second = _plugin(tmp_path / "second", artifact="art-2", tools=("forget",))
+    td._reset_for_tests()
+    td.bind_loop(asyncio.get_running_loop())
+    td.schedule_fill(SimpleNamespace(plugins=[first, second]))
+    await asyncio.sleep(0)
+    try:
+        for rp in (first, second):
+            assert await td.described(rp.artifact_id, "forget") is not None
+            assert _calls(rp) == []
+        assert td.plugin_for("art-1") is first
+        assert td.plugin_for("art-2") is second
+        assert td.plugin_for("nope") is None
+    finally:
+        await asyncio.gather(*td._tasks)
+        td._reset_for_tests()                  # the registry is process-wide: leave it empty
+
+
+def test_for_call_is_none_without_a_declaration(tmp_path, monkeypatch):
+    rp = _plugin(tmp_path / "p", declare=None)
+    monkeypatch.setattr(td, "plugin_for", lambda aid: rp)
+    assert cl.for_call(rp.artifact_id, "forget", {}) is None
+
+
+def test_for_call_is_none_for_an_unknown_artifact(monkeypatch):
+    monkeypatch.setattr(td, "plugin_for", lambda aid: None)
+    assert cl.for_call("nope", "forget", {}) is None
+
+
+def test_for_call_reports_an_invalid_declaration_once(tmp_path, monkeypatch, caplog):
+    rp = _plugin(tmp_path / "p", declare=7, artifact="invalid")
+    monkeypatch.setattr(td, "plugin_for", lambda aid: rp)
+    with caplog.at_level(logging.INFO, logger="card_lookup"):
+        for _ in range(2):
+            assert cl.for_call(rp.artifact_id, "forget", {}) is None
+    record, = _logs(caplog)
+    assert record.levelno == logging.INFO and rp.name in record.getMessage()
+
+
+def test_for_call_never_raises(tmp_path, monkeypatch):
+    rp = _plugin(tmp_path / "p", artifact="broken")
+    monkeypatch.setattr(td, "plugin_for", lambda aid: rp)
+
+    def broken(manifest):
+        raise RuntimeError("unreadable declaration")
+
+    monkeypatch.setattr(plugin_store, "manifest_describe_tool", broken)
+    assert cl.for_call(rp.artifact_id, "forget", {}) is None
+
+
+async def test_for_call_starts_nothing_until_called(tmp_path, monkeypatch):
+    rp = _plugin(tmp_path / "p", answer=_ANSWER)
+    monkeypatch.setattr(td, "plugin_for", lambda aid: rp)
+    ask = cl.for_call(rp.artifact_id, "forget", {})
+    assert _calls(rp) == [] and not (Path(rp.path) / "pid").exists()
+    try:
+        assert await ask() == _LINES
+    finally:
+        await cl.drain()
+    assert len(_calls(rp)) == 1
