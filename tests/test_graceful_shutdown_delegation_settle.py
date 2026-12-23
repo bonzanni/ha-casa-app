@@ -216,3 +216,53 @@ def test_without_a_bus_the_bare_settle_tail_is_still_drained(
     assert row.orphan_notification_pending is False
     # It still owes its announcement, so recovery returns it — unconverted.
     assert facts["recovered"] == 1
+
+
+def test_the_stop_waits_for_lookups_still_tearing_down(monkeypatch, tmp_path):
+    """A card written while Casa stops can leave its lookup still shutting its
+    plugin server down. The cards are drained first (`CHALLENGES.drain`), so
+    the lookups are ended after that, and none is left running at the return.
+    The lookup is made to appear at the cards' drain: a drain placed ahead of
+    it would find nothing to end."""
+    import card_lookup
+    import casa_core
+    from job_registry import JobRegistry
+
+    seen: dict = {}
+
+    async def _main():
+        registry = JobRegistry(tmp_path / "jobs.json")
+        await registry.load()
+        cm = MagicMock()
+        cm.stop_all = AsyncMock()
+        real_drain = casa_core.CHALLENGES.drain
+
+        async def _cards_drained():
+            result = await real_drain()
+            task = asyncio.ensure_future(asyncio.Event().wait())
+            card_lookup._TASKS.add(task)
+            task.add_done_callback(card_lookup._TASKS.discard)
+            seen["task"] = task
+            return result
+
+        monkeypatch.setattr(casa_core.CHALLENGES, "drain", _cards_drained)
+        registry.begin_shutdown()
+        async with asyncio.timeout(10):
+            await casa_core._shutdown_cleanup(
+                job_registry=registry,
+                scheduler=MagicMock(shutdown=MagicMock()),
+                session_sweeper=MagicMock(stop=AsyncMock()),
+                runtime=MagicMock(agents={}),
+                ha_facade=None,
+                bus=MagicMock(begin_shutdown=MagicMock(),
+                              agent_loop_tasks=MagicMock(return_value=[]),
+                              fail_pending=MagicMock()),
+                loop_tasks=[],
+                channel_manager=cm,
+                runners=[],
+            )
+        seen["done"] = seen["task"].done()
+        seen["left"] = len(card_lookup._TASKS)
+
+    asyncio.run(_main())
+    assert seen["done"] and seen["left"] == 0

@@ -1159,6 +1159,17 @@ class ChallengeCoordinator:
             # exactly that prefix (measured in UTF-16 units by shift_entities).
             assert _body.endswith(display)
             prefix = _body[:len(_body) - len(display)]
+            # Lines Casa looked up (the card's lead) are sent only while the
+            # whole text, admission lines included, fits one Telegram message:
+            # the ones that do not fit are dropped whole, and the card and its
+            # entities are rendered again without them. It is the same
+            # admission over the shorter text; nothing here awaits.
+            fitted = approval_card.fit_lead(
+                card, limit=approval_card.TELEGRAM_TEXT_MAX,
+                prefix_units=utf16_len(prefix))
+            if fitted is not card:
+                display, entities = approval_card.render_card(fitted)
+                _body = _body.with_text(prefix + display)
             mid = await channel.post_dm_keyboard(
                 chat_id=chat_id, request_id=rid, text=_body,
                 options=options, **red,
@@ -1292,8 +1303,20 @@ class ChallengeCoordinator:
 
         #1791: when the arguments cannot be checked against the tool's listed
         schema, the card carries Casa's own line saying so (``note``). The
-        hook has already refused any undeclared name it could see."""
+        hook has already refused any undeclared name it could see.
+
+        A plugin that declares a describe tool is asked, while the card is
+        written, what this call acts on (``card_lookup``); its answer leads
+        the card. It is asked with the tool's declared name and the canonical
+        arguments, so only when that name is the one that runs (*exact*): a
+        call named by its runtime id gets no lookup, since the plugin would
+        be describing a tool that may not be the one called. Nor does a call
+        of a plugin with more than one server (*server* is named only then):
+        the describe tool is not told which server the call is for. The request is
+        built once per registered challenge, so a repeated call that joins a
+        standing card starts no second lookup."""
         import approval_card
+        import card_lookup
         import tool_descriptions
 
         who = _resolve_display_name(display_name, enforcement_role)
@@ -1334,6 +1357,8 @@ class ChallengeCoordinator:
                 order=_schema_order(described.get("inputSchema"))),
             note=("" if _undeclared_args(args, described.get("inputSchema")) == []
                   else UNCHECKED_NOTE),
+            lookup=(card_lookup.for_call(key.artifact_id, short, args)
+                    if exact and not server else None),
         )
 
     # -- owned setup driver -------------------------------------------------

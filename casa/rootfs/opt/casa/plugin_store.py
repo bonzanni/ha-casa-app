@@ -1878,6 +1878,39 @@ def manifest_stop_tool(manifest: dict) -> "str | None":
     return name
 
 
+def manifest_describe_tool(manifest: dict) -> "str | None":
+    """``casa.describeTool`` — the tool Casa calls to name the records a protected
+    call acts on for its approval card. Absent returns ``None``. The result contract
+    must list the exact name as a ``safe`` tool that consumes nothing and does not
+    call Casa. Its runtime name must differ from every protected tool, the setup
+    tool and both erasers. An invalid declaration raises
+    ``StoreError(reason_code="describe_tool_invalid")`` at lookup time so the
+    card can go without the names and the plugin still installs."""
+    casa = manifest.get("casa")
+    if not isinstance(casa, dict) or "describeTool" not in casa:
+        return None
+    name = casa.get("describeTool")
+    def _bad(msg: str) -> StoreError:
+        return StoreError(f"casa.describeTool: {msg}", reason_code="describe_tool_invalid")
+    if not isinstance(name, str) or not _RC_TOOL_NAME_RE.fullmatch(name):
+        raise _bad("must be a tool name")
+    try:
+        contract = manifest_result_contract(manifest)
+        protected = [e["name"] for e in manifest_protected_tools(manifest)]
+    except StoreError as exc:
+        raise _bad(f"the manifest's own declarations are invalid ({exc})") from exc
+    entry = (contract or {}).get("tools", {}).get(name)       # by the declared spelling, exactly
+    if (entry is None or entry["result"] != "safe" or entry["consumes"]
+            or entry.get("calls_casa")):
+        raise _bad(f"{name!r} must be a safe tool of the result contract that "
+                   "consumes nothing and calls nothing")
+    runtime = sanitize_segment(name)
+    others = protected + [casa.get(k) for k in ("setupTool", "eraseTool", "eraseDataOnlyTool")]
+    if any(isinstance(o, str) and sanitize_segment(o) == runtime for o in others):
+        raise _bad(f"{name!r} is a protected, setup or erase tool of the plugin")
+    return name
+
+
 def manifest_protected_tools(manifest: dict) -> list:
     """Guarded + STRICT casa.protectedTools extraction (A:§3.7, extended
     v0.78.0 W1), beside manifest_sysreqs. An ABSENT ``casa.protectedTools``

@@ -11,7 +11,8 @@ last_reviewed: 2026-12-11
 What the operator reads when Casa asks for an approval: the card a separate model writes from
 the request's facts, the fallback Casa writes itself when that model cannot, the bold
 entities only Casa places, how the card is posted and edited without markdown parsing, and
-the protected tools' own descriptions listed ahead of time for it. Every approval
+the protected tools' own descriptions listed ahead of time for it. The lines a plugin adds to
+say what a call acts on are [`approval-card-lookup.md`](approval-card-lookup.md). Every approval
 `register_challenge` posts is such a card: a protected tool call, and the specialist install
 or update, persona install, trigger, callback, event and erase-data consents. What an approval binds —
 the grant, its key and its single use — is [`plugin-authorization.md`](plugin-authorization.md);
@@ -98,6 +99,13 @@ those facts reach it. The fallback shows what Casa's own text for the request sh
 more — an install's consent text names the Casa tools the role grants, as the inspect tool's
 inspection and the one the request tool rebuilds both carry them
 ([`specialist-install-consent.md`](specialist-install-consent.md)).
+
+**A tool call's card may open with lines Casa looked up.** When the plugin declares
+`casa.describeTool`, Casa asks it, while the card is written, what the call acts on, and shows
+the answer as the first lines under the summary (`Card.lead`), on a model-written card and a
+fallback alike. The model is never shown them, and they are dropped whole, the last first, when
+the card would be too large with them ([`approval-card-lookup.md`](approval-card-lookup.md),
+INV-PLUG-068, INV-PLUG-069).
 
 **A settled card says what was asked, in the card's own words.** When a protected tool call's
 card is answered, withdrawn, expires or its approval cannot be delivered, the keyboard is
@@ -239,7 +247,8 @@ not checked against the arguments.
 budget runs out or the reply is unusable, with a warning logged; after a timeout the model's
 process is shut down first (usually about five seconds, up to about ten when it has to be
 killed), so the fallback comes about 15-20 seconds after the request, at most about 25. The
-approval works the same. A card held for a turn's reply is not held longer for it: the hold's
+approval works the same. A slow lookup can add up to four seconds to a card whose writer was
+quicker, and nothing to the rest. A card held for a turn's reply is not held longer for it: the hold's
 deadline is counted from the registration, so a card written after it is posted at once.
 
 **A burst of approvals.** Three are written at a time; the rest wait for a slot inside their
@@ -284,6 +293,7 @@ chooses one (INV-PLUG-059).
 - `tests/test_tool_descriptions.py`
 
 **Related**
+- [`architecture/approval-card-lookup.md`](../architecture/approval-card-lookup.md)
 - [`architecture/plugin-authorization.md`](../architecture/plugin-authorization.md)
 - [`architecture/configurator-approvals.md`](../architecture/configurator-approvals.md)
 - [`architecture/specialist-lifecycle.md`](../architecture/specialist-lifecycle.md)

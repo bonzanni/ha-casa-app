@@ -2,8 +2,9 @@
 
 import json
 
+import approval_card
 from approval_card import (
-    Card, CardLine, card_from_reply, fit_lines, render_card, shift_entities,
+    Card, CardLine, card_from_reply, fit_lead, fit_lines, render_card, shift_entities,
     text_fallback, tool_fallback,
 )
 from text_util import utf16_len
@@ -403,3 +404,100 @@ def test_text_nested_past_the_parser_limit_is_shown_as_text():
     card = tool_fallback(who="E", plugin="p", tool="t", args={"body": deep})
     assert card.lines[0].value.startswith("[[[") and card.lines[0].value.endswith(
         "(200000 characters)")
+
+
+# --- Lead lines: what Casa looked up, shown before the lines the card was written with ------
+
+def _bold_texts(display, ents):
+    raw = display.encode("utf-16-le")
+    return [raw[2 * e.offset: 2 * (e.offset + e.length)].decode("utf-16-le") for e in ents]
+
+
+LEADS = (CardLine("Account", "Savings, ING"), CardLine("Bank", "ING Bank N.V."),
+         CardLine("Holder", "Lesina Holding"))
+
+
+def _led(lead=LEADS):
+    return Card(title="🔐 Allow Alex to erase one bank account's local history?", summary="Removes it.",
+                lead=lead, lines=(CardLine("Erased", "history", True), CardLine("", "note", True)),
+                action="erase one bank account's local history")
+
+
+def test_lead_lines_come_first_under_the_summary():
+    card = Card(title="🔐 Allow Alex to erase one bank account's local history?", summary="Removes it.",
+                lead=(CardLine("Account", "Savings, ING, NL12 … 3456"),),
+                lines=(CardLine("Erased", "history", True), CardLine("", "note", True)))
+    text, _ = render_card(card)
+    assert text == ("🔐 Allow Alex to erase one bank account's local history?\n\nRemoves it.\n\n"
+                    "Account: Savings, ING, NL12 … 3456\n⚠️ Erased: history\n⚠️ note")
+
+
+def test_a_card_without_lead_lines_renders_as_before():
+    card = Card(title="🔐 Allow Ellen to send an email to Marco?", summary="Sends the invoice.",
+                lines=(CardLine("To", "marco@example.com"), CardLine("Hidden copy", "a@b.c", True)))
+    assert card.lead == ()
+    display, ents = render_card(card)
+    assert display == ("🔐 Allow Ellen to send an email to Marco?\n\nSends the invoice.\n\n"
+                       "To: marco@example.com\n⚠️ Hidden copy: a@b.c")
+    assert [(e.type, e.offset, e.length) for e in ents] == [
+        ("bold", 0, utf16_len("🔐 Allow Ellen to send an email to Marco?")),
+        ("bold", display_utf16_index_of(display, "To:"), 3),
+        ("bold", display_utf16_index_of(display, "Hidden copy:"), 12)]
+
+
+def test_lead_lines_keep_entities_right_in_utf16():
+    card = Card(title="🔐 Allow Alex to erase 😀?", summary="Removes it 😀.",
+                lead=(CardLine("🏦 Account", "Savings 😀"), CardLine("Bank", "ING")),
+                lines=(CardLine("Erased", "history"),))
+    display, ents = render_card(card)
+    assert _bold_texts(display, ents) == ["🔐 Allow Alex to erase 😀?", "🏦 Account:", "Bank:", "Erased:"]
+
+
+def test_lead_only_card_has_one_blank_line_before_it():
+    card = Card(title="t", summary="summary", lead=(CardLine("Account", "x"),))
+    assert render_card(card)[0] == "t\n\nsummary\n\nAccount: x"
+
+
+def test_fit_lead_returns_the_same_card_when_it_fits():
+    card = _led()
+    assert fit_lead(card, limit=utf16_len(render_card(card)[0])) is card
+    bare = _led(lead=())
+    assert fit_lead(bare, limit=1) is bare
+
+
+def test_fit_lead_drops_the_last_lead_line_first():
+    card = _led()
+    fitted = fit_lead(card, limit=utf16_len(render_card(card)[0]) - 1)
+    assert fitted.lead == LEADS[:2]
+    assert (fitted.title, fitted.summary, fitted.lines, fitted.action) == (
+        card.title, card.summary, card.lines, card.action)
+    only_one = fit_lead(card, limit=utf16_len(render_card(_led(lead=LEADS[:1]))[0]))
+    assert only_one.lead == LEADS[:1]
+
+
+def test_fit_lead_never_cuts_the_card_itself():
+    card = _led()
+    fitted = fit_lead(card, limit=10)
+    assert fitted == _led(lead=())
+
+
+def test_fit_lead_counts_utf16_units():
+    card = _led(lead=LEADS[:2] + (CardLine("Holder", "🏦" * 60),))
+    text = render_card(card)[0]
+    n = utf16_len(text)
+    assert len(text) == n - 60 - 1          # 60 astral values and the title's emoji
+    assert fit_lead(card, limit=n) is card
+    assert fit_lead(card, limit=n - 1).lead == card.lead[:-1]      # len() would still fit here
+
+
+def test_fit_lead_counts_what_is_put_in_front():
+    card = _led()
+    n = utf16_len(render_card(card)[0])
+    assert fit_lead(card, limit=n, prefix_units=0) is card
+    assert fit_lead(card, limit=n, prefix_units=1).lead == LEADS[:2]
+
+
+def test_the_ceilings_are_the_agreed_ones():
+    import authz_grants
+    assert approval_card.LEAD_CARD_MAX == authz_grants._CHALLENGE_MAX_CHARS == 3900
+    assert approval_card.TELEGRAM_TEXT_MAX == 4096

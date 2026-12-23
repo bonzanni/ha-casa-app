@@ -590,11 +590,17 @@ def sweep_server(rp) -> "dict | None":
             "env": {**env, **server_env}, "cwd": str(rp.path)}
 
 
+class PluginToolError(RuntimeError):
+    """The plugin flagged its answer as a tool error."""
+
+
 async def call_plugin_tool(server: dict, tool: str, args: dict, *,
-                           handed: "asyncio.Future | None" = None) -> str:
+                           handed: "asyncio.Future | None" = None, reject_error: bool = False) -> str:
     """Start the server, call *tool* with *args*, return the result's text. With *handed*,
     the text is also set on that future from inside the client session, so a caller waiting
-    on it never waits for the stdio teardown, which goes on in this coroutine."""
+    on it never waits for the stdio teardown, which goes on in this coroutine. With
+    *reject_error*, an answer flagged as an error sets PluginToolError on the future
+    at once and raises it here after teardown."""
     from mcp import ClientSession
     from mcp.client.stdio import StdioServerParameters, stdio_client
 
@@ -607,9 +613,18 @@ async def call_plugin_tool(server: dict, tool: str, args: dict, *,
             if tool not in {t.name for t in listed.tools}:
                 raise LookupError("the declared tool is not served")
             result = await session.call_tool(tool, args)
-            text = "".join(getattr(c, "text", "") for c in (result.content or []))
-            if handed is not None and not handed.done():
-                handed.set_result(text)
+            error = None
+            if reject_error and result.isError:
+                error = PluginToolError("the plugin reported a tool error")
+                if handed is not None and not handed.done():
+                    handed.set_exception(error)
+            else:
+                text = "".join(getattr(c, "text", "") for c in (result.content or []))
+                if handed is not None and not handed.done():
+                    handed.set_result(text)
+    # Raising inside either context would wrap the error in an exception group.
+    if error is not None:
+        raise error
     return text
 
 

@@ -55,6 +55,11 @@ def get(artifact_id: str, tool: str) -> "dict | None":
     return dict(entry) if entry is not None else None
 
 
+def plugin_for(artifact_id: str) -> object | None:
+    """The resolved plugin whose tools we list for this artifact, if known."""
+    return _plugins.get(artifact_id)
+
+
 def schedule_fill(resolution) -> None:
     """List the protected tools of every plugin in *resolution* in the background.
 

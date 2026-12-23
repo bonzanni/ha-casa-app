@@ -119,7 +119,9 @@ outcome over five more routes on the same socket
 name, in `casa.driverSweep`, one `safe` tool Casa calls itself once a minute
 ([`plugin-continuations.md`](plugin-continuations.md)), and in `casa.stopTool` one Casa
 calls directly to list and stop the work it carries on by itself
-([`plugin-stop.md`](plugin-stop.md)).
+([`plugin-stop.md`](plugin-stop.md)), and in `casa.describeTool` one Casa calls directly to
+say on an approval card what a protected call acts on
+([`approval-card-lookup.md`](approval-card-lookup.md)).
 
 **An entry may offer its tool to guests.** `"guest": true` says a friend's summons of the
 specialist in a group the operator allowed — a guest run — may call the tool

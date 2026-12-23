@@ -136,7 +136,8 @@ Casa starts that plugin's stdio server itself (`sweep_server`) — no model, no 
 with the environment the CLI would give it (`CLAUDE_PLUGIN_ROOT`, `CLAUDE_PLUGIN_DATA` by
 the CLI's rule for a locally loaded plugin, `plugin_data_dir`, and its `.mcp.json`
 environment expanded), lists the server's tools and calls the declared one — only if the server lists it — with
-no arguments (`call_plugin_tool`, which the stop shares), and queues a continuation
+no arguments (`call_plugin_tool`, which the stop and an approval card's lookup
+([`approval-card-lookup.md`](approval-card-lookup.md)) share), and queues a continuation
 (reason `sweep`) for every returned `{run_ref, binding_ref}` whose binding belongs to that
 plugin. The plugin's own predicate decides which runs need a driver; a turn cut at its
 ceiling, a crash or a Casa restart leaves the run to the next sweep.

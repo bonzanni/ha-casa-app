@@ -1,5 +1,6 @@
 # Manifest shard: the plugin operator-call, continuation and Stop documents (born in their
-# own shard: the S and plugin-M-R shards stand near the index ceiling).
+# own shard: the S and plugin-M-R shards stand near the index ceiling), and the approval-card
+# lookup, which makes the same direct call (the A-D shard stands just under the ceiling).
 - doc: architecture/plugin-operator-calls.md
   summary: What a plugin's own code asks Casa during one of its declared callsCasa calls — whom the call serves (its binding), run admission and a request's state, a continuation for a run, a delivered slot's outcome, and the check of one browsing action — and whom a delegated run serves, the requester chain, the operator's words and the operator-task proof.
   when_changing: a plugin's callsCasa declaration, its call record or how a request finds it by its tool_use_id, the requester, run-admission, run-admission-status, continue or delivery-status broker routes, the binding store, the status card posted when runs are admitted, how run admission admits and keeps the operator's words, which helper posts are sent without a notification, or the action-judgement route, its rulebooks or the words kept per spec digest, the requester chain, the operator's words or the operator-task proof on a delegated origin, or the caller a delegated run names
@@ -60,3 +61,26 @@
   defines_invariants: [INV-PLUG-056]
   invariant_tests:
     INV-PLUG-056: [tests/test_plugin_stop.py::test_the_operators_stop_tap_stops_it_directly_and_tells_him_once, tests/test_plugin_stop.py::test_the_stop_tap_does_not_wait_for_the_running_lane_use, tests/test_plugin_stop.py::test_stop_work_does_not_wait_for_the_running_lane_use, tests/test_plugin_stop.py::test_the_twenty_minute_cards_stop_is_called_directly, tests/test_plugin_stop.py::test_a_stop_tap_that_is_not_his_calls_nothing, tests/test_plugin_stop.py::test_stop_work_is_refused_off_his_own_live_turn, tests/test_plugin_stop.py::test_a_dropped_continuation_runs_no_turn, tests/test_plugin_stop.py::test_a_stopped_requests_queued_continuations_are_dropped, tests/test_plugin_stop.py::test_a_continuation_for_another_ref_still_runs, tests/test_plugin_stop.py::test_a_stop_that_keeps_the_seal_drops_the_queued_continuations, tests/test_plugin_stop.py::test_stop_work_neither_lists_nor_stops_another_operators_request, tests/test_plugin_stop.py::test_the_twenty_minute_cards_stop_starts_before_any_card_edit]
+
+- doc: architecture/approval-card-lookup.md
+  summary: How a protected call's approval card says what the call acts on — the casa.describeTool declaration, Casa's one direct call of that tool while the card is written, the answer's shape and limits, the lines it puts first and when they are dropped, and what a plugin author has to provide.
+  when_changing: the casa.describeTool declaration, the lookup's direct call, its budget or its teardown, the answer's shape or limits, or the looked-up lines on an approval card and the size rule that drops them
+  covers:
+    - casa/rootfs/opt/casa/card_lookup.py
+    - casa/rootfs/opt/casa/plugin_store.py::manifest_describe_tool
+    - casa/rootfs/opt/casa/approval_card.py::fit_lead
+    - casa/rootfs/opt/casa/tool_descriptions.py::plugin_for
+  tests:
+    - tests/test_card_lookup.py
+    - tests/test_card_lookup_wiring.py
+    - tests/test_approval_card.py
+    - tests/test_approval_card_writer.py
+    - tests/test_approval_card_posting.py
+    - tests/test_graceful_shutdown_delegation_settle.py
+  related: [architecture/approval-cards.md, architecture/plugin-authorization.md, architecture/plugin-result-contract.md, architecture/plugin-stop.md, architecture/plugin-continuations.md, architecture/output-boundary.md]
+  defines_invariants: [INV-PLUG-068, INV-PLUG-069, INV-PLUG-070, INV-PLUG-071]
+  invariant_tests:
+    INV-PLUG-068: [tests/test_card_lookup.py::test_parse_skips_a_line_out_of_shape, tests/test_card_lookup.py::test_parse_keeps_at_most_three, tests/test_card_lookup.py::test_parse_limits_are_inclusive, tests/test_card_lookup.py::test_parse_cleans_label_and_value_alike, tests/test_approval_card_writer.py::test_the_writer_gets_the_same_prompt_with_and_without_a_lookup]
+    INV-PLUG-069: [tests/test_card_lookup_wiring.py::test_a_failed_lookup_posts_exactly_todays_card, tests/test_approval_card_writer.py::test_a_full_card_loses_lead_lines_not_its_own, tests/test_approval_card_posting.py::test_only_the_lead_lines_that_do_not_fit_are_dropped, tests/test_approval_card.py::test_fit_lead_counts_utf16_units]
+    INV-PLUG-070: [tests/test_card_lookup_wiring.py::test_a_repeated_call_makes_no_second_lookup, tests/test_card_lookup_wiring.py::test_a_new_card_for_the_same_call_asks_again, tests/test_card_lookup.py::test_one_budget_covers_start_and_answer, tests/test_card_lookup.py::test_drain_ends_a_lookup_still_tearing_down, tests/test_graceful_shutdown_delegation_settle.py::test_the_stop_waits_for_lookups_still_tearing_down]
+    INV-PLUG-071: [tests/test_card_lookup.py::test_an_invalid_declaration_raises_its_own_reason, tests/test_card_lookup.py::test_an_invalid_declaration_refuses_no_install, tests/test_card_lookup.py::test_the_store_reads_the_key_in_one_place_only, tests/test_card_lookup.py::test_for_call_reports_an_invalid_declaration_once]

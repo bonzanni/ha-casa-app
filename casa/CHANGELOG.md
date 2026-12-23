@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.399.0] - 2026-12-23
+
+### Added
+
+- An approval card can now say what a request acts on when the request names it only by an id. A plugin can declare a tool (`casa.describeTool`) that Casa asks, while the card is written, what the call is about; the answer is shown first on the card, for example "Account: Savings, ING" above the account's id. When the plugin does not answer within four seconds, or its answer cannot be read, the card is posted as before. No plugin declares the tool yet, so cards look the same until a plugin's own update adds it (#1530).
+
 ## [0.398.6] - 2026-12-22
 
 ### Fixed
