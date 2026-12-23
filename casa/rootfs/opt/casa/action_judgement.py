@@ -10,7 +10,7 @@ The picture (kind ``action`` only, a base64 PNG of the page, never in the digest
 travels beside the packet through code alone; a bad one is no picture, and the
 check then runs on the text as it always did.
 
-One clean-context model call judges it: Claude Opus 5.5 at effort high, fixed
+One clean-context model call judges it: Claude Opus 5.6 at effort high, fixed
 whatever ``MODEL_MAP`` says (operator ruling 5), the measured rulebook for the
 kind as the system prompt (``rulebooks/``, byte for byte, with the measured addenda
 appended by ``system_prompt``), no tools, no settings sources, no session. The model
@@ -45,7 +45,7 @@ from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
 
-JUDGE_MODEL = "claude-opus-5-5"     # ruling 5: the judge is fixed, not MODEL_MAP's
+JUDGE_MODEL = "claude-opus-5-6"     # ruling 5: the judge is fixed, not MODEL_MAP's
 JUDGE_EFFORT = "high"
 CHECK_TIMEOUT_S = 90.0              # measured max 15.3 s, the CLI start included
 MAX_PACKET_BYTES = 512 * 1024
@@ -270,7 +270,7 @@ async def _one_message(body: str, picture: str):
 
 
 async def _ask_check(rulebook: str, body: str, picture: "str | None" = None) -> str:
-    """One clean-context call: Opus 5.5 at high, the rulebook as the system
+    """One clean-context call: Opus 5.6 at high, the rulebook as the system
     prompt, no tools, no settings sources, no session persisted — run
     admission's posture with the measured options, and the measured route's two
     switches, so a claude.ai connector of the login never sits beside a page. Only

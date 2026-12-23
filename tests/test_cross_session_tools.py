@@ -1,7 +1,7 @@
 """Every Casa CLI session hard-denies the CLI's cross-session tools and refuses
 inbound cross-session messages.
 
-The CLI (measured on 2.1.273, still offered on the pinned 2.1.293) offers
+The CLI (measured on 2.1.273, still offered on 2.1.293) offers
 ``SendMessage``, ``ListAgents`` and ``PushNotification`` by default, and none
 of them asks for permission, so the
 fail-closed ``can_use_tool`` never sees a call. ``SendMessage`` reaches the

@@ -2,10 +2,9 @@
 effort decided for it.
 
 The decision, per call path under the shipped option defaults: the assistant
-on Opus 5.5 at medium; the butler, the concierge and the tier classifier
+on Opus 5.6 at medium; the butler, the concierge and the tier classifier
 on Haiku 5.5 at low; the finance
-specialist on Sonnet 5.5 at medium; the configurator on
-Sonnet 5 at high; the Casa Browser action check on Opus 5.5 at high, fixed; the memory writer on Opus 5.5 at medium; a guest run (``tools._build_guest_options``) on its specialist's model at that model's effort. The CLI's own defaults (model and effort) move with every
+specialist and the configurator on Sonnet 5.6 at medium; the Casa Browser action check on Opus 5.6 at high, fixed; the memory writer on Opus 5.6 at medium; a guest run (``tools._build_guest_options``) on its specialist's model at that model's effort. The CLI's own defaults (model and effort) move with every
 CLI release, so a call that leaves either out silently changes behaviour on
 the next bump — which is what these tests pin.
 """
@@ -38,13 +37,13 @@ def test_the_decided_model_and_effort_per_shortname():
     from config import MODEL_MAP, effort_for, resolve_model
 
     assert MODEL_MAP == {
-        "opus": "claude-opus-5-5",
-        "sonnet": "claude-sonnet-5-5",
+        "opus": "claude-opus-5-6",
+        "sonnet": "claude-sonnet-5-6",
         "haiku": "claude-haiku-5-5",
     }
-    assert effort_for("claude-opus-5-5") == "medium"
+    assert effort_for("claude-opus-5-6") == "medium"
     assert effort_for("claude-haiku-5-5") == "low"
-    assert effort_for("claude-sonnet-5-5") == "medium"
+    assert effort_for("claude-sonnet-5-6") == "medium"
     assert effort_for("claude-sonnet-5") == "high"
     assert resolve_model("claude-sonnet-5") == "claude-sonnet-5"
     # An id the table does not name gets no effort: the CLI default applies.
@@ -54,7 +53,7 @@ def test_the_decided_model_and_effort_per_shortname():
 
 # The sites whose model and effort are fixed by a ruling, not by
 # ``effort_for``: (file, enclosing function) -> (model name, effort name). The
-# action check's judge is Opus 5.5 at high whatever MODEL_MAP later says
+# action check's judge is Opus 5.6 at high whatever MODEL_MAP later says
 # (the action-model design's ruling 5).
 FIXED_EFFORT = {("action_judgement.py", "_ask_check"): ("JUDGE_MODEL", "JUDGE_EFFORT")}
 
@@ -106,31 +105,34 @@ async def test_tier_classifier_runs_haiku_at_low(monkeypatch):
 async def test_memory_writer_runs_opus_at_medium(monkeypatch):
     launches = await _memory_writer_launches(monkeypatch)
     assert [(o.model, o.effort) for o in launches] == [
-        ("claude-opus-5-5", "medium")]
+        ("claude-opus-5-6", "medium")]
 
 
 async def test_action_judgement_runs_opus_at_high(monkeypatch):
     launches = await _judgement_launches(monkeypatch)
-    assert [(o.model, o.effort) for o in launches] == [("claude-opus-5-5", "high")]
+    assert [(o.model, o.effort) for o in launches] == [("claude-opus-5-6", "high")]
 
 
 @pytest.mark.parametrize("executor", ["configurator"])
-def test_shipped_executors_stay_on_sonnet_5(executor):
+def test_shipped_executors_run_on_sonnet(executor):
     from role_artifact import load_role_artifact
     from role_slot import _ha_model_options, materialize_role
 
     role = materialize_role(
         source=load_role_artifact(DEFAULTS / "roles" / "executor" / executor),
         options=_ha_model_options({}))
-    assert role.resolved_model.sdk_model == "claude-sonnet-5"
+    assert role.resolved_model.sdk_model == "claude-sonnet-5-6"
     # Since v0.351.0 the configurator's runtime config is built from
     # that same role artifact (no definition.yaml any more).
     import agent_loader
-    assert agent_loader.load_configurator().model == "claude-sonnet-5"
+    configurator = agent_loader.load_configurator()
+    assert configurator.model == "claude-sonnet-5-6"
+    from config import effort_for
+    assert effort_for(configurator.model) == "medium"
 
 
 @pytest.mark.parametrize("resident,option,expected", [
-    ("assistant", "primary_agent_model", "claude-opus-5-5"),
+    ("assistant", "primary_agent_model", "claude-opus-5-6"),
     ("butler", "voice_agent_model", "claude-haiku-5-5"),
     ("concierge", "voice_agent_model", "claude-haiku-5-5"),
 ])

@@ -4,7 +4,7 @@ kind: executor
 slot: configurator
 mission: Apply bounded Casa configuration changes and commit them; a commit reloads what it changed.
 enabled: true
-model: {source: fixed, value: claude-sonnet-5}
+model: {source: fixed, value: sonnet}
 tools:
   # Task N1b added specialist_install_inspect/specialist_install_commit;
   # Task N1c added specialist_upgrade/specialist_rollback/specialist_uninstall;

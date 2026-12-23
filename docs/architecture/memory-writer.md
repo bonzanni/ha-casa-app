@@ -57,7 +57,7 @@ window of earlier events from the same sessions, the ledger's objects, and the r
 every object (the *base*). The job row's `input_seqs`, `base_revisions` and `mark_seen`
 record that run only. In the `private` job each provisional event is classified with Casa's
 tier classifier, each call bounded to a minute. The model is then called through the model
-port (Opus 5.5, effort medium, no tools), outside any transaction; the worker bounds that
+port (Opus 5.6, effort medium, no tools), outside any transaction; the worker bounds that
 call to 600 seconds itself, whatever port it is given, so no model call can hold the one
 worker indefinitely. A ledger over 40 000 tokens is given as its index instead — every
 object without its body — and a filing run's first answer may name up to 80 objects to open,
