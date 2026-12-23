@@ -95,12 +95,20 @@ STOP_NOTE = ("The person pressed Stop. That also ended: {ended}. "
 
 #: The line Casa writes into a main after Casa started, or after the main's
 #: process was closed or lost while it had work in flight. Only a conversation
-#: that is resumed reads it; an agent with nothing pending does nothing.
-CARRY_ON_LINE = ("This conversation was interrupted and has been resumed. If you had helpers "
-                 "running or owe someone an answer, see what did not finish and carry on "
-                 "with what is still wanted. Do not repeat a request you made with "
-                 "delegate_to_agent: Casa reports those itself. If there is nothing, do "
-                 "nothing and say nothing.")
+#: that is resumed reads it; an agent with nothing pending does nothing. It is
+#: sent after every start, also to an agent that lost nothing, so it keeps the
+#: agent to what the interruption cut off; and it says that its answer is not
+#: posted, as nothing answered to a line of Casa's is. ``send_message`` is
+#: named with "if you have it": a role's own tool list can leave it out.
+CARRY_ON_LINE = ("This conversation was interrupted and has been resumed. If a helper of "
+                 "yours was running or you owe someone an answer, see what did not finish "
+                 "and carry on with it, if it is still wanted. Do not start again something "
+                 "that had already ended or failed before the interruption: if it has "
+                 "become possible since, tell the person and ask. The person does not see "
+                 "what you write here: tell them what they need to know with send_message, "
+                 "if you have it. Do not repeat a request you made with delegate_to_agent: "
+                 "Casa reports those itself. If there is nothing, do nothing and say "
+                 "nothing.")
 
 #: The line Casa writes into a main when a schedule the person set up for it
 #: fires (a trigger entry with ``to``): ``{name}`` is the trigger's name,
