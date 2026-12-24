@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-17
+last_reviewed: 2026-12-24
 ---
 
 # Hook resolution
@@ -51,6 +51,12 @@ delegated builder, which builds specialists and the configurator, does not carry
 that `path_scope` consults on every Read its readable prefixes deny, so a file granted to a
 task while it runs is readable at once (`agent_inbox.task_file_granted`; INV-OWN-005 in
 [`own-voice.md`](own-voice.md)).
+
+**`path_scope` admits the files of an agent's own plugins' skills.** `Agent` and the
+delegated builder both give `resolve_hooks` the agent's role (`skill_role`), and every
+`path_scope` entry it builds can then admit a Read that its earlier rules did not, through
+`plugin_registry.is_skill_file` for that role. A hooks file cannot declare it. The contract
+is INV-MCP-017 below.
 
 **A published handoff file is readable from every `path_scope`.** Whatever its readable
 list, the hook admits a `Read` of a file a plugin published in the handoff folder, judged by
@@ -105,9 +111,52 @@ the directory itself and any sibling directory stay denied, and Write/Edit are u
 
 What it does not cover: whether Claude Code diverts a result at all, or how large one may
 be — Casa sets no MCP output limit, so the runtime's defaults decide. "Nothing else" is said
-of the Claude home: two admissions outside the readable prefixes are owned elsewhere — a
-task's live read check (INV-OWN-005 in [`own-voice.md`](own-voice.md)) and a published
-handoff file (INV-HANDOFF-005 in [`plugin-handoff.md`](plugin-handoff.md)).
+of the Claude home: three admissions outside the readable prefixes are owned elsewhere — a
+task's live read check (INV-OWN-005 in [`own-voice.md`](own-voice.md)), a published
+handoff file (INV-HANDOFF-005 in [`plugin-handoff.md`](plugin-handoff.md)) and a skill file
+of the agent's own plugins (INV-MCP-017).
+
+**INV-MCP-017**: Beyond its readable prefixes, `path_scope` admits a Read of a file in the `skills/` folder of a plugin the published snapshot gives the agent's role, judged where the path leads; this admission covers no other file of the plugin store and never widens `writable`.
+
+After a conversation is summarised Claude Code hands each loaded skill back cut at 20,000
+characters and tells the model to read the rest from the skill's `SKILL.md`; a skill may also
+point at files beside it. Those files are in the plugin store, which no readable list covers
+but the configurator's (`/config`), so the Read was denied and the agent went on without the
+rest of the skill. The hook now asks `plugin_registry.is_skill_file(role, path)` about a Read
+that nothing before it admitted: the readable prefixes, the session's own tool results and a
+task's check. It is given the path as the hook receives it and answers yes when that path is
+absolute, neither starts nor ends with white space or U+FEFF, resolves to the same file
+whether `..` is folded before links are followed or after, and so resolved is a file under
+`<store>/<name>/<artifact>/skills/` of a registry entry that has a target of that role — in
+any tier, so `resident:assistant` and `specialist:assistant` are one role here — and whose
+artifact passed its check in the published snapshot. It is asked live: once a plugin
+assigned while the agent runs is in the published snapshot the check admits its skill files,
+and one taken away is no longer admitted by it.
+
+The two readings are the reason for that rule. The system follows a link before it applies
+a `..` behind it; a reader may fold the `..` away first, and then a link inside a skill
+folder followed by `..` names one file to the system and another to the reader, in either
+direction. Claude Code 2.1.357, the version Casa installs, folds and trims a path before the
+hook sees it and opens the folded one, so from it the check receives no such path. The check
+does not rely on that: a path the two readings resolve differently is refused, and the file
+judged is the file opened under both.
+
+A link inside `skills/` that leads out of it, a relative path, a `skills` that is itself a
+link out of the artifact, the plugin's manifest and `.mcp.json`, an earlier artifact of the same plugin, the
+folder itself, a folder whose name merely starts with `skills`, an artifact that failed its
+check or has no verdict, an invalid registry and no snapshot at all are not admitted by it;
+the check publishes no snapshot and never raises. Write and Edit are unaffected, and so is
+every other admission: a readable prefix that covers the store, as the configurator's does,
+still decides for itself.
+
+What it does not cover: the admission is the hook's part only. Whether a session is offered
+`Read` at all, and what its other hooks and its permissions decide, is unchanged; a guest
+run has no `Read` ([`guest-summons.md`](guest-summons.md)). The check follows the published
+registry, not what a session loaded: it no longer admits an artifact the registry has
+replaced, though a session may still run on it until it is rebuilt, and it admits the skill
+files of a plugin assigned to the role but withheld from its sessions (a required
+environment variable is unresolved). The artifact's check is the snapshot's: a file changed
+in the store afterwards is not judged again here.
 
 ## Failure behavior
 
@@ -131,9 +180,11 @@ what its runs enforce.
 **Source**
 - `casa/rootfs/opt/casa/hooks.py::resolve_hooks`
 - `casa/rootfs/opt/casa/hooks.py::guest_pin_matcher`
+- `casa/rootfs/opt/casa/plugin_registry.py::is_skill_file`
 
 **Tests**
 - `tests/test_hooks_policy_param_types.py`
+- `tests/test_skill_file_read_grant.py`
 - `tests/test_hooks.py`
 - `tests/test_hooks_policies.py`
 

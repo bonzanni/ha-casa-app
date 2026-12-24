@@ -1554,9 +1554,12 @@ class Agent:
         # the session history like any tool result, so a per-turn grant would
         # protect nothing the conversation does not already hold.
         import agent_inbox
+        # The files of this role's own plugins' skills are readable too
+        # (plugin_registry.is_skill_file; INV-MCP-017).
         self._resolved_hooks = resolve_hooks(
             config.hooks, default_cwd=config.cwd,
             extra_readable=agent_inbox.grants_for(config.role)[0],   # S6: the one constructor
+            skill_role=config.role,
         )
 
         # Warm SDK-client pool (spec 2026-07-11, AR-1..AR-10). One warm

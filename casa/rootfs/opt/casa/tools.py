@@ -2733,8 +2733,11 @@ def _build_specialist_options(
     _grants = agent_inbox.delegated_build_grants(
         cfg, task_id=_delegation_quota_key.get() or None)
     _inbox_prefixes, _inbox_tools = _grants.prefixes, _grants.tools
+    # The files of this role's own plugins' skills are readable too
+    # (plugin_registry.is_skill_file; INV-MCP-017).
     resolved_hooks = resolve_hooks(cfg.hooks, default_cwd=cfg.cwd, extra_readable=_inbox_prefixes,
-                                   extra_read_check=_grants.read_check)
+                                   extra_read_check=_grants.read_check,
+                                   skill_role=getattr(cfg, "role", None) or None)
     # Sol #5: inject the /config/plugins + settings.json guard code-side (like
     # residents — agent.py step 5). A delegated specialist with Bash could
     # otherwise `echo > /config/plugins/registry.json`, bypassing validation and

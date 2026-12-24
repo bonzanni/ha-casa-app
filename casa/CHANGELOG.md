@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.401.1] - 2026-12-24
+
+### Fixed
+
+- An agent no longer loses the later part of a long skill in a long conversation. When a conversation is shortened to make room, a skill longer than 20,000 characters is given back cut short, and the agent is told to read the rest from the skill's file; Casa refused that read, so the agent carried on without it. An agent can now read the files of the skills of its own plugins; this opens no other file of a plugin (#1838).
+
 ## [0.401.0] - 2026-12-23
 
 ### Added
