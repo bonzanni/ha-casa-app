@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import re
 import threading
 from dataclasses import dataclass, field
@@ -718,6 +719,56 @@ def picture_hosts() -> frozenset[str]:
                               for host in sorted(named)) or "no host")
     _picture_hosts = (snap.generation, now)
     return now
+
+
+def is_skill_file(role: str, path: str) -> bool:
+    """Whether *path* is a file in the ``skills/`` folder of a plugin the
+    published snapshot gives an agent of *role*: an entry with a target of
+    that role, in any tier, whose artifact passed its check.
+
+    It is what lets an agent ``Read`` the files of its own plugins' skills
+    (``hooks.make_path_scope_hook_v2``): after a conversation is summarised
+    the CLI hands a long skill back cut short and names its ``SKILL.md`` as
+    the place to read the rest, and a skill may point at files beside it.
+    *path* is the absolute path as the hook receives it. A path with a link
+    and ``..`` in it can be read two ways: the system follows the link
+    first, a reader may fold the ``..`` away first. Claude Code 2.1.357
+    folds and trims a path before the hook sees it and opens the folded
+    one; the check does not rely on that. A path the two readings resolve
+    differently is no skill file, so the file judged here is the file that
+    is opened under either; nor is a path that starts or ends with white
+    space or U+FEFF, which a reader may trim. Nothing is opened, no
+    snapshot is published, and nothing is raised: a hook that raises
+    decides nothing, and the read would then go ahead unjudged."""
+    snap = _snapshot
+    if (snap is None or not isinstance(role, str) or not role
+            or not isinstance(path, str) or not os.path.isabs(path)
+            or path != path.strip().strip("\ufeff")):
+        return False
+    try:
+        if not snap.registry.valid:
+            return False
+        real = os.path.realpath(path)
+        if (os.path.realpath(os.path.normpath(path)) != real
+                or not os.path.isfile(real)):
+            return False
+        for entry in snap.registry.entries:
+            if not any(isinstance(t, str) and t.partition(":")[2] == role
+                       for t in entry.get("targets", [])):
+                continue
+            key = (entry["name"], entry["artifact_id"])
+            # the same verdict a resolution reads: None is a checked artifact
+            if snap.validation.get(key, "artifact_missing") is not None:
+                continue
+            # Only the artifact folder is resolved: a ``skills`` that is
+            # itself a link out of the artifact then holds no skill file.
+            artifact = os.path.realpath(os.path.join(
+                snap.store_root, entry["name"], entry["artifact_id"]))
+            if real.startswith(os.path.join(artifact, "skills") + os.sep):
+                return True
+    except Exception:  # noqa: BLE001 — an answer, never a raise (see above)
+        return False
+    return False
 
 
 def snapshot_store_root() -> Path:

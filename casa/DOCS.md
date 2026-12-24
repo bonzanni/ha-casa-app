@@ -1142,7 +1142,10 @@ immutable copy that every tier loads the same way.
   a new commit produces a new artifact, never an in-place overwrite.
 
 Residents and specialists load their assigned plugins directly through the
-Claude Agent SDK.
+Claude Agent SDK. An agent can read the files in the `skills/` folder of the
+plugins assigned to it, so a skill can point at a file beside it and a long
+skill can be read again in a long conversation (v0.401.1). This opens no
+other file of the store.
 
 ### Managing plugins (via the Configurator)
 

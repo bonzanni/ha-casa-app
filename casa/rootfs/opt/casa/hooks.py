@@ -18,6 +18,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Awaitable, Callable, Mapping
 
 import plugin_handoff
+import plugin_registry
 
 
 _logger = logging.getLogger(__name__)
@@ -597,6 +598,7 @@ def make_path_scope_hook_v2(
     writable: list[str] | None = None,
     readable: list[str] | None = None,
     extra_read_check: Callable[[Path], bool] | None = None,
+    skill_role: str | None = None,
 ) -> HookCallback:
     """Return a PreToolUse hook that enforces absolute-path prefixes.
 
@@ -613,6 +615,11 @@ def make_path_scope_hook_v2(
     (``plugin_handoff.is_published_file``): a plugin hands a file over by its
     path, and an agent that holds the path may open it. The path as the call
     gives it is judged, since that is the path the CLI opens.
+
+    With ``skill_role`` a Read is also allowed for a file of the skills of
+    that role's own plugins (``plugin_registry.is_skill_file``). It is given
+    the path as the hook receives it, and refuses one that names different
+    files depending on whether ``..`` is folded before links are followed.
     """
     # #442: type-check BEFORE the comprehension — a bare string would
     # otherwise expand per character into a '/' prefix that matches
@@ -649,6 +656,8 @@ def make_path_scope_hook_v2(
             if not (_has_prefix(norm, readable)
                     or _is_own_tool_result(norm, input_data)
                     or (extra_read_check is not None and extra_read_check(Path(norm)))
+                    or (skill_role is not None
+                        and plugin_registry.is_skill_file(skill_role, raw))
                     or plugin_handoff.is_published_file(raw)):
                 return _deny(
                     f"path_scope: Read denied — {raw!r} outside "
@@ -2723,6 +2732,7 @@ def resolve_hooks(
     default_cwd: str,
     extra_readable: tuple[str, ...] = (),
     extra_read_check: Callable[[Path], bool] | None = None,
+    skill_role: str | None = None,
 ) -> dict[str, list[Any]]:
     """Turn a HooksConfig into ``{"PreToolUse": [HookMatcher, ...]}``.
 
@@ -2744,6 +2754,11 @@ def resolve_hooks(
     accepts the path, asked at that Read's decision. Code passes it (a
     task's own files, ``agent_inbox.delegated_build_grants``); a hooks file
     cannot declare it.
+
+    ``skill_role`` is given to EVERY ``path_scope`` entry built here as well:
+    the role whose own plugins' skill files a Read may open
+    (``plugin_registry.is_skill_file``). Both builders pass the agent's role;
+    a hooks file cannot declare it.
     """
     from claude_agent_sdk import HookMatcher
 
@@ -2781,11 +2796,12 @@ def resolve_hooks(
             params["readable"] = [*(params.get("readable") or ()),
                                   *extra_readable]
         callback = policy["factory"](**params)
-        if policy_name == "path_scope" and extra_read_check is not None:
+        if policy_name == "path_scope" and (
+                extra_read_check is not None or skill_role is not None):
             # the factory above validated the declared parameters
             callback = make_path_scope_hook_v2(
                 writable=params.get("writable"), readable=params.get("readable"),
-                extra_read_check=extra_read_check)
+                extra_read_check=extra_read_check, skill_role=skill_role)
         matchers.append(HookMatcher(
             matcher=policy["matcher"],
             hooks=[callback],
