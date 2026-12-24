@@ -1911,6 +1911,51 @@ def manifest_describe_tool(manifest: dict) -> "str | None":
     return name
 
 
+def manifest_picture_hosts(manifest: dict) -> tuple[str, ...]:
+    """``casa.pictureHosts`` — the hosts the pictures of a reply may come from
+    (``plugin_registry.picture_hosts``), in declaration order. Absent returns
+    ``()``. Present, it is a list of one to eight different host names, each
+    written in full in lower case: at least two labels of ``a-z``, digits and
+    ``-``, the last starting with a letter (so no IP address in any
+    spelling), no wildcard, scheme, port or path. Anything else
+    raises ``StoreError(reason_code="picture_hosts_invalid")``."""
+    casa = manifest.get("casa")
+    if not isinstance(casa, dict) or "pictureHosts" not in casa:
+        return ()
+
+    def _bad(msg: str) -> StoreError:
+        return StoreError(f"casa.pictureHosts: {msg}", reason_code="picture_hosts_invalid")
+
+    hosts = casa["pictureHosts"]
+    if not isinstance(hosts, list) or not 1 <= len(hosts) <= 8:
+        raise _bad("must be a list of 1 to 8 hosts")
+    for host in hosts:
+        if not isinstance(host, str):
+            raise _bad("each host must be a string")
+        if len(host) > 253:
+            raise _bad("a host exceeds 253 characters")
+        labels = host.split(".")
+        if len(labels) < 2:
+            raise _bad("each host needs at least two labels")
+        if any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+               for label in labels):
+            raise _bad("invalid host label")
+        if not labels[-1][0].isalpha():
+            raise _bad("the last label must start with a letter")
+    if len(set(hosts)) != len(hosts):
+        raise _bad("duplicate host")
+    return tuple(hosts)
+
+
+def declared_picture_hosts(manifest: dict) -> tuple[str, ...]:
+    """:func:`manifest_picture_hosts` for a disclosure: an invalid declaration
+    names no host there, as it names none when a reply is sent."""
+    try:
+        return manifest_picture_hosts(manifest)
+    except StoreError:
+        return ()
+
+
 def manifest_protected_tools(manifest: dict) -> list:
     """Guarded + STRICT casa.protectedTools extraction (A:§3.7, extended
     v0.78.0 W1), beside manifest_sysreqs. An ABSENT ``casa.protectedTools``

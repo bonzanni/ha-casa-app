@@ -1578,6 +1578,44 @@ this being a boundary. Skill-only plugins (no MCP server) are unaffected.
 Casa validates the declaration's shape and never guesses one for a plugin
 that lacks it; a plugin whose declaration is malformed is refused at install.
 
+### Pictures in a reply (v0.401.0)
+
+On Telegram an agent's reply can show a picture, when the picture is on a host
+that an installed plugin names. Telegram loads a picture's address by itself
+as soon as the message is sent, with nobody tapping, so Casa lets a picture
+through only from those hosts and shows every other one as text.
+
+A plugin names its hosts in its manifest:
+
+```json
+"casa": {
+  "pictureHosts": ["cards.example.org"]
+}
+```
+
+One to eight host names, each written in full in lower case: no wildcard, no
+scheme, port or path, no IP address. A declaration that does not meet these
+rules names no host; the plugin still installs. The hosts of every installed
+plugin count together, for the replies of every agent.
+
+An agent writes the picture as `![name](https://cards.example.org/path)`, with
+an address a tool of the plugin gives it. The address must be plain: `https`,
+one of the named hosts, then a path of letters, digits and `. _ ~ / -`, and a
+query of those and `& = + , :`; a `%` only before two hexadecimal digits; at
+most 512 characters. No port, no `#` part, no title. Anything else shows as
+text. Name only hosts that serve the pictures themselves and do not redirect
+to another host: whatever an address holds reaches the host it names, and
+Telegram follows a redirect from there.
+
+While a reply is still being written the picture shows as a link; the picture
+itself appears with the finished message. When Telegram cannot load a picture
+it refuses the whole message, so Casa then sends the reply again with the
+picture as a link.
+
+Which hosts a plugin names is shown where the plugin is approved or reported:
+on a specialist's install and update card ("Pictures from: …"), and in the
+result of adding or updating a plugin and in its status.
+
 ### Plugins that set themselves up (v0.154.0)
 
 Casa refuses to start a plugin whose `.mcp.json` needs an environment

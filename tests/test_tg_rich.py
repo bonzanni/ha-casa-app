@@ -267,7 +267,7 @@ def test_format_guide_names_vocabulary():
     assert FORMAT_GUIDE.startswith("telegram_formatting:")
     for word in ("<details>", "==", "||", "<tg-button-row>", "copy_text", "table"):
         assert word in FORMAT_GUIDE, word
-    assert "no media, maps or callback buttons" in FORMAT_GUIDE.lower()
+    assert "no other media, no maps or callback buttons" in FORMAT_GUIDE.lower()
 
 
 def test_format_guide_gives_the_forms_that_render():

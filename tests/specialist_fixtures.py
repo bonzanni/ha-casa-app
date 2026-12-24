@@ -119,6 +119,7 @@ def write_bundled_plugin(
     optional_env_names: list[str] | None = None,
     setup_provides: list[str] | None = None,
     protected_tools: list | None = None,
+    picture_hosts: list | None = None,
     mcp_command_servers: dict[str, dict] | None = None,
 ) -> str:
     """Task 8: write a minimal, real-shaped plugin tree at
@@ -170,6 +171,8 @@ def write_bundled_plugin(
         casa["triggers"] = triggers
     if protected_tools is not None:
         casa["protectedTools"] = protected_tools
+    if picture_hosts is not None:
+        casa["pictureHosts"] = picture_hosts
     if setup_provides:
         casa["setupTool"] = f"setup_{name.replace('-', '_')}"
         casa["setupProvides"] = list(setup_provides)

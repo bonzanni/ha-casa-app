@@ -955,6 +955,32 @@ def test_verify_enabled_specialist_still_graded(tmp_path, monkeypatch):
     assert row["ready"] is False and row["reasons"] == ["reload_required"]
 
 
+@pytest.mark.parametrize("casa, expected", [
+    ({"pictureHosts": ["z.example", "a.example"]}, ["z.example", "a.example"]),
+    ({"pictureHosts": ["*.example"]}, []),
+    ({}, []),
+])
+def test_verify_picture_hosts(tmp_path, casa, expected):
+    e = entry("probe", ["specialist:finance"])
+    mk_artifact(tmp_path / "store", "probe", e["artifact_id"], extra_manifest={"casa": casa})
+    mk_registry(tmp_path, [e])
+    result = _verify(tmp_path)
+    assert result["ready"] is True
+    assert result["picture_hosts"] == expected
+
+
+def test_verify_reports_no_picture_host_for_an_artifact_that_fails_its_check(tmp_path):
+    store = tmp_path / "store"
+    e = entry("probe", ["specialist:finance"])
+    root = mk_artifact(store, "probe", e["artifact_id"],
+                       extra_manifest={"casa": {"pictureHosts": ["a.example"]}})
+    (root / "tampered.md").write_text("changed", encoding="utf-8")   # after publishing
+    mk_registry(tmp_path, [e])
+    result = _verify(tmp_path)
+    assert "corrupt_artifact" in result["reasons"]
+    assert result["picture_hosts"] == []
+
+
 def test_verify_shows_protected_tools(tmp_path):
     """A:§3.7 (B7): verify_plugin_state discloses the declared protected
     tools list (eyeball-checkable) — legacy string entries, no summaries."""

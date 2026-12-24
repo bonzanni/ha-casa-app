@@ -59,16 +59,17 @@ classifies content and never validates the agent's Markdown before sending it.
 - **An escaping backslash goes with the character it escaped.** For both characters, a
   backslash run of odd length before it loses one backslash, so `living\_room` becomes
   `living&#95;room` and `\<5` becomes `&lt;5`.
-- **The `!` of every `![` becomes `&#33;`, and a media tag is text** (INV-TG-028). Telegram
+- **The `!` of a `![` that is no approved picture becomes `&#33;`, and a media tag is text** (INV-TG-028). Telegram
   loads the address of an image (`![…](…)`) or of a media tag itself, as soon as the message
-  is sent, so no rich message carries one. `img`, `video`, `audio` and `tg-document`, and
+  is sent, so a rich message carries one only as a picture in a strict form on a host an
+  installed plugin names, copied as written ([`telegram-pictures.md`](telegram-pictures.md)). `img`, `video`, `audio` and `tg-document`, and
   `figure`, `figcaption`, `tg-collage` and `tg-slideshow`, which only hold them, are not in
-  the tag list, so their `<` goes out as `&lt;`. The `![` is replaced last, on the prepared
+  the tag list, so their `<` goes out as `&lt;`. Every other `![` is replaced last, on the prepared
   text and everywhere outside code, link destinations, bare URLs and tag attributes
   included; in text a `\![` loses the backslash, which the entity makes unnecessary. Code
   cannot be changed, and Telegram does not find code everywhere CommonMark does (a line
   indented with a TAB, a fence closed by an indented line), so a message whose prepared
-  Markdown still holds `![` or one of the four tags (`tg_rich.loads_media`: in code, or the
+  Markdown still holds any other `![` or one of the four tags (`tg_rich.loads_media`: in code, or the
   tag's name in an attribute or a link destination) is sent as plain paragraph blocks at
   once.
 - **A single line break stays a line break.** Telegram reads a line break inside a
@@ -133,7 +134,8 @@ one construct Telegram cannot take refuses the whole message. So when Telegram r
 rich message for anything but its size, the same text goes once more as explicit `blocks`
 (`tg_rich.plain_blocks`): one paragraph block per paragraph of the original, which Telegram
 parses nothing in, so every character and every link address the agent wrote arrives as
-written. Neighbouring paragraphs are joined to stay within 500 blocks, and the whole is
+written. A text holding a picture is first sent once more with its pictures as links
+(INV-TG-031). Neighbouring paragraphs are joined to stay within 500 blocks, and the whole is
 clipped to the budget with a closing `…` only when it still does not fit. A refusal for size
 or block count (`tg_rich.SIZE_REFUSALS`) splits the part in two by paragraph count instead,
 each half sent the same way, at most four levels deep; a part that cannot be cut further goes
@@ -147,7 +149,8 @@ the plain blocks with the quote restored.
 
 **An edit stays one message.** `edit_rich` cannot split: text past the budget (less the three
 bytes of the ellipsis) is cut at the split's boundary and ends in `…`, and any refusal of the
-text, size included, makes the same edit again as plain blocks. "Message is not modified" is
+text, size included, makes the same edit again as plain blocks; a text holding a picture, refused for anything
+but its size, is first edited again with its pictures as links. "Message is not modified" is
 success. A refusal of the message itself — "message can't be edited" (a message sent with a
 reply keyboard never is) or "message to edit not found" — propagates at once, since there is
 nothing to resend into. A message first sent plain edits into a rich one. A guest reply's one
@@ -226,7 +229,7 @@ What it does not cover: an edit, which stays one message and is cut with `…` i
 Telegram's block and nesting limits, which are not measured before sending — a refusal for
 them splits the part as the fallback above describes.
 
-**INV-TG-026**: When Telegram refuses a new rich message for anything but its size, or a rich edit for anything but the message itself, the same text is sent once more as explicit plain paragraph blocks; a size refusal of a new message splits it in two by paragraphs instead, at most four levels deep, and a part that cannot be split further goes as plain blocks.
+**INV-TG-026**: When Telegram refuses a new rich message for anything but its size, or a rich edit for anything but the message itself, the same text is sent once more as explicit plain paragraph blocks, for a text holding a picture only once its resend with links is refused too (INV-TG-031); a size refusal of a new message splits it in two by paragraphs instead, at most four levels deep, and a part that cannot be split further goes as plain blocks.
 
 Enforced in `tg_rich._send_part` and `tg_rich.edit_rich`. The plain blocks parse nothing, so
 the resend carries the text the agent wrote, link addresses included.
@@ -236,9 +239,9 @@ sender; an edit refused because the message cannot be edited or is gone, which p
 once; a text so long its plain blocks pass the budget, which is clipped with `…`; and the empty
 draft and the messages that keep classic entities above.
 
-**INV-TG-028**: No rich message is sent as Markdown holding `![` or an opening or closing `img`, `video`, `audio` or `tg-document` tag: outside code each is sent as text, and a message whose prepared Markdown still holds one is sent as plain paragraph blocks, as a new message, an edit and a draft alike.
+**INV-TG-028**: No rich message is sent as Markdown holding a `![` that does not begin a strict picture on an approved host (INV-TG-030), or an opening or closing `img`, `video`, `audio` or `tg-document` tag: outside code each is sent as text, and a message whose prepared Markdown still holds one is sent as plain paragraph blocks, as a new message, an edit and a draft alike.
 
-Enforced in `tg_rich._encode`, which writes the `!` of every `![` as `&#33;` and, with the
+Enforced in `tg_rich._encode`, which writes the `!` of every other `![` as `&#33;` and, with the
 media tags out of `_TAGS`, their `<` as `&lt;`; and in `tg_rich._message`, the one place
 `send_rich`, `edit_rich` and `send_rich_draft` build what they send, which reads the prepared
 Markdown with `loads_media` and sends `plain_blocks` when it finds either. Such a message is
@@ -250,7 +253,7 @@ Telegram (measured, as `:` after the name is) and counts as one here; `<audio.wa
 What it does not cover: a link, which Telegram does not load from a rich message and the
 reader may tap; the link preview of a text message, turned off where the bot is built
 ([`telegram.md`](telegram.md), INV-TG-029); the photos and files Casa uploads itself; and a
-media form Telegram adds later, which is unknown to `_MEDIA` until it is named there.
+media form Telegram adds later, which is unknown to `_MEDIA_TAG` until it is named there.
 
 **INV-TG-010**: A single message sent without entities, whose text has no formatting span and whose display fits one message, shows that text's display — its markdown escapes consumed, as the rich path shows it — never the authored backslashes.
 
@@ -271,7 +274,8 @@ only the one that holds it); an INFO line says so (not for a draft, sent at ever
 stream).
 
 **Telegram refuses a message.** A new message is split on a size refusal and resent as plain
-blocks on any other; an edit is resent as plain blocks on any refusal of its text; a refused
+blocks on any other; an edit is resent as plain blocks on any refusal of its text; but for a
+size refusal, a text holding a picture is first resent with its pictures as links; a refused
 quote is dropped first. Each fallback logs a warning naming the error class only, since the
 platform's error text can quote the message it refused.
 
@@ -292,7 +296,7 @@ literal, and a conversion failure degrades to no entities.
 **A new character Casa must encode** joins `tg_rich._ENTITY` and follows the one rule: sent as
 its entity outside code, an escaping backslash dropped with it.
 
-**A new construct whose address Telegram loads** joins `tg_rich._MEDIA`, after a send on a
+**A new construct whose address Telegram loads** joins `tg_rich._MEDIA_TAG`, after a send on a
 real chat shows the load: the rule is measured against Telegram, not read from its
 documentation.
 
@@ -330,5 +334,6 @@ documentation.
 **Related**
 - [`architecture/telegram.md`](../architecture/telegram.md)
 - [`architecture/telegram-reply-drafts.md`](../architecture/telegram-reply-drafts.md)
+- [`architecture/telegram-pictures.md`](../architecture/telegram-pictures.md)
 - [`architecture/overview.md`](../architecture/overview.md)
 <!-- END SOURCEMAP -->

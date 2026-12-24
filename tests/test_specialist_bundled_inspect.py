@@ -369,6 +369,51 @@ def test_bundled_dep_receipt_row_carries_consent_surfaces(
     assert bare_digest != loaded.receipt_digest
 
 
+@pytest.mark.parametrize("hosts, expected", [
+    (["z.example", "a.example"], ("z.example", "a.example")),
+    (None, ()),
+    (["z.example", "*.example"], ()),
+])
+def test_picture_hosts_on_card_and_receipt(tmp_path, monkeypatch, hosts, expected):
+    from canonical_bytes import checksum_json
+    from specialist_install_consent import install_card_request
+
+    component_dir, manifest_path = write_minimal_component(tmp_path, slug="mtg-test")
+    digest = write_bundled_plugin(
+        component_dir, "mtg", picture_hosts=hosts,
+        protected_tools=["danger_tool"], env_names=["SOME_API_KEY"])
+    _add_dependency_row(manifest_path, _bundled_dep_row("mtg", digest, "plugins/mtg"))
+    result = _inspect(tmp_path, component_dir, monkeypatch=monkeypatch)
+    assert result.plugin_resolutions[0].picture_hosts == expected
+    lines = render_install_consent_message(result).splitlines()
+    [facts] = install_card_request(result).facts["bundled_plugins"]
+    if expected:
+        i = lines.index("  Protected tools: danger_tool")
+        assert lines[i + 1:i + 3] == [
+            "  Pictures from: z.example, a.example", "  Secrets required: SOME_API_KEY"]
+        assert facts["pictures_from"] == list(expected)
+    else:
+        assert not any("Pictures from:" in line for line in lines)
+        assert "pictures_from" not in facts
+
+    receipts = tmp_path / "receipts"
+    loaded = specialist_receipt.load(result.receipt_id, receipts_dir=receipts)
+    assert loaded.plugins[0].picture_hosts == expected
+    path = receipts / f"{result.receipt_id}.json"
+    raw = json.loads(path.read_text())
+    del raw["plugins"][0]["picture_hosts"]
+    path.write_text(json.dumps(raw))
+    if expected:
+        assert specialist_receipt.load(result.receipt_id, receipts_dir=receipts) is None
+    else:
+        # A receipt without the field attests only its original row keys.
+        for key in ("receipt_id", "receipt_digest", "component_staged_path"):
+            del raw[key]
+        del raw["plugins"][0]["staged_path"]
+        assert checksum_json(raw) == result.receipt_digest
+        assert specialist_receipt.load(result.receipt_id, receipts_dir=receipts) == loaded
+
+
 def test_render_consent_message_includes_bundled_plugin_surfaces(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

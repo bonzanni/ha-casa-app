@@ -316,6 +316,7 @@ class DependencyResolution:
     # preflights read (#431).
     env_names: tuple[str, ...] = ()
     exempt_env_names: tuple[str, ...] = ()
+    picture_hosts: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -795,6 +796,7 @@ def resolve_dependency_closure(
                            "sourced plugin content does not match the pinned digest",
                     mcp_servers=surfaces.mcp_servers,
                     protected_tools=surfaces.protected_tools,
+                    picture_hosts=surfaces.picture_hosts,
                     env_names=surfaces.env_names,
                     exempt_env_names=surfaces.exempt_env_names))
                 continue
@@ -995,7 +997,7 @@ def _manifest_name_collisions(component: SpecialistComponent) -> "list[str]":
 
 @dataclass(frozen=True, slots=True)
 class _PluginSurfaces:
-    """Task 8 fix-round-1 (consent-review CRITICAL, spec §3.2): the three
+    """Task 8 fix-round-1 (consent-review CRITICAL, spec §3.2): the
     consent-enumeration surfaces `_validate_sourced_plugin_tree` extracts
     from the manifest/`.mcp.json` it already parses while validating —
     captured once here (into the row `resolve_dependency_closure` builds)
@@ -1007,6 +1009,7 @@ class _PluginSurfaces:
     protected_tools: tuple[str, ...] = ()
     env_names: tuple[str, ...] = ()
     exempt_env_names: tuple[str, ...] = ()
+    picture_hosts: tuple[str, ...] = ()
 
 
 _EMPTY_SURFACES = _PluginSurfaces()
@@ -1306,6 +1309,7 @@ def _validate_sourced_plugin_tree(
             for name, cfg in sorted(plugin_store.mcp_servers_map(mcp_json_path).items())),
         protected_tools=tuple(
             e["name"] for e in plugin_store.manifest_protected_tools(raw_manifest)),
+        picture_hosts=plugin_store.declared_picture_hosts(raw_manifest),
         env_names=tuple(sorted(required_env_names)),
         exempt_env_names=tuple(sorted(tree_env_names - required_env_names)),
     )
@@ -1609,6 +1613,7 @@ def inspect_specialist_repo(
                 # closure` above — never re-parsed here.
                 mcp_servers=resolution.mcp_servers,
                 protected_tools=resolution.protected_tools,
+                picture_hosts=resolution.picture_hosts,
                 env_names=resolution.env_names,
                 exempt_env_names=resolution.exempt_env_names,
             ))

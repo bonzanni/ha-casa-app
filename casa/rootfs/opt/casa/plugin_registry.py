@@ -683,6 +683,43 @@ def published_snapshot():
     return _snapshot
 
 
+# (generation, hosts) of the snapshot the hosts were last read for.
+_picture_hosts: tuple[int, frozenset[str]] = (0, frozenset())
+
+
+def picture_hosts() -> frozenset[str]:
+    """The hosts the installed plugins name for the pictures of a reply
+    (``casa.pictureHosts``, ``plugin_store.manifest_picture_hosts``): one
+    set for the install, read once per published snapshot. Every plugin the
+    snapshot resolves counts, whatever its targets; an invalid declaration
+    names nothing. Empty while no snapshot is published; never publishes
+    one."""
+    global _picture_hosts
+    snap = _snapshot
+    if snap is None:
+        return frozenset()
+    generation, hosts = _picture_hosts
+    if generation == snap.generation:
+        return hosts
+    import plugin_store  # local import: plugin_store imports this module
+    named: dict[str, list[str]] = {}
+    for plugin in _resolve_from(snap, None).plugins:
+        try:
+            declared = plugin_store.manifest_picture_hosts(plugin.manifest)
+        except plugin_store.StoreError as exc:
+            logger.warning("plugin %s names no picture host: %s", plugin.name, exc)
+            continue
+        for host in declared:
+            named.setdefault(host, []).append(plugin.name)
+    now = frozenset(named)
+    if now != hosts:
+        logger.info("pictures in a reply may come from: %s",
+                    ", ".join(f"{host} ({', '.join(sorted(set(named[host])))})"
+                              for host in sorted(named)) or "no host")
+    _picture_hosts = (snap.generation, now)
+    return now
+
+
 def snapshot_store_root() -> Path:
     """The store root the published snapshot was built against — what an
     options build or a mutation core reads a LIVE artifact's manifest from
