@@ -85,7 +85,9 @@ its session late, a naming write can fail, a run can move from one session to an
 row whose directory is unknown holds the session it names. Confirmation and a delegated run's end are written off the run's path, in order, on one thread of their own, never on the thread pool the turns' bounded writes use. A row left unconfirmed by an
 earlier process is *unresolved*: the size meter counts it (`unresolved_runs`), its
 transcript is kept until a wipe, and nothing resolves or reads it. A crash between a reply
-and its capture therefore loses that reply from memory, by design.
+and its capture therefore loses that reply from memory, by design. A message sent under a
+record that captures nothing else (INV-MEM-048 in [`memory-capture.md`](memory-capture.md))
+is captured with no row registered, so no transcript is held for it.
 
 Every deleter asks the gate (`transcript_runs.blocked`) at its delete, outside any registry
 lock, and removes the rows that named what it deleted. The resident time-to-live sweep

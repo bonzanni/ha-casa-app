@@ -53,9 +53,11 @@ no option to set: Casa keeps its own memory store under `/data/memory`.
 - **What is said is kept as it is said.** Each turn of a Telegram
   conversation — your messages, Ellen's replies, what she asks a specialist
   and its answer — is saved while the turn runs, so a restart does not lose
-  it. Not saved: voice conversations, turns started by a webhook trigger or
-  by `/invoke`, and anything a specialist set to keep no memory writes (its
-  answers).
+  it. A message an agent sends you outside its reply, such as a specialist
+  posting a result when its background work ends, is saved as well
+  (v0.401.2). Not saved: voice conversations, turns started by a webhook trigger or
+  by `/invoke`, and the answers a specialist set to keep no memory gives
+  another agent (what it says to you in its own chat is saved).
 - **Memory-enabled conversations start knowing what matters.** In the
   background, Casa files what was said into notes. A new conversation of an
   agent with a memory budget (`memory.token_budget` above 0: Ellen and the

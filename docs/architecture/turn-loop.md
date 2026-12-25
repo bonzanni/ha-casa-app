@@ -23,10 +23,11 @@ read into a turn.
 A turn is a single pass with a fixed shape: take a message, decide whether it continues an
 existing conversation or starts a fresh one, assemble a system prompt and a memory block,
 call the model with retry, stream the output, and record what happened. On a write-trusted
-channel the turn's opening text and each message the resident writes are also captured into
-the memory store as they happen ([`memory-capture.md`](memory-capture.md)) — except a line
-Casa writes into a role's main, which captures nothing. In a main the SDK also starts turns
-by itself, which no message of Casa's begins ([`role-trees.md`](role-trees.md)).
+channel the turn's opening text, each message the resident writes and each message it sends
+with `send_message` are also captured into the memory store as they happen
+([`memory-capture.md`](memory-capture.md)) — except a line Casa writes into a role's main,
+which captures only what is sent in it. In a main the SDK also starts turns by itself, which
+no message of Casa's begins ([`role-trees.md`](role-trees.md)).
 
 The client the turn calls is usually a warm one the pool hands it rather than one this turn
 created; what that reuse guarantees, and what a close or a reset owes it, is

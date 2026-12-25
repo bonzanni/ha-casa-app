@@ -73,7 +73,7 @@ import re
 import secrets
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any
+from typing import Any, Awaitable, Callable
 
 logger = logging.getLogger(__name__)
 
@@ -508,6 +508,11 @@ class TurnScope:
     # instead of declining. A card or a protected call's challenge, which
     # the turn waits for, never sets it.
     detached_ask: bool = False
+    # A turn that captures into memory sets this (``Agent._process``): it
+    # keeps the text of a ``send_message`` the tool reports as sent, as one
+    # of the turn's own messages. ``None`` on a turn that captures nothing. Never shared
+    # with a child scope: a delegated run's memory is its own seam's.
+    capture_sent: "Callable[[str], Awaitable[None]] | None" = None
     # Set once this turn's reply has been sent, or the turn has ended any
     # other way; ``reply_chat`` is the Telegram ``(bot id, chat id)`` that
     # reply goes to. Only ``Agent.handle_message`` gives a scope the pair, and

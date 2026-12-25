@@ -626,7 +626,9 @@ async def test_a_note_turn_posts_nothing_and_a_post_on_purpose_in_it_works(home,
     assert alex.bot.drafts == [] and alex.bot.edits == [] and alex.bot.sent == []
     assert [name for name, _kw in alex.bot.rich] == ["sendRichMessage"]
     assert drafts == []                             # no draft was begun for it
-    assert captured == []                           # nothing of it is captured for memory
+    # nothing of the line or of the answer to it is captured for memory:
+    # only what the agent posted on purpose
+    assert [item.text for item in captured] == ["Your report is ready."]
     assert in_turn["synthetic"] == "tree_note" and "_operator_turn" not in in_turn
     assert in_turn["turn_scope"].reply_chat is None
     # it is a turn of the session like any other: the session is kept

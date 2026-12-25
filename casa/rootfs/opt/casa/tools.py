@@ -453,12 +453,29 @@ async def send_message(args: dict) -> dict:
     # unconfirmed, so a turn ending in silence after it stays owed.
     if outcome is DeliveryOutcome.DELIVERED:
         admitted.mark_delivered()
+    # The message is a tool argument, so the turn's fold never sees it: a
+    # turn that captures into memory keeps it here, as one of its own
+    # messages, whenever the tool goes on to say it was sent.
+    await _keep_sent(scope, message)
     # #1038 §6.5: the record the model builds on names the exact text Casa
     # added, so the transcript says what the operator saw.
     if admitted.annotations:
         lines = "”, “".join(admitted.annotations)
         return _text_result(f"Message sent via {channel}. Casa prefixed: “{lines}”")
     return _text_result(f"Message sent via {channel}.")
+
+
+async def _keep_sent(scope: "TurnScope", text: str) -> None:
+    """Hand *text*, a message ``send_message`` reports as sent, to the capture of
+    the turn it was sent in (``TurnScope.capture_sent``). Nothing on a turn
+    that captures nothing; a failure is logged and never fails the send."""
+    keep = scope.capture_sent
+    if keep is None:
+        return
+    try:
+        await keep(text)
+    except Exception:  # noqa: BLE001 — memory never fails a send
+        logger.exception("memory capture of a sent message failed")
 
 
 # ---------------------------------------------------------------------------

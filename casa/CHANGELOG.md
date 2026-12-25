@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.401.2] - 2026-12-25
+
+### Fixed
+
+- A message an agent sends you outside its reply is now kept in memory. A specialist posts the result of its background work that way, and a scheduled turn its reminder; until now only the words of a reply were saved, so a later conversation could not find what you had been sent and an agent could do the same work again (#1841).
+
 ## [0.401.1] - 2026-12-24
 
 ### Fixed
