@@ -1301,11 +1301,17 @@ class _TurnCapture:
     classified like any text, so what he says may reach a lower ledger.
     A capture failure is logged and never fails the turn.
 
+    A text-bearing message ``send_message`` reports as sent is captured as
+    one of the agent's own messages too, labelled the same (:meth:`sent`).
+
     The turn is a run (``memory/transcript_runs.py``): :meth:`register` puts
     its row in place before the opening's capture, :meth:`observe` names the
     session each stream message comes from before anything is captured from
     it, every capture is awaited as one of the run's obligations, and
-    :meth:`close` (the turn's outermost ``finally``) confirms it."""
+    :meth:`close` (the turn's outermost ``finally``) confirms it.
+
+    A record that captures nothing else (``Agent._keeps_sent``) holds one
+    for :meth:`sent` alone: never registered, so its run has no row."""
 
     def __init__(self, *, role: str, msg: BusMessage, user_text: str,
                  origin: Mapping[str, Any], scheduled: bool,
@@ -1334,6 +1340,12 @@ class _TurnCapture:
         from memory import transcript_runs
         self.run = transcript_runs.unregistered(transcript_runs.RESIDENT,
                                                 role=role)
+        #: The session the turn's stream last named, whether or not the
+        #: run's row took the name: what a sent message is filed under.
+        self._session: str | None = None
+        #: For a capture held for sends alone, which follows no stream: the
+        #: session its main last announced.
+        self.chat_session: Callable[[], str | None] | None = None
 
     @classmethod
     def for_turn(cls, **kw) -> "_TurnCapture | None":
@@ -1350,10 +1362,12 @@ class _TurnCapture:
         """Name the session *sdk_msg* comes from, before anything of it is
         captured (the init message is the first that names one)."""
         from memory import transcript_runs
-        await self.run.name(transcript_runs.session_of(sdk_msg))
+        await self.name(transcript_runs.session_of(sdk_msg))
 
     async def name(self, sid: str | None) -> None:
         """Name *sid* before a pointer to it is published."""
+        if sid:
+            self._session = sid
         await self.run.name(sid)
 
     def close(self) -> None:
@@ -1364,6 +1378,12 @@ class _TurnCapture:
 
     async def message(self, text: str, sdk_msg: Any) -> None:
         await self.run.kept(self._message(text, sdk_msg))
+
+    async def sent(self, text: str) -> None:
+        """A message the agent sent with ``send_message`` (``tools.py``): the
+        text is a tool argument, so no fold sees it. Kept as one of the
+        turn's own messages, the model's text as it wrote it."""
+        await self.run.kept(self._message(text, None))
 
     def _own_words(self, speaker: str) -> bool:
         """Whether the opening is a message the operator sent himself: the
@@ -1438,7 +1458,14 @@ class _TurnCapture:
                 channel_writes=True)
             if rule is None:
                 return True
-            sid = getattr(sdk_msg, "session_id", None)
+            # A sent message comes with no stream message: it is of the
+            # session the turn's stream last named, or, for a capture held
+            # for sends alone, of the one its main last announced.
+            if sdk_msg is not None:
+                sid = getattr(sdk_msg, "session_id", None)
+            else:
+                sid = self._session or (
+                    self.chat_session() if self.chat_session else None)
             item = capture.event(
                 role=self._role, channel=self._msg.channel,
                 speaker_kind=self._speaker_kind, speaker_id=self._role,
@@ -1526,6 +1553,9 @@ class Agent:
         # When the turn the SDK started in this agent's main began, by the
         # session's key (monotonic milliseconds), for that turn's log line.
         self._sdk_turn_started: dict[str, float] = {}
+        #: The session each main last announced, by its channel key: every
+        #: turn of a main begins with an ``init`` that names it.
+        self._main_session: dict[str, str] = {}
         # Unified plugin architecture (§3.3/§3.9): per-instance ONE-shot
         # snapshot of the registry resolution for this agent's tier:role
         # (resolution + {name: artifact_id} binding + resolver generation),
@@ -2699,6 +2729,13 @@ class Agent:
                                if turn_capture is not None else None)
             capture_observe = (turn_capture.observe
                                if turn_capture is not None else None)
+            # send_message keeps what it sent through the turn's scope. A
+            # line of Casa's captures nothing of its answer, but what the
+            # agent posts on purpose in it is kept.
+            scope.capture_sent = (
+                turn_capture.sent if turn_capture is not None
+                else self._keeps_sent(msg, origin_snapshot, channel_key,
+                                      scheduled=turn_scheduled))
 
             # Eligibility gate (spec §4, AR-6/AR-7): a pooled warm turn iff the
             # pool is enabled, the turn is not a SCHEDULED heartbeat, and it is
@@ -4516,8 +4553,34 @@ class Agent:
         that needs a message of the person's runs under it, and a card raised
         under it is posted at the call."""
         note = note_message(identity, "")
-        return self._origin_for(note, TurnScope.mint(note, self.config),
-                                cid=note.context["cid"])
+        scope = TurnScope.mint(note, self.config)
+        record = self._origin_for(note, scope, cid=note.context["cid"])
+        # Nothing of such a turn's text is captured; a message the agent
+        # sends on purpose under this record is.
+        scope.capture_sent = self._keeps_sent(note, record,
+                                              identity.channel_key)
+        return record
+
+    def _keeps_sent(self, msg: BusMessage, origin: Mapping[str, Any],
+                    channel_key: str, *, scheduled: bool = False):
+        """What keeps the messages ``send_message`` sends under a record
+        that captures nothing else: a line of Casa's in a main, a turn the
+        SDK started there, and between turns. The agent's own text there is
+        not shown and not captured; what it posts on purpose is a message of
+        its conversation with the person, labelled and floored as a turn's
+        own message is, from the record's route and clearance, and filed under
+        the session the main of *channel_key* last announced (the ``init``
+        of its latest turn, ``_on_fact``). It registers no run: no
+        transcript is held for it. ``None`` off a write-trusted channel."""
+        keeper = _TurnCapture.for_turn(
+            role=self.config.role, msg=msg, user_text="", origin=origin,
+            scheduled=scheduled, delegated_result=False,
+            speaker_kind=("specialist" if self._runs_specialist_session
+                          else "resident"))
+        if keeper is None:
+            return None
+        keeper.chat_session = lambda: self._main_session.get(channel_key)
+        return keeper.sent
 
     def _worker_origin(self, identity: MainIdentity, agent_id: str) -> dict:
         """The record the calls of the helper *agent_id* of *identity*'s main
@@ -4550,6 +4613,10 @@ class Agent:
         if (isinstance(frame, SystemMessage)
                 and getattr(frame, "subtype", None) == "init"):
             self._sdk_turn_started[key] = time.monotonic() * 1000
+            from memory import transcript_runs
+            sid = transcript_runs.session_of(frame)
+            if sid:
+                self._main_session[key] = sid
             return
         if not isinstance(frame, ResultMessage):
             return

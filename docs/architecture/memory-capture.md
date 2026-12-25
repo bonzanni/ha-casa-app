@@ -28,7 +28,8 @@ awaits the append, so every capture a turn made has returned by the time the tur
   operator's DM and every other turn on a write-trusted channel — scheduled, reminder and
   trigger turns, and Casa's own turns such as a delegation's completion notice — but not a
 line Casa writes into a role's main, nor a turn the SDK starts there by itself
-([`role-trees.md`](role-trees.md)), which capture nothing. An
+([`role-trees.md`](role-trees.md)), which capture nothing but a message sent in them
+(below). An
   operator's message is keyed with the bot that received it, read from the route its
   endpoint stamped (`occurrence.message_key`); a context whose route is not a bot id is
   logged as a failed opening and captures nothing, never a key without its bot. A summons
@@ -41,6 +42,12 @@ line Casa writes into a role's main, nor a turn the SDK starts there by itself
   is emitted. Every attempt of the turn folds its own messages, so a retry's output and a
   regenerated answer are captured as well; an API fault's prose is never folded, and
   neither is a sub-agent's message (one carrying a `parent_tool_use_id`).
+- **Each message an agent sends with `send_message`**, in the tool, once the send has not
+  failed. Its text is a tool argument, so no fold sees it. The tool hands the model's text
+  (never a line Casa put before it) to `TurnScope.capture_sent`, which the record the call
+  runs under carries: the turn's own capture, or, for a record that captures nothing else
+  (a line of Casa's in a main, a turn the SDK started there, between turns), one built for
+  sends alone (`Agent._keeps_sent`). The contract is INV-MEM-048.
 - **A delegated run's request**, raw (the task, not the assembled prompt), when its prompt is
   assembled and before its client starts; and **its answer**, the whole live fold, when the
   run completes.
@@ -203,6 +210,31 @@ leaves the same body-free line, "<name> posted to your chat."; the line answerin
 filed as the card it answers and adds no event of its own. The write is detached: a
 crash between the landing and the write loses the line, never the post.
 
+**INV-MEM-048**: A message `send_message` reports as sent is captured as one event of the sending agent's own messages when the call ran under one of these records on a write-trusted channel: a turn that captures, a line Casa wrote into a main, a turn the SDK started there, or the record between a main's turns. A send that was refused or failed captures nothing, and neither does a message with no text to keep; a capture that fails is logged and the send stands.
+
+Enforced in `tools.send_message`, which calls `tools._keep_sent` after the channel's
+outcome is known and only on the path that tells the model the message was sent (a
+confirmed delivery, or a channel that cannot report), and by the two places that set
+`TurnScope.capture_sent`: `Agent._process` for every turn, and `Agent._between_turns` for
+the record a main's calls run under when no turn of Casa's is running. The event has the
+role, channel, speaker kind and tier floor a message of the turn's own text would have,
+from the record's route and clearance; its `origin_kind` is `system` under a record no
+message opened, and its session is the one the turn's stream last named, or, under a
+record that captures nothing else, the one its main last announced (the `init` of its
+latest turn, kept by `Agent._on_fact`). The tool's result waits for the capture's receipt,
+as a turn waits for each of its own (above).
+
+What it does not cover: a turn off a write-trusted channel keeps nothing it sends
+(INV-MEM-005), wherever the message goes. A delegated run's scope and a helper's record
+carry no capture, so a `send_message` made under one is not kept by this seam. A capture
+held for sends alone registers no run, so no transcript is held for it (INV-MEM-031 in
+[`memory-lifecycle.md`](memory-lifecycle.md)). Nothing else
+an agent shows is covered: a file sent with `send_media`, a question asked with `ask_user`,
+a plugin's card or page. The text an agent writes in a line of Casa's or in a turn the SDK
+started stays uncaptured (INV-TREE-007 in [`role-trees.md`](role-trees.md)). The event is
+written when the tool returns, so it can precede by an instant the capture of text the model
+wrote just before the call.
+
 **INV-MEM-047**: A binding of an agent's own bot that completes captures exactly one event in the resident's memory — Casa's words naming the bot's own handle as Telegram reported it at creation: that the agent's chat is set up there, or, for a move, that it moved there from the old handle — with speaker `casa`, origin `system`, the resident as its role, the agent as its speaker id, a `private` floor and the rule `own_chat_line`, handed to capture (detached, like Casa's line for a specialist's post) before the bound phase is saved; a later boot of the bound bot captures none, a pending switch the boot holds back captures the line that the move waits, and a capture that fails never stops the binding.
 
 ## Failure behavior
@@ -261,6 +293,8 @@ that writes it ([`memory-store.md`](memory-store.md)).
 - `casa/rootfs/opt/casa/memory/capture.py`
 - `casa/rootfs/opt/casa/memory/eligibility.py`
 - `casa/rootfs/opt/casa/agent.py::_TurnCapture`
+- `casa/rootfs/opt/casa/agent.py::Agent._keeps_sent`
+- `casa/rootfs/opt/casa/tools.py::_keep_sent`
 - `casa/rootfs/opt/casa/tools.py::_run_delegated_agent`
 - `casa/rootfs/opt/casa/tools.py::_capture_delegated`
 - `casa/rootfs/opt/casa/channel_policy.py::writes_to_bank`

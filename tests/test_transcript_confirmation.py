@@ -358,8 +358,10 @@ def _attr_calls(node, attrs):
 async def test_the_capture_path_list_is_complete():
     """Each capture call site outside ``memory/``, found by name, is one of
     the listed paths, and every call of a listed path is awaited as one of
-    its run's obligations (``<run>.kept(...)``), so it has a registered row
-    when it is called. Red case: an unlisted capture call."""
+    its run's obligations (``<run>.kept(...)``). A run a turn or a delegated
+    run registered has its row by then; a capture held for a turn's sends
+    alone goes through an unregistered run and has none (INV-MEM-048).
+    Red case: an unlisted capture call."""
     found, sources = set(), {}
     for path in sorted(CODE_ROOT.rglob("*.py")):
         rel = path.relative_to(CODE_ROOT).as_posix()

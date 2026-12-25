@@ -101,8 +101,8 @@ reach his reply. When a colleague's message or a helper's result shared the turn
 answered him, the turn is *private*: his summons in a group is then answered in his own chat
 and the group is told so ([`guest-summons.md`](guest-summons.md)).
 
-**What a turn Casa did not start does, it does on purpose.** Such a turn posts nothing of its
-text; the agent posts with its tools. It is not captured into memory. A call made in it, or
+**What a turn Casa did not start does, it does on purpose.** Such a turn posts and captures nothing
+of its text; a `send_message` in it is kept (INV-MEM-048). A call made in it, or
 between turns, runs under a record of Casa's own: nothing that needs a message of the
 person's runs under it, and a protected call's card is posted at the call, its grant identity
 the operator as configured now on the record's bot and chat, its approval addressed back to
@@ -242,7 +242,7 @@ takes, and the retirement claim) and, past it, by the turn's `resume_only` build
 
 Enforced in `Agent.handle_message`, which gives such a turn no reply chat and returns before
 delivery, its failure included, by its scope's `NoStream("tree_note")`, and in `_process`,
-which builds no capture for it.
+which captures no text of it.
 
 **INV-TREE-008**: A role's main client disconnected while a helper is alive or a turn Casa did not start is still running reports that loss exactly once, however it is closed; a reset reports nothing.
 
