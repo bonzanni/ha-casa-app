@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.401.3] - 2027-01-01
+
+### Fixed
+
+- The bubble shown on Telegram while an agent is thinking is empty again. Since 0.400.2 it read `[]` until the first word of the reply (#1843).
+- A file sent on Telegram with an empty caption no longer arrives with the caption `[]`, for the same reason (#1843).
+
 ## [0.401.2] - 2026-12-25
 
 ### Fixed

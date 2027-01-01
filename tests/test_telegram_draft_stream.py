@@ -338,8 +338,7 @@ async def test_the_draft_is_there_empty_before_the_first_token():
     assert bot.send_message_draft.await_count == 1
     kwargs = bot.send_message_draft.await_args.kwargs
     assert kwargs["chat_id"] == 42
-    assert kwargs["text"] == ""
-    assert kwargs["entities"] is None
+    assert "text" not in kwargs
     assert kwargs["api_kwargs"] == {"can_stop": True, "keep_on_stop": False}
     assert bot.do_api_request.await_count == 0
     assert list(ch._streams) == [str(kwargs["draft_id"])]

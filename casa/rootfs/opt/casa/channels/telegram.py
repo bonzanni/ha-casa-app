@@ -4477,7 +4477,8 @@ class TelegramChannel(Channel):
         # #1661: agents write Markdown, so the caption is rendered with entities
         # as every other caption is; when Telegram refuses the entities, the
         # caption's display text goes out without them.
-        display, entities = render(caption) if caption is not None else (None, None)
+        # An empty caption is none (#1843, as in _send_draft).
+        display, entities = render(caption) if caption else (None, None)
         try:
             sent = await method(
                 target_chat,
@@ -4884,7 +4885,7 @@ class TelegramChannel(Channel):
         sent = await method(
             chat_id,
             InputFile(BytesIO(content), filename=filename),
-            caption=caption,
+            caption=caption or None,    # an empty one is none (#1843)
             caption_entities=caption_entities,
         )
         self._record_post(chat_id, sent, post)
@@ -5133,15 +5134,17 @@ class TelegramChannel(Channel):
         reply arrives as a message. The empty text is the draft before the
         first word: nothing of the model's is in it, and Stop removes it — an
         empty bubble kept in the chat would say nothing. Telegram refuses an
-        empty rich draft, so that one is a plain draft.
+        empty rich draft, so that one is a plain draft. It is sent without a
+        text, which Telegram reads as the empty one: given bot defaults, the
+        client library (22.8) turns an empty text into an empty list and
+        sends ``[]`` (#1843).
         """
         if isinstance(text, str) and text == "":
             if self._app is None:
                 return None
             try:
                 await self._app.bot.send_message_draft(
-                    chat_id=int(target_chat), draft_id=draft_id, text="",
-                    entities=None,
+                    chat_id=int(target_chat), draft_id=draft_id,
                     # not parameters of this library version's method yet
                     api_kwargs={"can_stop": True, "keep_on_stop": False},
                 )

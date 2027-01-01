@@ -47,6 +47,7 @@
     - casa/rootfs/opt/casa/channels/telegram.py::TelegramChannel._clear_draft
   tests:
     - tests/test_telegram_draft_stream.py
+    - tests/test_telegram_empty_text_requests.py
     - tests/test_silent_turn_draft_clear.py
     - tests/test_telegram_stop_update.py
     - tests/test_turn_stop.py
