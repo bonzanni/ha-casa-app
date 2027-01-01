@@ -33,7 +33,8 @@ own Stop button (`can_stop`, `keep_on_stop`) and a fresh non-zero draft id per t
 is there from the start of the turn: `create_on_token` starts the stream, which shows an empty
 draft until the first word, so Stop can be pressed while the model is still thinking or
 calling a tool. Telegram refuses an empty rich draft, so the empty one is a plain
-`sendMessageDraft`, sent without `keep_on_stop`, so a press removes it; one with text stays in
+`sendMessageDraft`, sent with `keep_on_stop` false, so a press removes it, and without a text: the
+client library, given bot defaults, would send an empty one as `[]`. One with text stays in
 the chat until the reply arrives. The draft never shows an answer's reply marker: admission
 takes it off every stream update and holds one still being written, so the draft stays empty
 until the first word after it ([`output-boundary.md`](output-boundary.md)). When the model is done,
@@ -181,6 +182,7 @@ stop key; the turn then ends through its normal end, as a Stop press does.
 
 **Tests**
 - `tests/test_telegram_draft_stream.py`
+- `tests/test_telegram_empty_text_requests.py`
 - `tests/test_silent_turn_draft_clear.py`
 - `tests/test_telegram_stop_update.py`
 - `tests/test_turn_stop.py`
